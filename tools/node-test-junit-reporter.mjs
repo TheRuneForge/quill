@@ -70,13 +70,16 @@ export default async function* junitPerRun(source) {
       path.length = data.nesting + 1;
     } else if (type === "test:pass" || type === "test:fail") {
       const error = data.details?.error;
+      const directive = data.skip !== undefined || data.todo !== undefined;
       // A suite is only reported for a failure of its own (for example a
-      // throwing hook); "subtestsFailed" merely aggregates its children.
-      if (data.details?.type === "suite" && (type === "test:pass" || error?.failureType === "subtestsFailed")) continue;
+      // throwing hook) or when it is skipped as a whole, because its children
+      // never run then; "subtestsFailed" merely aggregates its children.
+      if (data.details?.type === "suite" && (type === "test:pass" ? !directive : error?.failureType === "subtestsFailed")) continue;
       const file = data.file ? relative(repoRoot, data.file) : "unknown";
       // TODO and skipped tests never count as failures, whatever Node emits.
-      // Node reports an empty directive ({ skip: "" }) as an empty string, so test for presence.
-      const skipped = data.skip !== undefined || data.todo !== undefined;
+      // Node reports an empty directive ({ skip: "" }) as an empty string, so
+      // the directive is tested for presence.
+      const skipped = directive;
       cases.push({
         name: [...path.slice(0, data.nesting), data.name].join(" > "),
         file,

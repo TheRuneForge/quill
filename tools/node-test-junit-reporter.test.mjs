@@ -102,3 +102,15 @@ test("plain", () => {});`,
   assert.match(xml, /<testcase name="empty todo"[^>]*>\s*<skipped\/>/);
   assert.match(xml, /<testcase name="plain"[^>]*\/>/);
 });
+
+test("a skipped suite is reported as one skipped test case", (t) => {
+  const { xml } = report(
+    t,
+    `import { describe, it } from "node:test";
+describe("skipped suite", { skip: true }, () => { it("never runs", () => {}); });
+describe("normal suite", () => { it("runs", () => {}); });`,
+  );
+  assert.match(xml, /tests="2" failures="0" skipped="1"/);
+  assert.match(xml, /<testcase name="skipped suite"[^>]*>\s*<skipped\/>/);
+  assert.match(xml, /<testcase name="normal suite &gt; runs"[^>]*\/>/);
+});
