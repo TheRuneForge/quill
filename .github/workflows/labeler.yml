@@ -53,8 +53,8 @@ jobs:
             // Labels that only the title decides. They are reconciled on every run
             // against the labels the pull request has now, so a run that was cancelled
             // or skipped cannot leave a stale one behind. Other labels are never
-            // removed. "security" is also set by Renovate on vulnerability fixes, so
-            // the title only decides it on pull requests written by a person.
+            // removed. "security" and "dependencies" are also set by Renovate, so the
+            // title only decides them on pull requests written by a person.
             const titleOnly = ["enhancement", "bug", "breaking"];
 
             function labelsFor(title) {
@@ -71,7 +71,7 @@ jobs:
             const { owner, repo } = context.repo;
             const pull = context.payload.pull_request;
             const wanted = labelsFor(pull.title);
-            const managed = pull.user && pull.user.type === "User" ? [...titleOnly, "security"] : titleOnly;
+            const managed = pull.user && pull.user.type === "User" ? [...titleOnly, "security", "dependencies"] : titleOnly;
 
             const present = (
               await github.paginate(github.rest.issues.listLabelsOnIssue, {

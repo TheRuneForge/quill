@@ -64,8 +64,9 @@ jobs:
             const text = Buffer.from(file.data.content, "base64").toString("utf8");
             const rules = [];
             for (const line of text.split("\n")) {
-              const trimmed = line.trim();
-              if (!trimmed || trimmed.startsWith("#")) continue;
+              // "#" starts a comment, also after the owners.
+              const trimmed = line.replace(/(^|\s)#.*$/, "").trim();
+              if (!trimmed) continue;
               const [pattern, ...tokens] = trimmed.split(/\s+/);
               const owners = tokens.filter((token) => /^@[A-Za-z0-9-]+$/.test(token)).map((token) => token.slice(1));
               rules.push({ regexp: toRegExp(pattern), owners });
@@ -73,6 +74,9 @@ jobs:
             const everyOwner = [...new Set(rules.flatMap((rule) => rule.owners))];
 
             const assignees = new Set();
+            // A winning rule without owners clears the ownership of its files, which
+            // is different from a file that no rule matches.
+            let covered = false;
             if (isPull) {
               const files = await github.paginate(github.rest.pulls.listFiles, {
                 owner,
@@ -86,12 +90,15 @@ jobs:
                 for (const rule of rules) {
                   if (rule.regexp.test(changed.filename)) matched = rule;
                 }
-                if (matched) matched.owners.forEach((name) => assignees.add(name));
+                if (matched) {
+                  covered = true;
+                  matched.owners.forEach((name) => assignees.add(name));
+                }
               }
             }
-            // Issues have no paths, and a pull request that no rule covers still
-            // needs someone responsible, so both fall back to every listed owner.
-            if (assignees.size === 0) everyOwner.forEach((name) => assignees.add(name));
+            // Issues have no paths, and a pull request that no rule matches still needs
+            // someone responsible, so both fall back to every listed owner.
+            if (!isPull || !covered) everyOwner.forEach((name) => assignees.add(name));
             if (subject.user && subject.user.type === "User") assignees.add(subject.user.login);
             if (assignees.size === 0) return;
 

@@ -261,7 +261,10 @@ jobs:
                       print(f"Skipping {kind} alerts: the API reports them as unavailable for this repository.")
                       continue
                   if optional:
-                      print(f"WARNING: Could not collect generic {kind} alerts: {error}", file=sys.stderr)
+                      # The default query does not return the generic types, so a failure
+                      # here means alerts were missed and has to show in the status.
+                      source_errors.append(("secret-scanning (generic types)", str(error)))
+                      print(f"ERROR: Could not collect generic {kind} alerts: {error}", file=sys.stderr)
                       continue
                   source_errors.append((kind, str(error)))
                   print(f"ERROR: Could not collect {kind} alerts: {error}", file=sys.stderr)
