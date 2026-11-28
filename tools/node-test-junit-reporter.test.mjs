@@ -88,3 +88,17 @@ test("real failure", () => { throw new Error("now"); });`,
   assert.match(xml, /<testcase name="todo throws"[^>]*>\s*<skipped\/>/);
   assert.match(xml, /<testcase name="real failure"[^>]*>\s*<failure message="now">/);
 });
+
+test("a skip or todo directive with an empty reason still counts as skipped", (t) => {
+  const { xml } = report(
+    t,
+    `import test from "node:test";
+test("empty skip", { skip: "" }, () => {});
+test("empty todo", { todo: "" }, () => { throw new Error("later"); });
+test("plain", () => {});`,
+  );
+  assert.match(xml, /tests="3" failures="0" skipped="2"/);
+  assert.match(xml, /<testcase name="empty skip"[^>]*>\s*<skipped\/>/);
+  assert.match(xml, /<testcase name="empty todo"[^>]*>\s*<skipped\/>/);
+  assert.match(xml, /<testcase name="plain"[^>]*\/>/);
+});

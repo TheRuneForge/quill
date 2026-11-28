@@ -75,7 +75,8 @@ export default async function* junitPerRun(source) {
       if (data.details?.type === "suite" && (type === "test:pass" || error?.failureType === "subtestsFailed")) continue;
       const file = data.file ? relative(repoRoot, data.file) : "unknown";
       // TODO and skipped tests never count as failures, whatever Node emits.
-      const skipped = Boolean(data.skip || data.todo);
+      // Node reports an empty directive ({ skip: "" }) as an empty string, so test for presence.
+      const skipped = data.skip !== undefined || data.todo !== undefined;
       cases.push({
         name: [...path.slice(0, data.nesting), data.name].join(" > "),
         file,
