@@ -22,9 +22,8 @@ jobs:
       id-token: write
       contents: read
     env:
-      # node:test writes a JUnit report per test run for Mergify Test Engine,
-      # next to its usual spec output.
-      NODE_TEST_JUNIT_DIR: ${{ github.workspace }}/node-test-results
+      # node:test writes a JUnit report per test run to node-test-results/ for
+      # Mergify Test Engine, next to its usual spec output.
       NODE_TEST_JUNIT_OPTIONS: >-
         --test-reporter=spec --test-reporter-destination=stdout
         --test-reporter=${{ github.workspace }}/tools/node-test-junit-reporter.mjs
