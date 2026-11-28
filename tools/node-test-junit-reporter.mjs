@@ -23,14 +23,13 @@ const isXmlCharacter = (code) =>
   (code >= 0xe000 && code <= 0xfffd) ||
   (code >= 0x10000 && code <= 0x10ffff);
 
+const XML_ENTITIES = new Map([["&", "&amp;"], ["<", "&lt;"], [">", "&gt;"], ['"', "&quot;"]]);
+
 // Characters that are not allowed in XML 1.0 are replaced, the rest escaped.
 const escapeXml = (value) =>
-  Array.from(String(value ?? ""), (char) => (isXmlCharacter(char.codePointAt(0)) ? char : "\uFFFD"))
-    .join("")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+  Array.from(String(value ?? ""), (char) =>
+    XML_ENTITIES.get(char) ?? (isXmlCharacter(char.codePointAt(0)) ? char : "\uFFFD"),
+  ).join("");
 
 const seconds = (details) => ((details?.duration_ms ?? 0) / 1000).toFixed(6);
 
