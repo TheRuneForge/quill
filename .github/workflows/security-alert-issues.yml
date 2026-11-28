@@ -40,6 +40,7 @@ jobs:
           import os
           import re
           import sys
+          import time
           import urllib.error
           import urllib.parse
           import urllib.request
@@ -69,9 +70,15 @@ jobs:
               try:
                   with urllib.request.urlopen(req, timeout=30) as response:
                       raw = response.read()
-                      return (json.loads(raw) if raw else None), response.headers
+                      try:
+                          return (json.loads(raw) if raw else None), response.headers
+                      except ValueError as error:
+                          raise RuntimeError(f"GitHub API {method} {url}: invalid JSON response: {error}") from error
               except urllib.error.HTTPError as error:
-                  detail = error.read().decode("utf-8", "replace")
+                  try:
+                      detail = error.read().decode("utf-8", "replace")
+                  except (http.client.HTTPException, OSError):
+                      detail = "(response body unavailable)"
                   raise RuntimeError(f"GitHub API {method} {url}: HTTP {error.code}: {detail}") from error
               except urllib.error.URLError as error:
                   raise RuntimeError(f"GitHub API {method} {url}: connection failed: {error}") from error
@@ -223,7 +230,8 @@ jobs:
                       "name": name, "color": color, "description": description
                   })
               except RuntimeError as error:
-                  if "HTTP 422" not in str(error):
+                  # A 422 also answers a rejected request, so only an existing label is fine.
+                  if "HTTP 422" not in str(error) or "already_exists" not in str(error):
                       raise
 
           alerts = []
@@ -282,13 +290,6 @@ jobs:
                   continue
               if (issue.get("user") or {}).get("login") != trusted_bot:
                   continue
-              labels = {
-                  label.get("name")
-                  for label in issue.get("labels", [])
-                  if isinstance(label, dict)
-              }
-              if "security-alert" not in labels:
-                  continue
               body = issue.get("body") or ""
               marker = "<!-- security-alert-key: "
               start = body.find(marker)
@@ -300,16 +301,27 @@ jobs:
                           existing[key] = issue
 
           def code_owners():
-              try:
-                  data = request("GET", f"/repos/{REPOSITORY}/contents/.github/CODEOWNERS")
-              except RuntimeError:
-                  return []
+              data = None
+              last_error = None
+              for attempt in range(3):
+                  try:
+                      data = request("GET", f"/repos/{REPOSITORY}/contents/.github/CODEOWNERS")
+                      break
+                  except RuntimeError as error:
+                      if "HTTP 404" in str(error):
+                          return []  # there is no CODEOWNERS file, so nobody to assign
+                      last_error = error
+                      if attempt < 2:
+                          time.sleep(2 * (attempt + 1))
+              if data is None:
+                  # Stop before any issue is created: an issue without owners is not repaired later.
+                  sys.exit(f"Could not read CODEOWNERS: {last_error}")
               import base64
               text = base64.b64decode(data["content"]).decode("utf-8", "replace")
               owners = []
               for line in text.splitlines():
-                  line = line.strip()
-                  if not line or line.startswith("#"):
+                  line = re.sub(r"(^|\s)#.*$", "", line).strip()
+                  if not line:
                       continue
                   for token in line.split()[1:]:
                       if re.fullmatch(r"@[A-Za-z0-9-]+", token) and token[1:] not in owners:

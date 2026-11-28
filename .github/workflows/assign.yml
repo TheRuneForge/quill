@@ -2,7 +2,7 @@ name: Assign
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, synchronize]
   issues:
     types: [opened, reopened]
 
@@ -29,7 +29,9 @@ jobs:
             const { owner, repo } = context.repo;
             const isPull = Boolean(context.payload.pull_request);
             const subject = context.payload.pull_request || context.payload.issue;
-            if ((subject.assignees || []).length > 0) return;
+            // Read the assignees now: a rerun of an old run would see the event's snapshot.
+            const current = await github.rest.issues.get({ owner, repo, issue_number: subject.number });
+            if ((current.data.assignees || []).length > 0) return;
 
             // Translate a CODEOWNERS pattern into a regular expression. A pattern that
             // names a directory (a trailing slash, or no wildcard in the last segment)
