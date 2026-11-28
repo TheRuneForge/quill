@@ -50,8 +50,11 @@ jobs:
               security: "security",
               deps: "dependencies",
             };
-            // Labels that only the title decides; they are removed again when
-            // the title no longer asks for them. Other labels are never removed.
+            // Labels that only the title decides. They are reconciled on every run
+            // against the labels the pull request has now, so a run that was cancelled
+            // or skipped cannot leave a stale one behind. Other labels are never
+            // removed. "security" is also set by Renovate on vulnerability fixes, so
+            // the title only decides it on pull requests written by a person.
             const titleOnly = ["enhancement", "bug", "breaking"];
 
             function labelsFor(title) {
@@ -68,11 +71,19 @@ jobs:
             const { owner, repo } = context.repo;
             const pull = context.payload.pull_request;
             const wanted = labelsFor(pull.title);
-            const changedTitle = context.payload.action === "edited" && context.payload.changes && context.payload.changes.title;
-            const previous = changedTitle ? labelsFor(context.payload.changes.title.from) : [];
+            const managed = pull.user && pull.user.type === "User" ? [...titleOnly, "security"] : titleOnly;
 
-            for (const name of previous) {
-              if (!titleOnly.includes(name) || wanted.includes(name)) continue;
+            const present = (
+              await github.paginate(github.rest.issues.listLabelsOnIssue, {
+                owner,
+                repo,
+                issue_number: pull.number,
+                per_page: 100,
+              })
+            ).map((label) => label.name);
+
+            for (const name of managed) {
+              if (!present.includes(name) || wanted.includes(name)) continue;
               try {
                 await github.rest.issues.removeLabel({ owner, repo, issue_number: pull.number, name });
               } catch (error) {

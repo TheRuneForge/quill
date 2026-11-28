@@ -234,11 +234,13 @@ jobs:
               "http_basic_authentication_header",
               "http_bearer_authentication_header",
               "mongodb_connection_string",
-              "mysql_connection_string",
+              "mysql_connection_url",
               "openssh_private_key",
               "pgp_private_key",
               "postgres_connection_string",
               "rsa_private_key",
+              "ec_private_key",
+              "generic_private_key",
               "password",
           ])
           secret_endpoint = f"/repos/{REPOSITORY}/secret-scanning/alerts?state=open&hide_secret=true"
@@ -320,7 +322,10 @@ jobs:
               try:
                   if current:
                       if current.get("state") == "closed":
-                          request("PATCH", f"/repos/{REPOSITORY}/issues/{current['number']}", {"state": "open"})
+                          reopen = {"state": "open"}
+                          if ASSIGNEES and not current.get("assignees"):
+                              reopen["assignees"] = ASSIGNEES
+                          request("PATCH", f"/repos/{REPOSITORY}/issues/{current['number']}", reopen)
                           reopened += 1
                           print(f"Reopened issue #{current['number']} for {alert['key']}")
                       else:
