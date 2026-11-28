@@ -63,3 +63,28 @@ test("the output location is fixed and ignores NODE_TEST_JUNIT_DIR", (t) => {
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(readdirSync(elsewhere), []);
 });
+
+test("a failing suite hook is kept, subtest aggregates are not duplicated", (t) => {
+  const { xml } = report(
+    t,
+    `import { describe, it, after } from "node:test";
+describe("hooked", () => { after(() => { throw new Error("hook boom"); }); it("passes", () => {}); });
+describe("aggregate", () => { it("child fails", () => { throw new Error("child boom"); }); });`,
+  );
+  assert.match(xml, /tests="3" failures="2"/);
+  assert.match(xml, /<testcase name="hooked"[^>]*>\s*<failure message="hook boom">/);
+  assert.match(xml, /<testcase name="aggregate &gt; child fails"[^>]*>\s*<failure message="child boom">/);
+  assert.ok(!xml.includes('name="aggregate"'));
+});
+
+test("a failing TODO test is reported as skipped, not failed", (t) => {
+  const { xml } = report(
+    t,
+    `import test from "node:test";
+test("todo throws", { todo: true }, () => { throw new Error("later"); });
+test("real failure", () => { throw new Error("now"); });`,
+  );
+  assert.match(xml, /tests="2" failures="1" skipped="1"/);
+  assert.match(xml, /<testcase name="todo throws"[^>]*>\s*<skipped\/>/);
+  assert.match(xml, /<testcase name="real failure"[^>]*>\s*<failure message="now">/);
+});

@@ -68,16 +68,21 @@ export default async function* junitPerRun(source) {
     if (type === "test:start") {
       path[data.nesting] = data.name;
       path.length = data.nesting + 1;
-    } else if ((type === "test:pass" || type === "test:fail") && data.details?.type !== "suite") {
-      const file = data.file ? relative(repoRoot, data.file) : "unknown";
+    } else if (type === "test:pass" || type === "test:fail") {
       const error = data.details?.error;
+      // A suite is only reported for a failure of its own (for example a
+      // throwing hook); "subtestsFailed" merely aggregates its children.
+      if (data.details?.type === "suite" && (type === "test:pass" || error?.failureType === "subtestsFailed")) continue;
+      const file = data.file ? relative(repoRoot, data.file) : "unknown";
+      // TODO and skipped tests never count as failures, whatever Node emits.
+      const skipped = Boolean(data.skip || data.todo);
       cases.push({
         name: [...path.slice(0, data.nesting), data.name].join(" > "),
         file,
         time: seconds(data.details),
-        skipped: type === "test:pass" && Boolean(data.skip || data.todo),
+        skipped,
         failure:
-          type === "test:fail"
+          type === "test:fail" && !skipped
             ? {
                 message: error?.cause?.message ?? error?.message ?? "test failed",
                 stack: error?.cause?.stack ?? error?.stack ?? "",
