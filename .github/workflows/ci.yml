@@ -51,7 +51,7 @@ jobs:
       - run: node tools/check-addresses.mjs
       - name: Mergify Test Engine Upload
         if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('node-test-results/junit-*.xml') != ''
-        uses: mergifyio/gha-mergify-ci@v30
+        uses: mergifyio/gha-mergify-ci@2c07ded2622520933bc1f16ba49c9a626d6d90ac # v30
         with:
           report_path: node-test-results/junit-*.xml
           mergify_cli_version: 2026.11.22
