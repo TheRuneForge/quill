@@ -163,4 +163,25 @@ pip install -r requirements-dev.txt requests pypdf dnspython
 python -m pytest -q
 ```
 
+## Så är repot uppbyggt
+
+- `app/` är Workern: `app/src` (TypeScript: inloggning, brevflöde, utskickskö, bilagor, kontakter, kryptering och administration), `app/public` (gränssnittet), `app/tests` och `app/wrangler.jsonc` med D1, KV, R2, kön `quill-send-jobs`, Durable Objects och en cron-trigger varje minut.
+- `shared/` har kod som delas av Workern och containern: kryptering, SMTP, Microsoft Graph, Resend, TOTP och indatakontroller.
+- `infra/migrations/` innehåller D1-migreringarna.
+- `kontakter/` är Python-verktygen som underhåller kontaktregistret (`scraper`, `verify`, `tests`).
+- `tools/` har `deploy.sh`, `render.mjs`, `check-addresses.mjs` och dokumentationsverktygen; `scripts/verify-production.mjs` kontrollerar en driftsatt instans.
+- `docker/` och `Dockerfile` kör appen i en container med `docker/scheduler.mjs` som ersättning för cron-triggern. `overrides/` och `zensical.toml` styr dokumentationssajten.
+
+## Kontinuerlig integration
+
+| Arbetsflöde | Utlösare | Gör |
+|---|---|---|
+| `ci.yml` | pull requests, `main` och merge queue | `npm ci` och `npm run validate` i `app/`, torrkörning av `tools/deploy.sh`, verktygstesterna och `tools/check-addresses.mjs`, samt Python-testerna i `kontakter/` |
+| `deploy.yml` | push till `main`, manuellt | driftsätter med `tools/deploy.sh` |
+| `pages.yml` | pull requests, `main` | bygger dokumentationen och publicerar den på GitHub Pages från `main` |
+| `security.yml` | pull requests, `main`, merge queue, varje vecka | Semgrep och Trivy (filsystemsskanning) med SARIF-uppladdning till kodskanningen; pull requests från forks laddar inte upp SARIF utan får en textsammanfattning i jobbloggen |
+| `claude.yml` | kommentarer, granskningar och nya ärenden | Claude Code svarar på förfrågningar i ärenden och pull requests |
+
+Åtgärderna är fästa vid commit-SHA och finns i `.github/workflows/actions.lock`. Merge sker via GitHubs egen merge queue.
+
 English: see [docs/eng/README.md](docs/eng/README.md).

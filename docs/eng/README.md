@@ -162,3 +162,24 @@ cd kontakter
 pip install -r requirements-dev.txt requests pypdf dnspython
 python -m pytest -q
 ```
+
+## How the repository is organised
+
+- `app/` is the Worker: `app/src` (TypeScript: sign-in, letter flow, send queue, attachments, contacts, encryption and administration), `app/public` (the interface), `app/tests` and `app/wrangler.jsonc` with D1, KV, R2, the `quill-send-jobs` queue, Durable Objects and a cron trigger every minute.
+- `shared/` holds code shared by the Worker and the container: encryption, SMTP, Microsoft Graph, Resend, TOTP and input checks.
+- `infra/migrations/` holds the D1 migrations.
+- `kontakter/` holds the Python tools that maintain the contact register (`scraper`, `verify`, `tests`).
+- `tools/` has `deploy.sh`, `render.mjs`, `check-addresses.mjs` and the documentation tools; `scripts/verify-production.mjs` checks a deployed instance.
+- `docker/` and `Dockerfile` run the app in a container, with `docker/scheduler.mjs` running the scheduled work there. `overrides/` and `zensical.toml` configure the documentation site.
+
+## Continuous integration
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `ci.yml` | pull requests, `main` and the merge queue | `npm ci` and `npm run validate` in `app/`, a dry run of `tools/deploy.sh`, the tool tests and `tools/check-addresses.mjs`, and the Python tests in `kontakter/` |
+| `deploy.yml` | push to `main`, manually | deploys with `tools/deploy.sh` |
+| `pages.yml` | pull requests, `main` | builds the documentation and publishes it to GitHub Pages from `main` |
+| `security.yml` | pull requests, `main`, the merge queue, weekly | Semgrep and Trivy (filesystem scan) with SARIF upload to code scanning; pull requests from forks upload no SARIF and get a text summary in the job log instead |
+| `claude.yml` | comments, reviews and new issues | Claude Code answers requests in issues and pull requests |
+
+Actions are pinned by commit SHA and recorded in `.github/workflows/actions.lock`. Merging goes through GitHub's native merge queue.
