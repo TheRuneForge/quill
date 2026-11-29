@@ -6,6 +6,11 @@
 - Do exactly what is asked. No extra files, lines, steps or config.
 - Repo-specific rules: see REPO.md.
 
+## Toolchains
+
+- Toolchains come from the Ubuntu APT repositories of `ubuntu-latest`, as unversioned packages, so the repository follows the Ubuntu LTS. Do not pin versions, name versioned packages or use `setup-*` actions for them.
+- Read `docs/agents/ubuntu-baseline.md` before changing a runner label, a toolchain install, the Dockerfile base image or the Dependabot configuration.
+
 ## Workflow
 
 - Never work around rulesets, checks or branch rules.

@@ -1,13 +1,18 @@
 # Self-hosted copy: the Worker runs in wrangler's local runtime and keeps its
 # data in /data. No Cloudflare account is needed.
-FROM node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+# The latest Ubuntu LTS by digest; Dependabot moves the digest. Node comes from the
+# Ubuntu archive as the unversioned package, so the image gets the series the
+# release ships (22 on 26.04) and the next release's series on its own.
+FROM ubuntu:latest@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+# apt-get upgrade applies the maintenance and security fixes Ubuntu has published
+# since the base image digest was built.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates nodejs npm && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/app
 COPY app/package.json app/package-lock.json app/
 RUN cd app && npm ci --no-audit --no-fund
 COPY . .
-RUN mkdir -p /data && chown node:node /data /srv
-USER node
+RUN mkdir -p /data && chown ubuntu:ubuntu /data /srv
+USER ubuntu
 VOLUME /data
 EXPOSE 8787
 ENTRYPOINT ["sh", "docker/entrypoint.sh"]

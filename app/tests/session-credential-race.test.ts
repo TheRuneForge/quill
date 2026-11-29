@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 
-// Node does not resolve the Worker's extensionless imports or socket binding.
+// Node does not resolve the Worker's extensionless imports or socket binding. The
+// stubs are real plain modules: tsx cannot load data: URLs and does not load
+// short-circuited .ts files on every Node version.
+const stub = (name: string) => ({ url: new URL(name, import.meta.url).href, shortCircuit: true });
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === "cloudflare:sockets")
-      return nextResolve(
-        "data:text/javascript,export function connect() { throw new Error('unexpected socket'); }",
-      );
-    if (specifier === "./rate-limiter")
-      return nextResolve("data:text/javascript,export class CredentialRateLimiter {}");
+    if (specifier === "cloudflare:sockets") return stub("./stub-cloudflare-sockets.mjs");
+    if (specifier === "./rate-limiter") return stub("./stub-rate-limiter.mjs");
     try {
       return nextResolve(specifier, context);
     } catch (error) {
