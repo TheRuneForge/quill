@@ -10,6 +10,7 @@
 
 - Never work around rulesets, checks or branch rules.
 - Ask before deviating from a tool's standard setup.
+- Read `docs/agents/repository-automation.md` before changing labels, assignees, security alert issues, the merge process or a dependency tool.
 
 ## Git and review
 

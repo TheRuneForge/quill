@@ -1,0 +1,98 @@
+name: Label
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions: {}
+
+# This runs on pull_request, not pull_request_target, which GitHub blocks by
+# default in public repositories. Pull requests from forks and from Dependabot
+# get a read-only token, so they are skipped instead of failing.
+# Dependabot sets its own labels and assignees (dependabot.yml). A pull request from
+# a fork is labelled and assigned by a maintainer: writing to it from a workflow would
+# need pull_request_target, which is switched off on purpose.
+
+concurrency:
+  group: label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  paths:
+    name: Label by changed paths
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          sync-labels: true
+
+  # Runs after the path job so that its label sync cannot remove labels set here.
+  title:
+    name: Label by title prefix
+    needs: paths
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const byType = {
+              feat: "enhancement",
+              fix: "bug",
+              docs: "documentation",
+              security: "security",
+              deps: "dependencies",
+            };
+            // Labels that only the title decides. They are reconciled on every run
+            // against the labels the pull request has now, so a run that was cancelled
+            // or skipped cannot leave a stale one behind. Other labels are never
+            // removed. "security" and "dependencies" are also set by Renovate, so the
+            // title only decides them on pull requests written by a person.
+            const titleOnly = ["enhancement", "bug", "breaking"];
+
+            function labelsFor(title) {
+              const match = /^([a-z]+)(?:\(([^)]*)\))?(!)?:/.exec(title || "");
+              if (!match) return [];
+              const [, type, scope, breaking] = match;
+              const labels = new Set();
+              if (byType[type]) labels.add(byType[type]);
+              if (scope === "deps") labels.add("dependencies");
+              if (breaking) labels.add("breaking");
+              return [...labels];
+            }
+
+            const { owner, repo } = context.repo;
+            const pull = context.payload.pull_request;
+            const wanted = labelsFor(pull.title);
+            const managed = pull.user && pull.user.type === "User" ? [...titleOnly, "security", "dependencies"] : titleOnly;
+
+            const present = (
+              await github.paginate(github.rest.issues.listLabelsOnIssue, {
+                owner,
+                repo,
+                issue_number: pull.number,
+                per_page: 100,
+              })
+            ).map((label) => label.name);
+
+            for (const name of managed) {
+              if (!present.includes(name) || wanted.includes(name)) continue;
+              try {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: pull.number, name });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+            if (wanted.length > 0) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: pull.number, labels: wanted });
+            }

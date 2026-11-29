@@ -1,0 +1,66 @@
+area/app:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/src/**'
+          - 'app/*.json'
+          - 'app/*.jsonc'
+
+area/frontend:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/public/**'
+
+area/shared:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'shared/**'
+
+area/database:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'infra/**'
+
+area/contacts:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'kontakter/**'
+
+area/tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/tests/**'
+          - 'kontakter/tests/**'
+
+area/tooling:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'tools/**'
+          - 'scripts/**'
+
+area/docker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'docker/**'
+          - 'Dockerfile'
+          - 'compose.yaml'
+          - '.dockerignore'
+
+area/cloudflare:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/wrangler.jsonc'
+          - 'cloudflare.example.env'
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'docs/**'
+          - '*.md'
+          - 'zensical.toml'
+          - 'requirements-docs.txt'
+          - 'overrides/**'
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
