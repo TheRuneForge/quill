@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+// Deploy command of Cloudflare Workers Builds (also usable from your computer).
+//
+//   node tools/setup.mjs            find or create the Cloudflare resources, then
+//                                   render, migrate and deploy (tools/deploy.sh)
+//   node tools/setup.mjs --check    only look: reports what would be reused or
+//                                   created, and makes no change
+//
+// Every resource is looked up by name and reused. Only what does not exist is
+// created; nothing is ever deleted, renamed, emptied or recreated. The IDs that
+// are found go to tools/deploy.sh as D1_DATABASE_ID and KV_SESSIONS_ID, so
+// tools/render.mjs fills them into the temporary copy that is migrated and
+// deployed. Secrets are not handled here, and no token or value is printed.
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const WORKER = "quill";
+// Fixed names, the same as in app/wrangler.jsonc. They are conventions of this
+// app, not account-specific values: the script reuses them when they exist and
+// creates them when they do not.
+export const BUCKET = "quill-attachments";
+export const QUEUE = "quill-send-jobs";
+// The title `wrangler kv namespace create SESSIONS` gives (<worker>-<binding>).
+export const KV_TITLE = "quill-SESSIONS";
+export const DEFAULT_DATABASE = "quill";
+export const PRODUCTION_BRANCH = "main";
+// The Workers Builds commands (Settings -> Builds); the docs must show these.
+export const BUILD_COMMAND = "npm ci --prefix app && npm test --prefix app";
+export const DEPLOY_COMMAND = "node tools/setup.mjs";
+
+const API = "https://api.cloudflare.com/client/v4";
+const HEX32 = /^[0-9a-f]{32}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+const SEGMENT = /^[A-Za-z0-9_-]+$/;
+
+export class SetupError extends Error {}
+const fail = (message) => {
+  throw new SetupError(message);
+};
+
+// The only way to reach the Cloudflare API. The host is fixed and the path is
+// given as segments under /accounts, each of which is checked and encoded, so
+// no value can change where a request goes. A read-only client refuses
+// everything but GET.
+export function createClient({ token, fetchImpl = fetch, readOnly = false }) {
+  return async function api(method, segments, { query = {}, body } = {}) {
+    if (segments[0] !== "accounts" || !segments.every((segment) => SEGMENT.test(segment))) {
+      fail(`Refusing to call /${segments.join("/")}`);
+    }
+    if (readOnly && method !== "GET") fail(`Read-only run: refusing ${method} /${segments.join("/")}`);
+    const search = new URLSearchParams(query).toString();
+    const target = new URL(`${API}/${segments.map(encodeURIComponent).join("/")}${search ? "?" + search : ""}`);
+    if (target.origin !== new URL(API).origin || !target.pathname.startsWith("/client/v4/accounts")) {
+      fail("Refusing to call a URL outside the Cloudflare API.");
+    }
+    const response = await fetchImpl(target, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || json.success === false) {
+      const detail = (json.errors ?? []).map((e) => `${e.message} [code: ${e.code}]`).join("; ");
+      fail(`${method} /${segments.join("/")} -> HTTP ${response.status}${detail ? ": " + detail : ""}`);
+    }
+    return json.result;
+  };
+}
+
+// Lists every page of a collection, so an existing resource is never missed.
+async function listAll(api, segments, query = {}, pick = (result) => result, page = 1) {
+  const chunk = pick(await api("GET", segments, { query: { ...query, per_page: "100", page: String(page) } })) ?? [];
+  if (chunk.length < 100 || page >= 100) return chunk;
+  const rest = await listAll(api, segments, query, pick, page + 1);
+  // An endpoint that ignores `page` would return the same items again.
+  return JSON.stringify(rest[0]) === JSON.stringify(chunk[0]) ? chunk : [...chunk, ...rest];
+}
+
+const clean = (env, name) => (env[name] ?? "").trim();
+
+// Checks every input before anything is sent.
+// The values that tools/render.mjs writes into app/wrangler.jsonc, trimmed. A
+// quote, backslash, newline or other control character would break the JSON
+// (or end a string early), so such a value is rejected rather than rendered.
+export function renderedValues(env) {
+  const config = readFileSync(resolve(fileURLToPath(import.meta.url), "../../app/wrangler.jsonc"), "utf8");
+  const values = new Map();
+  for (const [, name] of config.matchAll(/__([A-Z][A-Z0-9_]*)__/g)) {
+    const value = clean(env, name);
+    if (/[\u0000-\u001f\u007f"\\]/.test(value)) fail(`${name} must not contain quotes, backslashes, line breaks or control characters.`);
+    values.set(name, value);
+  }
+  return Object.fromEntries(values);
+}
+
+export function readSettings(env) {
+  const token = clean(env, "CLOUDFLARE_API_TOKEN");
+  if (!token) fail("CLOUDFLARE_API_TOKEN is missing. Workers Builds provides it as the Build token.");
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) fail("CLOUDFLARE_API_TOKEN looks malformed.");
+  const host = clean(env, "PUBLIC_HOST");
+  if (!HOST.test(host)) fail("PUBLIC_HOST must be set to a plain hostname such as letters.example.com.");
+  const account = clean(env, "CLOUDFLARE_ACCOUNT_ID");
+  if (account && !HEX32.test(account)) fail("CLOUDFLARE_ACCOUNT_ID must be 32 hex characters.");
+  const dbName = clean(env, "D1_DATABASE_NAME") || DEFAULT_DATABASE;
+  if (!/^[a-z0-9][a-z0-9_-]{0,62}$/i.test(dbName)) fail("D1_DATABASE_NAME may only contain letters, digits, _ and -.");
+  // Optional pins for an installation whose resources have other names.
+  const dbId = clean(env, "D1_DATABASE_ID");
+  if (dbId && !UUID.test(dbId)) fail("D1_DATABASE_ID must be a UUID.");
+  const kvId = clean(env, "KV_SESSIONS_ID");
+  if (kvId && !HEX32.test(kvId)) fail("KV_SESSIONS_ID must be 32 hex characters.");
+  const branch = clean(env, "WORKERS_CI_BRANCH");
+  if (branch && branch !== PRODUCTION_BRANCH) {
+    fail(`Refusing to deploy branch "${branch}". Turn off preview builds: this script deploys the production Worker.`);
+  }
+  return { token, account, dbName, dbId, kvId, values: renderedValues(env) };
+}
+
+async function holdsWorker(api, candidate) {
+  try {
+    const scripts = await api("GET", ["accounts", candidate.id, "workers", "scripts"]);
+    return scripts.some((script) => script.id === WORKER);
+  } catch {
+    return false; // A scoped token may not be allowed to list an unrelated account.
+  }
+}
+
+async function findAccount(api, wanted) {
+  const accounts = await listAll(api, ["accounts"]);
+  if (wanted) {
+    const known = accounts.find((a) => a.id === wanted);
+    return known ? known.id : fail("The token cannot see the account in CLOUDFLARE_ACCOUNT_ID.");
+  }
+  if (accounts.length === 1) return accounts[0].id;
+  // Several accounts: pick the one that already holds this Worker.
+  const holds = await Promise.all(accounts.map((candidate) => holdsWorker(api, candidate)));
+  const matches = accounts.filter((_, index) => holds[index]);
+  return matches.length === 1 ? matches[0].id : fail(`Could not identify the Cloudflare account for Worker "${WORKER}". Set CLOUDFLARE_ACCOUNT_ID.`);
+}
+
+// IDs the deployed Worker is bound to now; empty when it was never deployed.
+async function currentBindings(api, account) {
+  try {
+    const settings = await api("GET", ["accounts", account, "workers", "scripts", WORKER, "settings"]);
+    const bindings = settings?.bindings ?? [];
+    return {
+      d1: bindings.find((b) => b.name === "DB")?.id,
+      kv: bindings.find((b) => b.name === "SESSIONS")?.namespace_id,
+    };
+  } catch (error) {
+    if (/HTTP 404/.test(error.message)) return {};
+    throw error;
+  }
+}
+
+// Asks for the exact bucket: the bucket list is cursor-paged, so a name filter
+// could leave the bucket on a later page. Only "not found" means missing.
+async function bucketExists(api, account) {
+  try {
+    await api("GET", ["accounts", account, "r2", "buckets", BUCKET]);
+    return true;
+  } catch (error) {
+    if (/HTTP 404|\[code: 10006\]/.test(error.message)) return false;
+    throw error;
+  }
+}
+
+// What exists now, found by name (or by pinned ID). Reads only.
+async function lookUp(api, account, settings) {
+  const databases = await listAll(api, ["accounts", account, "d1", "database"]);
+  const database = settings.dbId
+    ? databases.find((d) => d.uuid === settings.dbId)
+    : databases.find((d) => d.name === settings.dbName);
+  if (settings.dbId && !database) fail("D1_DATABASE_ID does not match any database in the account.");
+
+  const namespaces = await listAll(api, ["accounts", account, "storage", "kv", "namespaces"]);
+  const kv = settings.kvId
+    ? namespaces.find((n) => n.id === settings.kvId)
+    : namespaces.find((n) => n.title === KV_TITLE);
+  if (settings.kvId && !kv) fail("KV_SESSIONS_ID does not match any namespace in the account.");
+
+  const hasBucket = await bucketExists(api, account);
+  const queues = await listAll(api, ["accounts", account, "queues"]);
+  const hasQueue = queues.some((q) => q.queue_name === QUEUE);
+  return { database, kv, hasBucket, hasQueue };
+}
+
+// The deployed Worker keeps its data: never point it at a different database
+// or namespace than the one it already uses.
+function checkBindings(bound, found, settings) {
+  if (bound.d1 && !found.database) {
+    fail(`The Worker uses a D1 database (${bound.d1}) that was not found under the name "${settings.dbName}". Set D1_DATABASE_NAME, or pin it with D1_DATABASE_ID. Nothing was created.`);
+  }
+  if (bound.d1 && bound.d1 !== found.database.uuid) {
+    fail("The Worker is bound to a different D1 database than the one found. Nothing was changed.");
+  }
+  if (bound.kv && !found.kv) {
+    fail(`The Worker uses a KV namespace (${bound.kv}) that was not found under the title "${KV_TITLE}". Pin it with KV_SESSIONS_ID. Nothing was created.`);
+  }
+  if (bound.kv && bound.kv !== found.kv.id) {
+    fail("The Worker is bound to a different KV namespace than the one found. Nothing was changed.");
+  }
+}
+
+// Creates only what is missing, each at most once.
+async function createMissing(api, account, found, settings, say) {
+  let { database, kv } = found;
+  if (database) say("D1 database exists (reused)");
+  else {
+    database = await api("POST", ["accounts", account, "d1", "database"], { body: { name: settings.dbName } });
+    say("Created D1 database");
+  }
+  if (kv) say("KV namespace exists (reused)");
+  else {
+    kv = await api("POST", ["accounts", account, "storage", "kv", "namespaces"], { body: { title: KV_TITLE } });
+    say("Created KV namespace");
+  }
+  if (found.hasBucket) say(`R2 bucket "${BUCKET}" exists`);
+  else {
+    await api("POST", ["accounts", account, "r2", "buckets"], { body: { name: BUCKET } });
+    say(`Created R2 bucket "${BUCKET}"`);
+  }
+  if (found.hasQueue) say(`Queue "${QUEUE}" exists`);
+  else {
+    await api("POST", ["accounts", account, "queues"], { body: { queue_name: QUEUE } });
+    say(`Created queue "${QUEUE}"`);
+  }
+  if (!UUID.test(database?.uuid ?? "") || !HEX32.test(kv?.id ?? "")) fail("Cloudflare returned an unexpected resource ID.");
+  return { database, kv };
+}
+
+function report(found, settings, say) {
+  const verb = (exists) => (exists ? "reuse" : "create");
+  say(`Would ${verb(found.database)} D1 database`);
+  say(`Would ${verb(found.kv)} KV namespace`);
+  say(`Would ${verb(found.hasBucket)} R2 bucket "${BUCKET}"`);
+  say(`Would ${verb(found.hasQueue)} queue "${QUEUE}"`);
+  say("Nothing was changed.");
+}
+
+// Looks everything up and decides what to create. Writes happen only when
+// `create` is true; the plan itself never changes anything.
+export async function resolveResources(api, settings, { create, say }) {
+  const account = await findAccount(api, settings.account);
+  say("Token works.");
+  const found = await lookUp(api, account, settings);
+  checkBindings(await currentBindings(api, account), found, settings);
+  if (!create) {
+    report(found, settings, say);
+    return { account, database: found.database, kv: found.kv };
+  }
+  return { account, ...(await createMissing(api, account, found, settings, say)) };
+}
+
+// Runs tools/deploy.sh with the resolved IDs. Values come from the environment
+// (the Workers Builds build variables); render.mjs does the filling in.
+function runDeploy(env) {
+  const root = resolve(fileURLToPath(import.meta.url), "../..");
+  return new Promise((done) => {
+    const child = spawn("/bin/sh", ["tools/deploy.sh", "-"], { cwd: root, env, stdio: "inherit" });
+    child.on("error", () => done(1));
+    child.on("close", (status) => done(status ?? 1));
+  });
+}
+
+export async function main({ argv = process.argv.slice(2), env = process.env, fetchImpl = fetch, deploy = runDeploy, say = console.log } = {}) {
+  const check = argv.includes("--check");
+  const settings = readSettings(env);
+  const api = createClient({ token: settings.token, fetchImpl, readOnly: check });
+  const found = await resolveResources(api, settings, { create: !check, say });
+  if (check) return 0;
+  return deploy({
+    ...env,
+    ...settings.values,
+    CLOUDFLARE_ACCOUNT_ID: found.account,
+    D1_DATABASE_NAME: found.database.name ?? settings.dbName,
+    D1_DATABASE_ID: found.database.uuid,
+    KV_SESSIONS_ID: found.kv.id,
+  });
+}
+
+if (import.meta.main) {
+  try {
+    process.exit(await main());
+  } catch (error) {
+    console.error(`Error: ${error.message}`);
+    process.exit(1);
+  }
+}

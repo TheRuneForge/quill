@@ -2,20 +2,19 @@
 
 A web tool for writing letters to politicians, agencies and newsrooms from your own e-mail account. Letters go out through SMTP, Microsoft Graph or Resend, and recipient data and credentials are encrypted.
 
-The app is a Cloudflare Worker (in `app/`) with D1, KV, R2, queues and Durable Objects. All settings are `__NAME__` placeholders, so nothing specific to an environment is committed: your own values stay in a file git ignores, in GitHub Actions secrets or in Cloudflare build variables. `kontakter/` holds Python tools that maintain the contact registry.
+The app is a Cloudflare Worker (in `app/`) with D1, KV, R2, queues and Durable Objects. All settings are `__NAME__` placeholders, so nothing specific to an environment is committed: your own values stay in a file git ignores or in Cloudflare build variables. `kontakter/` holds Python tools that maintain the contact registry.
 
 ## Run your own copy
 
-There are four ways, and they all end in the same app. Pick one.
+There are three ways, and they all end in the same app. Pick one.
 
 | Way | You need | Runs on |
 |---|---|---|
 | [Docker](#docker) | Docker | Your own machine or server |
 | [From your computer](#from-your-computer) | Node.js 24, a Cloudflare account | Cloudflare |
-| [GitHub Actions](#github-actions) | A GitHub account, a Cloudflare account | Cloudflare, on every push to `main` |
 | [Cloudflare Workers Builds](#cloudflare-workers-builds) | A GitHub or GitLab account, a Cloudflare account | Cloudflare, on every push to `main` |
 
-A GitHub account is only needed for the last two. For the first two, download the source as a ZIP file or clone it.
+A GitHub or GitLab account is only needed for the last one. For the first two, download the source as a ZIP file or clone it.
 
 ### Docker
 
@@ -29,13 +28,13 @@ The port is published on this machine only. To reach the app from other machines
 
 ### Your values on Cloudflare
 
-The three Cloudflare ways use the same values. They are listed in `cloudflare.example.env`:
+The two Cloudflare ways use the same values. They are listed in `cloudflare.example.env`:
 
 | Name | Value |
 |---|---|
 | `PUBLIC_HOST` | The host name the app is served on, for example `letters.example.com`. The domain must be in your Cloudflare account. |
-| `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Name and ID of your D1 database. |
-| `KV_SESSIONS_ID` | ID of the KV namespace that holds the sessions. |
+| `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Name and ID of your D1 database. With Workers Builds only the name is used (default `quill`) and the ID is found by `tools/setup.mjs`. |
+| `KV_SESSIONS_ID` | ID of the KV namespace that holds the sessions. With Workers Builds it is found by the title `quill-SESSIONS`. |
 | `TURNSTILE_SITE_KEY` | Site key of a Turnstile widget. |
 | `TURNSTILE_HOSTNAMES` | The host names the widget is allowed on, comma separated; normally the same as `PUBLIC_HOST`. |
 | `SYSTEM_FROM_ADDRESS` | The sender of verification and password mails. |
@@ -47,7 +46,7 @@ The three Cloudflare ways use the same values. They are listed in `cloudflare.ex
 | `SITE_FAMILY` | Name shown for the default theme. |
 | `DONATION_HTML` | Optional. HTML shown where the app asks for support. |
 
-The commands below need Node.js; each step can also be done in the Cloudflare dashboard.
+The commands below are only for deploying from your computer; Workers Builds creates what is missing by itself (see [below](#cloudflare-workers-builds)). They need Node.js, and each step can also be done in the Cloudflare dashboard.
 
 Do this once, before the first deploy. The first two commands print the IDs for the table above:
 
@@ -67,7 +66,7 @@ npx wrangler r2 bucket create quill-attachments
 npx wrangler queues create quill-send-jobs
 ```
 
-Also create a Turnstile widget for `PUBLIC_HOST` in the Cloudflare dashboard and note its site key and secret key, turn on Email Routing for the domain (the Worker has a `send_email` binding), and create an API token for deploying from the "Edit Cloudflare Workers" template with the permissions Account: D1: Edit and Account: Queues: Edit added. The token is the value of `CLOUDFLARE_API_TOKEN` below.
+Also create a Turnstile widget for `PUBLIC_HOST` in the Cloudflare dashboard and note its site key and secret key, turn on Email Routing for the domain (the Worker has a `send_email` binding), and, to deploy from your computer, create an API token from the "Edit Cloudflare Workers" template with the permissions Account: D1: Edit and Account: Queues: Edit added. The token is the value of `CLOUDFLARE_API_TOKEN` in `.cloudflare.env`.
 
 And this once, after the first deploy. Each command asks for the value; the secrets stay in place across later deploys:
 
@@ -111,26 +110,38 @@ sh tools/deploy.sh .cloudflare.env
 
 Run the last command again whenever you want to deploy a newer version. `tools/deploy.sh` fills the values into a temporary copy, builds the documentation into `/docs` if python3 is installed, applies new database migrations, deploys the copy and removes it. Extra arguments go to `wrangler deploy`; `sh tools/deploy.sh .cloudflare.env --dry-run` builds without touching the database or uploading. If `.cloudflare.env` also has the lines `CLOUDFLARE_API_TOKEN=...` and `CLOUDFLARE_ACCOUNT_ID=...`, they are used and `wrangler login` is not needed; if either of the two is already exported in your shell, that value wins over the file.
 
-### GitHub Actions
-
-Fork the repo, or push a copy to your own account. Fill in `.cloudflare.env` as above and add the lines `CLOUDFLARE_API_TOKEN=...` and `CLOUDFLARE_ACCOUNT_ID=...`. Then store every value as a repository secret with the [GitHub CLI](https://cli.github.com/):
-
-```sh
-grep -v '=$' .cloudflare.env | gh secret set -f - -R your-account/quill
-```
-
-The same can be done by hand under Settings → Secrets and variables → Actions. From then on the Deploy workflow deploys every push to `main`, and it can be started by hand under Actions → Deploy → Run workflow. The values are never written to a file in the repo and GitHub masks them in the logs. Without the secret `CLOUDFLARE_API_TOKEN` the workflow does nothing.
-
 ### Cloudflare Workers Builds
 
-In the Cloudflare dashboard, create a Worker named `quill` from your repository (Workers & Pages → Create → Import a repository) and set:
+Deployment is done by Cloudflare itself on every push to `main`; there is no deploy workflow in GitHub Actions. In the Cloudflare dashboard, create a Worker named `quill` from your repository (Workers & Pages → Create → Import a repository), root directory `/`. Then set, under Settings → Builds:
 
-- Deploy command: `sh tools/deploy.sh`
-- Build variables and secrets: every name from the table above with your value
-- API token: the token you created above; the token Cloudflare creates by itself cannot apply D1 migrations
-- Settings → Build → Branch control: turn off Enable Preview Builds
+- Build command: `npm ci --prefix app && npm test --prefix app`
+- Deploy command: `node tools/setup.mjs`
+- Build variables: `PUBLIC_HOST` (required) and the other names from the table above that you use: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. Add `NODE_VERSION` = `26` so the tests run on the Node version CI uses. None of these values is secret.
+- API token: pick your own **user** token (My Profile → API Tokens; account-owned tokens do not work with Workers Builds) under Settings → Builds → API token, with Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit and, for the custom domain, Workers Routes: Edit (zone). The token Cloudflare creates by itself lacks D1 and Queues, so the build would stop at the first resource.
+- Settings → Build → Branch control: turn off Enable Preview Builds. The script also refuses to run on any branch other than `main`.
+- R2 must have been enabled once in the dashboard (R2); that cannot be done through the API.
 
-Cloudflare then deploys every push to `main`. Use either this or the GitHub Actions way, not both, or each push is deployed twice.
+What the Deploy command does (`tools/setup.mjs`; Workers Builds supplies the token as `CLOUDFLARE_API_TOKEN`):
+
+1. Finds the account through the API (set `CLOUDFLARE_ACCOUNT_ID` if the token sees several accounts and none holds the Worker yet).
+2. Looks up each resource by name and reuses it: D1 database `D1_DATABASE_NAME` (default `quill`), KV namespace titled `quill-SESSIONS` (the title `wrangler kv namespace create SESSIONS` gives), R2 bucket `quill-attachments` and queue `quill-send-jobs`. The last two names are fixed on purpose: they are conventions of the app, written in `app/wrangler.jsonc`, not values tied to an account, and a test checks that the script and the config agree. Only what does not exist is created. Nothing is ever deleted, renamed, emptied or recreated.
+3. Hands the IDs it found to `tools/deploy.sh`, which fills every `__NAME__` placeholder (through `tools/render.mjs`) into a temporary copy, builds `/docs`, applies pending D1 migrations with `wrangler d1 migrations apply DB --remote` against that copy's database, deploys it and removes it. If python3 with venv is missing in the build image the site is deployed without `/docs`.
+
+If the Worker is already deployed, the script compares the database and namespace it found with the ones the Worker is bound to and stops, creating nothing, if they differ. An installation whose resources have other names sets the build variables `D1_DATABASE_ID` and `KV_SESSIONS_ID` once; they are then looked up by ID and must exist.
+
+Check what would happen without changing anything, from your computer:
+
+```sh
+CLOUDFLARE_API_TOKEN=... PUBLIC_HOST=letters.example.com node tools/setup.mjs --check
+```
+
+Choices worth knowing:
+
+- No settings are saved in KV. The build variables stay in Workers Builds across builds, and the only discovered values (the IDs) are looked up again each time, so a build never depends on stored state.
+- The cron trigger `* * * * *` stays in `app/wrangler.jsonc` and is applied by `wrangler deploy`. The Worker's `scheduled` handler runs every minute to queue pending sends, resume account deletions, prune visits and enforce letter retention; without it letters would not be sent. The Durable Object migration (`v1`, `CredentialRateLimiter`) also stays in that file.
+- Secrets are not handled by the script. Set `MAIL_CRED_KEY`, `TURNSTILE_SECRET`, `RESEND_API_KEY` or `SYSTEM_SMTP_PASSWORD` and the OAuth client secrets with `wrangler secret put`, as above, or under the Worker's Settings → Variables and Secrets. Deploys keep them. No token, secret or value is printed by the script or written to a tracked file.
+
+The old Deploy workflow used these repository secrets, which are now unused and can be deleted when you are ready: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` and `DONATION_HTML`. Copy the non-secret ones to the build variables first.
 
 ## Develop
 
@@ -177,9 +188,8 @@ python -m pytest -q
 | Workflow | Runs on | What it does |
 |---|---|---|
 | `ci.yml` | pull requests, `main` and the merge queue | `npm ci` and `npm run validate` in `app/`, a dry run of `tools/deploy.sh`, the tool tests and `tools/check-addresses.mjs`, and the Python tests in `kontakter/` |
-| `deploy.yml` | push to `main`, manually | deploys with `tools/deploy.sh` |
 | `pages.yml` | pull requests, `main` | builds the documentation and publishes it to GitHub Pages from `main` |
 | `security.yml` | pull requests, `main`, the merge queue, weekly | Semgrep and Trivy (filesystem scan) with SARIF upload to code scanning; pull requests from forks upload no SARIF and get a text summary in the job log instead |
 | `claude.yml` | comments, reviews and new issues | Claude Code answers requests in issues and pull requests |
 
-Actions are pinned by commit SHA and recorded in `.github/workflows/actions.lock`. Merging goes through GitHub's native merge queue.
+Actions are pinned by commit SHA and recorded in `.github/workflows/actions.lock`. Merging goes through GitHub's native merge queue. Labels, assignees, security alerts and the dependency tools are described in `docs/agents/repository-automation.md`.

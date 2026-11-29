@@ -2,20 +2,19 @@
 
 Ett webbverktyg för att skriva brev till politiker, myndigheter och redaktioner från sitt eget e-postkonto. Brev skickas via SMTP, Microsoft Graph eller Resend, och uppgifter om mottagare och inloggningar krypteras.
 
-Appen är en Cloudflare Worker (i `app/`) med D1, KV, R2, köer och Durable Objects. Alla inställningar är platshållare av typen `__NAMN__`, så ingen miljöspecifik uppgift ligger i koden: dina egna värden ligger i en fil som git ignorerar, i hemligheter i GitHub Actions eller i byggvariabler hos Cloudflare. I `kontakter/` finns Python-verktyg som underhåller kontaktregistret.
+Appen är en Cloudflare Worker (i `app/`) med D1, KV, R2, köer och Durable Objects. Alla inställningar är platshållare av typen `__NAMN__`, så ingen miljöspecifik uppgift ligger i koden: dina egna värden ligger i en fil som git ignorerar, eller i byggvariabler hos Cloudflare. I `kontakter/` finns Python-verktyg som underhåller kontaktregistret.
 
 ## Kör en egen kopia
 
-Det finns fyra sätt, och alla ger samma app. Välj ett.
+Det finns tre sätt, och alla ger samma app. Välj ett.
 
 | Sätt | Du behöver | Körs på |
 |---|---|---|
 | [Docker](#docker) | Docker | Din egen dator eller server |
 | [Direkt med Wrangler](#direkt-med-wrangler) | Node.js 24, ett Cloudflare-konto | Cloudflare |
-| [GitHub Actions](#github-actions) | Ett GitHub-konto, ett Cloudflare-konto | Cloudflare, vid varje push till `main` |
 | [Cloudflare Workers Builds](#cloudflare-workers-builds) | Ett GitHub- eller GitLab-konto, ett Cloudflare-konto | Cloudflare, vid varje push till `main` |
 
-Ett GitHub-konto behövs bara för de två sista. För de två första räcker det att ladda ned källkoden som ZIP-fil eller klona den.
+Ett GitHub- eller GitLab-konto behövs bara för det sista. För de två första räcker det att ladda ned källkoden som ZIP-fil eller klona den.
 
 ### Docker
 
@@ -29,13 +28,13 @@ Porten publiceras bara på den här datorn. För att nå appen från andra dator
 
 ### Dina värden hos Cloudflare
 
-De tre Cloudflare-sätten använder samma värden. De står i `cloudflare.example.env`:
+De två Cloudflare-sätten använder samma värden. De står i `cloudflare.example.env`:
 
 | Namn | Värde |
 |---|---|
 | `PUBLIC_HOST` | Värdnamnet som appen körs på, till exempel `letters.example.com`. Domänen måste finnas i ditt Cloudflare-konto. |
-| `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Namn och ID för din D1-databas. |
-| `KV_SESSIONS_ID` | ID för KV-namnrymden som håller sessionerna. |
+| `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Namn och ID för din D1-databas. Med Workers Builds används bara namnet (standard `quill`); ID:t hittas av `tools/setup.mjs`. |
+| `KV_SESSIONS_ID` | ID för KV-namnrymden som håller sessionerna. Med Workers Builds hittas den på titeln `quill-SESSIONS`. |
 | `TURNSTILE_SITE_KEY` | Webbplatsnyckeln för en Turnstile-widget. |
 | `TURNSTILE_HOSTNAMES` | Värdnamnen som widgeten får användas på, åtskilda med komma; normalt samma som `PUBLIC_HOST`. |
 | `SYSTEM_FROM_ADDRESS` | Avsändaren för bekräftelse- och lösenordsmejl. |
@@ -47,7 +46,7 @@ De tre Cloudflare-sätten använder samma värden. De står i `cloudflare.exampl
 | `SITE_FAMILY` | Namnet som visas för standardtemat. |
 | `DONATION_HTML` | Valfritt. HTML som visas där appen ber om stöd. |
 
-Kommandona nedan kräver Node.js; varje steg går också att göra i Cloudflares kontrollpanel.
+Kommandona nedan gäller bara när du driftsätter från din dator; Workers Builds skapar det som saknas själv (se [nedan](#cloudflare-workers-builds)). De kräver Node.js, och varje steg går också att göra i Cloudflares kontrollpanel.
 
 Gör detta en gång, före första driftsättningen. De två första kommandona skriver ut ID:n till tabellen ovan:
 
@@ -67,7 +66,7 @@ npx wrangler r2 bucket create quill-attachments
 npx wrangler queues create quill-send-jobs
 ```
 
-Skapa också en Turnstile-widget för `PUBLIC_HOST` i Cloudflares kontrollpanel och notera dess webbplatsnyckel och hemliga nyckel, slå på Email Routing för domänen (Workern har en `send_email`-bindning) och skapa en API-token för driftsättning från mallen "Edit Cloudflare Workers" med behörigheterna Account: D1: Edit och Account: Queues: Edit tillagda. Token är värdet för `CLOUDFLARE_API_TOKEN` nedan.
+Skapa också en Turnstile-widget för `PUBLIC_HOST` i Cloudflares kontrollpanel och notera dess webbplatsnyckel och hemliga nyckel, slå på Email Routing för domänen (Workern har en `send_email`-bindning) och, för att driftsätta från din dator, skapa en API-token från mallen "Edit Cloudflare Workers" med behörigheterna Account: D1: Edit och Account: Queues: Edit tillagda. Token är värdet för `CLOUDFLARE_API_TOKEN` i `.cloudflare.env`.
 
 Och detta en gång, efter första driftsättningen. Varje kommando frågar efter värdet; hemligheterna ligger kvar vid senare driftsättningar:
 
@@ -111,26 +110,38 @@ sh tools/deploy.sh .cloudflare.env
 
 Kör det sista kommandot igen när du vill driftsätta en nyare version. `tools/deploy.sh` fyller i värdena i en tillfällig kopia, bygger dokumentationen till `/docs` om python3 finns, kör nya databasmigreringar, driftsätter kopian och tar bort den. Extra argument går vidare till `wrangler deploy`; `sh tools/deploy.sh .cloudflare.env --dry-run` bygger utan att röra databasen eller ladda upp något. Om `.cloudflare.env` också har raderna `CLOUDFLARE_API_TOKEN=...` och `CLOUDFLARE_ACCOUNT_ID=...` används de, och `wrangler login` behövs inte; om någon av de två redan är exporterad i skalet går det värdet före filen.
 
-### GitHub Actions
-
-Forka repot, eller pusha en kopia till ditt eget konto. Fyll i `.cloudflare.env` som ovan och lägg till raderna `CLOUDFLARE_API_TOKEN=...` och `CLOUDFLARE_ACCOUNT_ID=...`. Spara sedan alla värden som hemligheter i repot med [GitHub CLI](https://cli.github.com/):
-
-```sh
-grep -v '=$' .cloudflare.env | gh secret set -f - -R ditt-konto/quill
-```
-
-Samma sak går att göra för hand under Settings → Secrets and variables → Actions. Därefter driftsätter arbetsflödet Deploy varje push till `main`, och det kan startas för hand under Actions → Deploy → Run workflow. Värdena skrivs aldrig till någon fil i repot och GitHub maskerar dem i loggarna. Utan hemligheten `CLOUDFLARE_API_TOKEN` gör arbetsflödet ingenting.
-
 ### Cloudflare Workers Builds
 
-Skapa en Worker med namnet `quill` från ditt repo i Cloudflares kontrollpanel (Workers & Pages → Create → Import a repository) och ange:
+Cloudflare driftsätter själv vid varje push till `main`; det finns inget deploy-arbetsflöde i GitHub Actions. Skapa en Worker med namnet `quill` från ditt repo i Cloudflares kontrollpanel (Workers & Pages → Create → Import a repository), rotkatalog `/`. Ange sedan under Settings → Builds:
 
-- Deploy command: `sh tools/deploy.sh`
-- Build variables and secrets: varje namn i tabellen ovan med ditt värde
-- API token: den token du skapade ovan; den token som Cloudflare skapar själv kan inte köra D1-migreringar
-- Settings → Build → Branch control: stäng av Enable Preview Builds
+- Build command: `npm ci --prefix app && npm test --prefix app`
+- Deploy command: `node tools/setup.mjs`
+- Build variables: `PUBLIC_HOST` (krävs) och de andra namnen från tabellen ovan som du använder: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. Lägg till `NODE_VERSION` = `26` så att testerna körs på samma Node-version som CI. Inget av värdena är hemligt.
+- API token: välj en egen **användartoken** (My Profile → API Tokens; kontoägda tokens fungerar inte med Workers Builds) under Settings → Builds → API token, med Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit och, för den egna domänen, Workers Routes: Edit (zon). Den token som Cloudflare skapar själv saknar D1 och Queues, så bygget stannar vid första resursen.
+- Settings → Build → Branch control: stäng av Enable Preview Builds. Skriptet vägrar dessutom köra på andra grenar än `main`.
+- R2 måste ha aktiverats en gång i kontrollpanelen (R2); det går inte via API.
 
-Cloudflare driftsätter sedan varje push till `main`. Använd antingen detta eller GitHub Actions, inte båda, annars driftsätts varje push två gånger.
+Det Deploy command gör (`tools/setup.mjs`; Workers Builds ger token som `CLOUDFLARE_API_TOKEN`):
+
+1. Hittar kontot via API:t (sätt `CLOUDFLARE_ACCOUNT_ID` om token ser flera konton och inget av dem ännu har Workern).
+2. Slår upp varje resurs på namn och återanvänder den: D1-databasen `D1_DATABASE_NAME` (standard `quill`), KV-namnrymden med titeln `quill-SESSIONS` (titeln som `wrangler kv namespace create SESSIONS` ger), R2-bucketen `quill-attachments` och kön `quill-send-jobs`. De två sista namnen är fasta med avsikt: de är konventioner i appen, skrivna i `app/wrangler.jsonc`, inte värden som hör till ett konto, och ett test kontrollerar att skriptet och konfigurationen stämmer överens. Bara det som saknas skapas. Inget raderas, byter namn, töms eller skapas om.
+3. Lämnar de ID:n den hittade till `tools/deploy.sh`, som fyller i alla platshållare `__NAMN__` (via `tools/render.mjs`) i en tillfällig kopia, bygger `/docs`, kör väntande D1-migreringar med `wrangler d1 migrations apply DB --remote` mot kopians databas, driftsätter den och tar bort den. Saknas python3 med venv i bygg-avbildningen driftsätts sajten utan `/docs`.
+
+Om Workern redan är driftsatt jämför skriptet databasen och namnrymden det hittade med dem Workern är bunden till, och stannar utan att skapa något om de skiljer sig. En installation vars resurser har andra namn sätter byggvariablerna `D1_DATABASE_ID` och `KV_SESSIONS_ID` en gång; de slås då upp på ID och måste finnas.
+
+Kontrollera vad som skulle hända utan att ändra något, från din dator:
+
+```sh
+CLOUDFLARE_API_TOKEN=... PUBLIC_HOST=letters.example.com node tools/setup.mjs --check
+```
+
+Val som är bra att känna till:
+
+- Inga inställningar sparas i KV. Byggvariablerna ligger kvar i Workers Builds mellan byggen, och de enda upptäckta värdena (ID:na) slås upp på nytt varje gång, så ett bygge är aldrig beroende av sparat tillstånd.
+- Cron-triggern `* * * * *` ligger kvar i `app/wrangler.jsonc` och tillämpas av `wrangler deploy`. Workerns `scheduled`-hanterare körs varje minut för att köa väntande utskick, återuppta kontoborttagningar, rensa besök och tillämpa gallring av brev; utan den skickas inga brev. Durable Object-migreringen (`v1`, `CredentialRateLimiter`) ligger också kvar i den filen.
+- Hemligheter hanteras inte av skriptet. Sätt `MAIL_CRED_KEY`, `TURNSTILE_SECRET`, `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD` och OAuth-klienthemligheterna med `wrangler secret put`, som ovan, eller under Workerns Settings → Variables and Secrets. Driftsättningar behåller dem. Skriptet skriver aldrig ut någon token, hemlighet eller värde och skriver inget till en spårad fil.
+
+Det gamla Deploy-arbetsflödet använde dessa hemligheter i repot, som nu är oanvända och kan raderas när du vill: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` och `DONATION_HTML`. Kopiera först de icke-hemliga till byggvariablerna.
 
 ## Utveckla
 
@@ -177,11 +188,10 @@ python -m pytest -q
 | Arbetsflöde | Utlösare | Gör |
 |---|---|---|
 | `ci.yml` | pull requests, `main` och merge queue | `npm ci` och `npm run validate` i `app/`, torrkörning av `tools/deploy.sh`, verktygstesterna och `tools/check-addresses.mjs`, samt Python-testerna i `kontakter/` |
-| `deploy.yml` | push till `main`, manuellt | driftsätter med `tools/deploy.sh` |
 | `pages.yml` | pull requests, `main` | bygger dokumentationen och publicerar den på GitHub Pages från `main` |
 | `security.yml` | pull requests, `main`, merge queue, varje vecka | Semgrep och Trivy (filsystemsskanning) med SARIF-uppladdning till kodskanningen; pull requests från forks laddar inte upp SARIF utan får en textsammanfattning i jobbloggen |
 | `claude.yml` | kommentarer, granskningar och nya ärenden | Claude Code svarar på förfrågningar i ärenden och pull requests |
 
-Åtgärderna är fästa vid commit-SHA och finns i `.github/workflows/actions.lock`. Merge sker via GitHubs egen merge queue.
+Åtgärderna är fästa vid commit-SHA och finns i `.github/workflows/actions.lock`. Merge sker via GitHubs egen merge queue. Etiketter, tilldelning, säkerhetslarm och beroendeverktyg beskrivs i `docs/agents/repository-automation.md`.
 
 English: see [docs/eng/README.md](docs/eng/README.md).
