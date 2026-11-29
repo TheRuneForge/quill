@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   sync-alerts:
-    name: Create issues from open security alerts
+    name: Sync issues with security alerts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -28,7 +28,7 @@ jobs:
           permission-vulnerability-alerts: read
           permission-security-events: read
           permission-secret-scanning-alerts: read
-      - name: Create or reopen alert issues
+      - name: Create, reopen and close alert issues
         env:
           ALERTS_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -122,6 +122,12 @@ jobs:
                       return results
                   page += 1
 
+          # Issues in a public repository are public, while Dependabot and secret scanning
+          # alerts are visible only to people with access to the alerts. So a public
+          # repository gets no secret scanning issues and only a pointer for Dependabot
+          # alerts; code scanning alerts are visible to anyone who can read the code.
+          IS_PUBLIC = not request("GET", f"/repos/{REPOSITORY}").get("private", True)
+
           def severity_label(value, fallback="unknown"):
               value = (value or "").lower()
               return value if value in {"critical", "high", "medium", "low"} else fallback
@@ -139,6 +145,8 @@ jobs:
 
           def make_alert(kind, alert):
               number = alert["number"]
+              if kind == "secret-scanning" and IS_PUBLIC:
+                  return None
               if kind == "dependabot":
                   dependency = alert.get("dependency") or {}
                   package = dependency.get("package") or {}
@@ -157,6 +165,10 @@ jobs:
                   label_type = "type:dependency-vulnerability"
                   url = alert.get("html_url") or ""
                   summary = advisory.get("summary") or "Dependabot reported a vulnerable dependency."
+                  if IS_PUBLIC:
+                      title = f"[{severity.upper()}] Dependabot alert #{number}"
+                      details = []
+                      summary = "A Dependabot alert is open. Its details are visible only to people with access to this repository's security alerts."
               elif kind == "code-scanning":
                   rule = alert.get("rule") or {}
                   instance = alert.get("most_recent_instance") or {}
@@ -259,6 +271,9 @@ jobs:
               ("secret-scanning", f"{secret_endpoint}&secret_type={generic_secret_types}", get_all, True),
           ]
           seen_keys = set()
+          open_keys = set()
+          # A kind can only close issues when every query for it succeeded.
+          complete = {"dependabot": True, "code-scanning": True, "secret-scanning": True}
           for kind, endpoint, collector, optional in endpoints:
               try:
                   source_alerts = collector(endpoint, token=ALERTS_TOKEN)
@@ -267,18 +282,22 @@ jobs:
                   # every repository (for example public ones answer 404).
                   if kind == "secret-scanning" and "HTTP 404" in str(error):
                       print(f"Skipping {kind} alerts: the API reports them as unavailable for this repository.")
+                      complete[kind] = False
                       continue
                   if optional:
                       # The default query does not return the generic types, so a failure
                       # here means alerts were missed and has to show in the status.
+                      complete[kind] = False
                       source_errors.append(("secret-scanning (generic types)", str(error)))
                       print(f"ERROR: Could not collect generic {kind} alerts: {error}", file=sys.stderr)
                       continue
+                  complete[kind] = False
                   source_errors.append((kind, str(error)))
                   print(f"ERROR: Could not collect {kind} alerts: {error}", file=sys.stderr)
                   continue
+              open_keys.update(f"{kind}:{alert['number']}" for alert in source_alerts)
               new_alerts = [make_alert(kind, alert) for alert in source_alerts]
-              new_alerts = [alert for alert in new_alerts if alert["key"] not in seen_keys]
+              new_alerts = [alert for alert in new_alerts if alert and alert["key"] not in seen_keys]
               seen_keys.update(alert["key"] for alert in new_alerts)
               alerts.extend(new_alerts)
               print(f"Collected {len(new_alerts)} open {kind} alerts.")
@@ -361,12 +380,32 @@ jobs:
               existing[alert["key"]] = issue
               print(f"Created issue #{issue['number']} for {alert['key']}")
 
+          # An issue whose alert is no longer open is closed, so that it does not stay
+          # an active-looking ticket. Only kinds that were collected completely count.
+          closed = 0
+          failed_closures = []
+          for key, issue in existing.items():
+              if issue.get("state") != "open" or key in open_keys or not complete[key.split(":", 1)[0]]:
+                  continue
+              try:
+                  request("PATCH", f"/repos/{REPOSITORY}/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"})
+                  closed += 1
+                  print(f"Closed issue #{issue['number']}: {key} is no longer open")
+                  request("POST", f"/repos/{REPOSITORY}/issues/{issue['number']}/comments", {
+                      "body": "The security alert behind this issue is no longer open, so this issue was closed automatically. It is reopened if the alert comes back."
+                  })
+              except RuntimeError as error:
+                  failed_closures.append(key)
+                  print(f"ERROR: Could not close the issue for {key}: {error}", file=sys.stderr)
+
           print(
               f"Security alert sync complete: {len(alerts)} collected open alerts, "
-              f"{created} issues created, {reopened} reopened, {unchanged} already tracked."
+              f"{created} issues created, {reopened} reopened, {closed} closed, {unchanged} already tracked."
           )
           if failed_alerts:
               sys.exit(f"Could not create or reopen issues for: {', '.join(failed_alerts)}")
+          if failed_closures:
+              sys.exit(f"Could not close issues for: {', '.join(failed_closures)}")
           if source_errors:
               failed_sources = ", ".join(sorted({kind for kind, _ in source_errors}))
               sys.exit(f"Security alert collection incomplete; failed sources: {failed_sources}")
