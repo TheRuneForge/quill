@@ -1,5 +1,5 @@
 # The documentation site's build tools (Zensical and what it needs), pinned so
-# the build is the same every time; Renovate keeps them on the latest versions.
+# the build is the same every time; Dependabot keeps them on the latest versions.
 # Used by .github/workflows/pages.yml.
 click==8.5.1
 deepmerge==4.0.0
