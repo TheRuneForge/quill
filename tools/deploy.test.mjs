@@ -1,6 +1,6 @@
 // tools/deploy.sh renders a temporary copy, applies D1 migrations and hands
-// the copy to wrangler; the Deploy workflow feeds it every declared value from
-// the repository secrets.
+// the copy to wrangler. Workers Builds reaches it through tools/setup.mjs, with
+// the values taken from its build variables.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -81,11 +81,13 @@ test("takes the values from the environment and treats unset names as empty", ()
     PUBLIC_HOST: "letters.example.net",
     D1_DATABASE_NAME: "letters",
     D1_DATABASE_ID: "11111111-1111-1111-1111-111111111111",
+    KV_SESSIONS_ID: "22222222222222222222222222222222",
   });
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(run.commands, ["wrangler deploy --dry-run"]);
   assert.match(run.config, /"pattern": "letters\.example\.net"/);
   assert.match(run.config, /"database_id": "11111111-1111-1111-1111-111111111111"/);
+  assert.match(run.config, /"id": "22222222222222222222222222222222"/);
   assert.doesNotMatch(run.config, /__[A-Z][A-Z0-9_]*__/);
 });
 
@@ -111,16 +113,4 @@ test("hands the Cloudflare account in a values file, or in a file it names, to w
   const named = valuesFile(t, "CLOUDFLARE_ACCOUNT_ID=@account.txt");
   writeFileSync(join(dirname(named), "account.txt"), `${"3".repeat(32)}\r\n`);
   assert.equal(deploy([named, "--dry-run"]).account, "3".repeat(32));
-});
-
-test("the Deploy workflow passes every declared value and the Cloudflare token", () => {
-  const workflow = readFileSync(join(root, ".github/workflows/deploy.yml"), "utf8");
-  for (const name of [...declared, "CLOUDFLARE_API_TOKEN"])
-    assert.ok(
-      workflow.includes(`      ${name}: \${{ secrets.${name} }}\n`),
-      `${name} is missing from the deploy job's env`,
-    );
-  assert.match(workflow, /run: sh tools\/deploy\.sh\n/);
-  // Only the deploy step sees the values, not the install and test steps.
-  assert.doesNotMatch(workflow, /^    env:/m);
 });
