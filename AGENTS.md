@@ -14,7 +14,7 @@
 ## Git and review
 
 - Squash merge, signed commits.
-- Merging is done by the merge queue. After creating a PR, queue it by commenting `@mergifyio queue`. Do not run `gh pr merge`.
+- Merging is done by GitHub's native merge queue. After creating a PR, enable auto-merge on it (`gh pr merge --auto --squash`) and let the queue merge it. Do not merge it directly.
 - Never merge, rebase or update a PR branch yourself. The merge queue updates it against main and tests it before merging.
 - Never push to main. Never force-push.
 - If a PR is dequeued or a check fails, fix it on the same branch, push, and queue it again. Do not open a replacement PR.
