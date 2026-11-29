@@ -1,1 +1,5 @@
+# Code owners review changes to what a workflow runs: the workflows, the scripts they
+# call and this file. Everything else needs no code-owner review.
 /.github/workflows/ @DataRunesmith
+/.github/scripts/ @DataRunesmith
+/.github/CODEOWNERS @DataRunesmith
