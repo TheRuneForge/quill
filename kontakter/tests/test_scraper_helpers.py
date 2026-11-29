@@ -105,3 +105,22 @@ def test_main_loads_region_sources_without_shadowing_module(monkeypatch, tmp_pat
 
     assert calls == ["regioner"]
     assert (tmp_path / "Alla_regioner.vcf").is_file()
+
+
+def test_documented_relative_directories_are_accepted(monkeypatch):
+    # The checked-in .env.example uses ./output and ./logs; outside test mode
+    # they resolve beside the scraper and anything undocumented is refused.
+    monkeypatch.delenv("QUILL_SCRAPER_TEST_MODE")
+    base = sc.Path(sc.__file__).resolve().parent
+    created = [path for path in (base / "output", base / "logs") if not path.exists()]
+    try:
+        monkeypatch.setenv("OUTPUT_DIR", "./output")
+        monkeypatch.setenv("LOG_DIR", "./logs")
+        assert sc.configured_directory("OUTPUT_DIR", "/output") == base / "output"
+        assert sc.configured_directory("LOG_DIR", "/logs") == base / "logs"
+        monkeypatch.setenv("OUTPUT_DIR", "/etc")
+        with pytest.raises(ValueError, match="OUTPUT_DIR"):
+            sc.configured_directory("OUTPUT_DIR", "/output")
+    finally:
+        for path in created:
+            path.rmdir()
