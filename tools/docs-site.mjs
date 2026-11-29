@@ -30,7 +30,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 
 
@@ -114,13 +113,21 @@ if (protectedRoots.some((path) => out === path || isWithin(out, path) || isWithi
 }
 // The output directory is emptied before it is written, so it must not hold
 // files that Git tracks. In a Git work tree a failing check aborts; outside one
-// (no .git entry) there is nothing to check. --literal-pathspecs keeps a
+// (no .git entry here or in any parent directory) there is nothing to check. The
+// working directory can sit inside a work tree without a .git entry of its own, so
+// the parents count too. --literal-pathspecs keeps a
 // directory name such as ":(exclude)*" from being read as pathspec syntax.
 // Git is looked up in fixed system directories, not through PATH.
 const gitExecutable = ["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git"].find((path) =>
   existsSync(path),
 );
-if (existsSync(resolve(root, ".git"))) {
+const insideWorkTree = (() => {
+  for (let dir = root; ; dir = dirname(dir)) {
+    if (existsSync(resolve(dir, ".git"))) return true;
+    if (dirname(dir) === dir) return false;
+  }
+})();
+if (insideWorkTree) {
   if (!gitExecutable) throw new Error("could not check the output directory against Git: git was not found");
   let tracked;
   try {

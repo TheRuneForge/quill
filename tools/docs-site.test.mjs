@@ -122,3 +122,19 @@ test("a failing Git check aborts instead of allowing the output to be replaced",
   assert.match(result.stderr, /could not check the output directory against Git/);
   assert.equal(readFileSync(sentinel, "utf8"), "keep");
 });
+
+test("a directory inside a Git work tree is checked even without a .git entry of its own", (t) => {
+  const parent = fixture(t);
+  mkdirSync(join(parent, ".git"));
+  const root = join(parent, "work");
+  mkdirSync(join(root, "docs"), { recursive: true });
+  writeFileSync(join(root, "zensical.toml"), 'repo_url = "https://github.com/TheRuneForge/quill"\n');
+  writeFileSync(join(root, "README.md"), "# Home\n");
+  mkdirSync(join(root, "custom-sources"));
+  const sentinel = join(root, "custom-sources", "keep.txt");
+  writeFileSync(sentinel, "keep");
+  const result = run(root, ["--wiki", "custom-sources"]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /could not check the output directory against Git/);
+  assert.equal(readFileSync(sentinel, "utf8"), "keep");
+});
