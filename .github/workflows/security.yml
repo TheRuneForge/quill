@@ -90,7 +90,7 @@ jobs:
           format: sarif
           output: trivy.sarif
           version: v0.76.2
-          scanners: vuln,misconfig,secret,license
+          scanners: vuln,misconfig,secret
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "0"
           cache: false
@@ -107,11 +107,44 @@ jobs:
           path: trivy.sarif
           if-no-files-found: error
           retention-days: 1
-      - name: Summarize trivy-filesystem findings when SARIF upload is unavailable
-        if: ${{ !cancelled() && hashFiles('trivy.sarif') != '' && (steps.trivy_scan.outcome == 'failure' || steps.trivy_artifact.outcome == 'failure' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true)) }}
+      - name: Run Trivy license scan for production dependencies
+        id: trivy_license_scan
         env:
-          SARIF_FILE: trivy.sarif
+          TRIVY_INCLUDE_DEV_DEPS: "false"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: sarif
+          output: trivy-license.sarif
+          version: v0.76.2
+          scanners: license
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          exit-code: "0"
+          cache: false
+      - name: Remove informational license notices
+        if: ${{ !cancelled() && steps.trivy_license_scan.outcome == 'success' }}
         run: |
+          jq '(.runs[].results) |= map(select(.level != "note"))' trivy-license.sarif > trivy-license.filtered.sarif
+          mv trivy-license.filtered.sarif trivy-license.sarif
+      - name: Validate production license SARIF
+        if: ${{ !cancelled() && steps.trivy_license_scan.outcome == 'success' }}
+        run: test -s trivy-license.sarif
+      - name: Preserve production license SARIF
+        id: trivy_license_artifact
+        if: ${{ !cancelled() && steps.trivy_license_scan.outcome == 'success' && hashFiles('trivy-license.sarif') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-trivy-license
+          path: trivy-license.sarif
+          if-no-files-found: error
+          retention-days: 1
+      - name: Summarize trivy-filesystem findings when SARIF upload is unavailable
+        if: ${{ !cancelled() && (hashFiles('trivy.sarif') != '' || hashFiles('trivy-license.sarif') != '') && (steps.trivy_scan.outcome == 'failure' || steps.trivy_artifact.outcome == 'failure' || steps.trivy_license_scan.outcome == 'failure' || steps.trivy_license_artifact.outcome == 'failure' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true)) }}
+        run: |
+          for SARIF_FILE in trivy.sarif trivy-license.sarif; do
+          if [ -s "$SARIF_FILE" ]; then
+          echo "== $SARIF_FILE"
           jq -r '
             [
               .runs[] as $run
@@ -143,6 +176,8 @@ jobs:
                 )
               end
           ' "$SARIF_FILE"
+          fi
+          done
   publish-sarif:
     name: Publish SARIF results
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
@@ -173,6 +208,7 @@ jobs:
           set -eu
           if [ "${{ needs.semgrep.result }}" = "success" ]; then test -s "$RUNNER_TEMP/sarif-artifacts/semgrep.sarif"; fi
           if [ "${{ needs.trivy.result }}" = "success" ]; then test -s "$RUNNER_TEMP/sarif-artifacts/trivy.sarif"; fi
+          if [ "${{ needs.trivy.result }}" = "success" ]; then test -s "$RUNNER_TEMP/sarif-artifacts/trivy-license.sarif"; fi
       - name: Upload Semgrep results
         id: upload_semgrep
         if: ${{ !cancelled() && steps.checkout_source.outcome == 'success' && needs.semgrep.result == 'success' }}
@@ -207,11 +243,19 @@ jobs:
           sarif_file: ${{ runner.temp }}/sarif-artifacts/trivy.sarif
           checkout_path: ${{ github.workspace }}
           category: trivy-filesystem
+      - name: Upload production license results
+        id: upload_trivy_license
+        if: ${{ !cancelled() && steps.checkout_source.outcome == 'success' && needs.trivy.result == 'success' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/sarif-artifacts/trivy-license.sarif
+          checkout_path: ${{ github.workspace }}
+          category: trivy-license
       - name: Summarize Trivy findings if SARIF publication fails
-        if: ${{ !cancelled() && (steps.upload_trivy.outcome == 'failure' || steps.checkout_source.outcome == 'failure') }}
-        env:
-          SARIF_FILE: ${{ runner.temp }}/sarif-artifacts/trivy.sarif
+        if: ${{ !cancelled() && (steps.upload_trivy.outcome == 'failure' || steps.upload_trivy_license.outcome == 'failure' || steps.checkout_source.outcome == 'failure') }}
         run: |
+          for SARIF_FILE in "$RUNNER_TEMP/sarif-artifacts/trivy.sarif" "$RUNNER_TEMP/sarif-artifacts/trivy-license.sarif"; do
+          echo "== $SARIF_FILE"
           if [ -s "$SARIF_FILE" ]; then
           jq -r '
             [
@@ -247,3 +291,4 @@ jobs:
           else
             echo "Trivy SARIF artifact is unavailable."
           fi
+          done
