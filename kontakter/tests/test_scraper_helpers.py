@@ -1,4 +1,6 @@
 import asyncio
+import os
+import stat
 
 import pytest
 
@@ -107,20 +109,103 @@ def test_main_loads_region_sources_without_shadowing_module(monkeypatch, tmp_pat
     assert (tmp_path / "Alla_regioner.vcf").is_file()
 
 
-def test_documented_relative_directories_are_accepted(monkeypatch):
-    # The checked-in .env.example uses ./output and ./logs; outside test mode
-    # they resolve beside the scraper and anything undocumented is refused.
-    monkeypatch.delenv("QUILL_SCRAPER_TEST_MODE")
-    base = sc.Path(sc.__file__).resolve().parent
-    created = [path for path in (base / "output", base / "logs") if not path.exists()]
+def test_output_directory_is_confined_to_documented_roots(monkeypatch, tmp_path):
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
+    assert sc._configured_directory("OUTPUT_DIR", "/output") == str(tmp_path.resolve())
+
+    monkeypatch.setenv("OUTPUT_DIR", "/etc")
+    with pytest.raises(ValueError, match="OUTPUT_DIR"):
+        sc._configured_directory("OUTPUT_DIR", "/output")
+
+
+def test_output_files_must_be_direct_children_of_output_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(sc, "OUT_DIR", str(tmp_path))
+    allowed = tmp_path / "region.vcf"
+    assert sc._safe_output_file(str(allowed)) == str(allowed)
+
+    with pytest.raises(ValueError, match="Utdatafilen"):
+        sc._safe_output_file(str(tmp_path.parent / "outside.vcf"))
+
+    outside = tmp_path.parent / "outside-target.vcf"
+    outside.write_text("keep", encoding="utf-8")
+    link = tmp_path / "linked.vcf"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="Utdatafilen"):
+        sc._safe_output_file(str(link))
+
+
+def test_scraper_log_values_and_region_filenames_are_safe():
+    assert sc._safe_log_value("logs\r\nforged") == r"logs\r\nforged"
+    filename = sc._safe_filename("../Region/Dalarna")
+    assert "/" not in filename
+    assert "\\" not in filename
+    assert not filename.startswith(".")
+
+
+def test_regions_that_normalize_alike_get_distinct_filenames():
+    names = sc._RegionFilenames()
+    plain = names("A B")
+    other = names("A+B")
+    assert plain == "A_B"
+    assert other != plain
+    assert other.startswith("A_B-")
+    # Repeating a region keeps its file name; case-insensitive clashes are separated too.
+    assert names("A B") == plain
+    assert names("a b").casefold() != plain.casefold()
+    # The disambiguated name is stable for the same input.
+    assert sc._RegionFilenames()("A B") == plain
+    assert sc._RegionFilenames()("A+B") == "A_B"
+    assert names("A+B") == other
+
+
+def test_a_digest_suffixed_name_cannot_be_taken_twice():
+    import hashlib
+
+    digest = hashlib.sha256(b"A+B").hexdigest()[:8]
+    names = sc._RegionFilenames()
+    first = names("A B")
+    second = names(f"A_B-{digest}")
+    third = names("A+B")
+    assert len({first, second, third}) == 3
+    assert {n.casefold() for n in (first, second, third)} == {first.casefold(), second.casefold(), third.casefold()}
+    assert names("A B") == first
+    assert names(f"A_B-{digest}") == second
+    assert names("A+B") == third
+
+
+def test_symlinked_directory_cannot_escape_the_allowed_roots(monkeypatch, tmp_path):
+    link = tmp_path / "linked"
+    link.symlink_to("/etc")
+    monkeypatch.setenv("OUTPUT_DIR", str(link))
+    with pytest.raises(ValueError, match="OUTPUT_DIR"):
+        sc._configured_directory("OUTPUT_DIR", "/output")
+    monkeypatch.setenv("OUTPUT_DIR", "/run/secrets")
+    with pytest.raises(ValueError, match="OUTPUT_DIR"):
+        sc._configured_directory("OUTPUT_DIR", "/output")
+
+
+def test_log_file_is_never_created_private_to_the_owner(tmp_path):
+    previous = os.umask(0)
     try:
-        monkeypatch.setenv("OUTPUT_DIR", "./output")
-        monkeypatch.setenv("LOG_DIR", "./logs")
-        assert sc.configured_directory("OUTPUT_DIR", "/output") == base / "output"
-        assert sc.configured_directory("LOG_DIR", "/logs") == base / "logs"
-        monkeypatch.setenv("OUTPUT_DIR", "/etc")
-        with pytest.raises(ValueError, match="OUTPUT_DIR"):
-            sc.configured_directory("OUTPUT_DIR", "/output")
+        sc._open_log_stream(str(tmp_path)).close()
     finally:
-        for path in created:
-            path.rmdir()
+        os.umask(previous)
+    mode = stat.S_IMODE((tmp_path / "scraper.log").stat().st_mode)
+    assert mode & 0o077 == 0
+
+
+def test_log_file_is_not_opened_through_a_symlink(tmp_path):
+    with sc._open_log_stream(str(tmp_path)) as stream:
+        stream.write("one\n")
+    with sc._open_log_stream(str(tmp_path)) as stream:
+        stream.write("two\n")
+    assert (tmp_path / "scraper.log").read_text(encoding="utf-8") == "one\ntwo\n"
+
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("keep", encoding="utf-8")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "scraper.log").symlink_to(target)
+    with pytest.raises(OSError):
+        sc._open_log_stream(str(other))
+    assert target.read_text(encoding="utf-8") == "keep"

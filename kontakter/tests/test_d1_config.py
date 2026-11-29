@@ -2,8 +2,6 @@ from pathlib import Path
 import importlib.util
 import sys
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRAPER = ROOT / "scraper"
 sys.path.insert(0, str(SCRAPER))
@@ -29,7 +27,7 @@ class DummySession:
 
 def base_env(monkeypatch):
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a" * 32)
-    monkeypatch.setenv("D1_DATABASE_UUID", "b" * 32)
+    monkeypatch.setenv("D1_DATABASE_UUID", "11111111-1111-1111-1111-111111111111")
 
 
 def test_d1_client_uses_cloudflare_api_token(monkeypatch):
@@ -58,18 +56,30 @@ def test_old_token_names_do_not_fallback(monkeypatch):
         raise AssertionError("old token names must not be accepted")
 
 
-
-def test_d1_client_rejects_invalid_cloudflare_identifiers(monkeypatch):
+def test_d1_client_builds_url_from_validated_identifiers(monkeypatch):
     base_env(monkeypatch)
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf-token")
-    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account/../other")
 
+    client = d1.D1Client(session=DummySession())
+
+    assert client.url == (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        + "a" * 32
+        + "/d1/database/11111111-1111-1111-1111-111111111111/query"
+    )
+
+
+def test_d1_client_rejects_path_and_url_delimiters_in_identifiers(monkeypatch):
+    import pytest
+
+    base_env(monkeypatch)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a" * 31 + "/evil")
     with pytest.raises(ValueError, match="CLOUDFLARE_ACCOUNT_ID"):
         d1.D1Client(session=DummySession())
 
     base_env(monkeypatch)
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf-token")
-    monkeypatch.setenv("D1_DATABASE_UUID", "database/../other")
-
+    monkeypatch.setenv("D1_DATABASE_UUID", "11111111-1111-1111-1111-111111111111?x=1")
     with pytest.raises(ValueError, match="D1_DATABASE_UUID"):
         d1.D1Client(session=DummySession())
