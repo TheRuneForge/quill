@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const script = fileURLToPath(new URL("./docs-site.mjs", import.meta.url));
+const cspScript = fileURLToPath(new URL("./csp-hashes.mjs", import.meta.url));
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "quill-docs-site-"));
@@ -45,7 +46,7 @@ test("wiki output cannot traverse outside the working directory", (t) => {
 
 test("CSP scan cannot traverse outside the working directory", (t) => {
   const root = fixture(t);
-  const result = run(root, ["--csp-hashes", "../"]);
+  const result = spawnSync(process.execPath, [cspScript, "../"], { cwd: root, encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /scan directory/);
 });

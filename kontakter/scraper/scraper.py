@@ -934,6 +934,19 @@ def spara_vcf(namn, emails, path):
     log.info(f"Sparad: {_safe_log_value(path)}")
 
 
+def _person_line(person_namn, email, party, role):
+    """En rad i .txt-listan: 'Namn <email> (PARTI) [Roll]', eller bara 'email (PARTI)
+    [Roll]' när namn saknas; parti och roll utelämnas helt om de är okända."""
+    suffix = ""
+    if party:
+        suffix += f" ({party})"
+    if role:
+        suffix += f" [{role}]"
+    if person_namn:
+        return f"{person_namn} <{email}>{suffix}"
+    return f"{email}{suffix}"
+
+
 def spara_txt(alla_people, path):
     """Skriver en läsbar lista över samtliga kommuners/regioners förtroendevalda,
     sorterad alfabetiskt på kommun/region-namn och sedan på ledamotens namn
@@ -950,15 +963,7 @@ def spara_txt(alla_people, path):
         for person_namn, email, party, role in sorted(
             people, key=lambda pe: swedish_key(pe[0] or pe[1])
         ):
-            suffix = ""
-            if party:
-                suffix += f" ({party})"
-            if role:
-                suffix += f" [{role}]"
-            if person_namn:
-                lines.append(f"{person_namn} <{email}>{suffix}")
-            else:
-                lines.append(f"{email}{suffix}")
+            lines.append(_person_line(person_namn, email, party, role))
         lines.append("")
 
     with open(path, "w", encoding="utf-8") as f:
