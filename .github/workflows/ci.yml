@@ -23,9 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
+      - run: sh .github/scripts/ubuntu-toolchain.sh nodejs npm
       - run: npm ci
         working-directory: app
       - run: npm run validate
@@ -43,8 +41,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15"
-      - run: pip install -r requirements-dev.txt requests pypdf dnspython playwright
+      - run: sh "$GITHUB_WORKSPACE/.github/scripts/ubuntu-toolchain.sh" python3 python3-venv
+      # Ubuntu's Python refuses pip outside a virtual environment (PEP 668).
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/kontakter-venv"
+          echo "$RUNNER_TEMP/kontakter-venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/kontakter-venv/bin/pip" install -r requirements-dev.txt requests pypdf dnspython playwright
       - run: python -m pytest -q

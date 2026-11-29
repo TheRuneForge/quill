@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "types": "wrangler types",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "test:coverage": "c8 node --experimental-strip-types --test tests/*.test.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:coverage": "c8 node --import tsx --test tests/*.test.ts",
     "typecheck": "wrangler types && tsc --noEmit",
     "validate": "npm test && node --test ../scripts/verify-production.test.mjs && for f in public/*.js; do node --check \"$f\" || exit 1; done && wrangler d1 migrations apply DB --local && wrangler types && tsc --noEmit && wrangler deploy --dry-run"
   },
@@ -14,6 +14,7 @@
     "@cloudflare/workers-types": "5.20261121.1",
     "@types/node": "26.6.6",
     "c8": "12.0.0",
+    "tsx": "4.23.15",
     "typescript": "7.0.2",
     "wrangler": "4.166.0"
   },
