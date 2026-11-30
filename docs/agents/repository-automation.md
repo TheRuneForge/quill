@@ -4,48 +4,9 @@ What the repository does by itself, and what it needs from the owner. Read this 
 
 ## Merging
 
-- `main` is protected by a ruleset: squash merges only, signed commits, review by the code owners, CodeQL code scanning and GitHub's native merge queue.
-- Enable auto-merge on a pull request (`gh pr merge --auto --squash`). The queue updates the branch against `main`, runs the checks on the merge group and merges when everything is green.
+- When a pull request is ready, enable auto-merge on it (`gh pr merge --auto --squash`). The queue updates the branch against `main`, runs the checks on the merge group and merges when everything is green.
 - A pull request that changes `.github/workflows/`, the scripts they run in `.github/scripts/` or `.github/CODEOWNERS` itself needs a review by the owner named in `.github/CODEOWNERS`. Nothing else is covered, so other changes need no code-owner review.
 - The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result.
-
-## Routine for every pull request
-
-These steps are not optional and not one-off. Run them for every pull request you open or touch, every time, without waiting to be asked. A pull request is not done until each step has been checked, not when you push.
-
-This routine is the exception that `AGENTS.md` names to "check a PR's state only when asked": each check is a single read at the moment this routine names (after a push, when the checks have finished, after a branch update, before you call the pull request done). It never means a subscription, a background monitor or a polling loop, which stay forbidden.
-
-### 1. Squash and auto-merge
-
-- Right after opening a pull request, run `gh pr merge <number> --auto --squash`. The queue merges with squash, so there is no other strategy to pick, and it prints that the strategy is set by the queue.
-- Check it: `gh pr view <number> --json autoMergeRequest,mergeable,mergeStateStatus`. Auto-merge must be on (or the pull request already queued) and `mergeable` must be `MERGEABLE`.
-- Check again after every branch update and every force-push: they can switch auto-merge off. Turn it on again when it is gone.
-- A pull request that waits for a code-owner review (workflows, `.github/scripts/`, `CODEOWNERS`) still gets auto-merge. It merges as soon as the owner approves.
-
-### 2. Update the branch
-
-- Keep every open pull request current with `main`. Whenever another pull request has merged, update the others with `gh pr update-branch <number>` (GitHub's "Update branch"); do not wait for the queue to complain.
-- If the update is refused or conflicts, resolve it as described under Conflicts. Never use `git push` with an unsigned commit. Only a pull request branch in this repository can be changed: if the branch lives in a fork, say so in a comment on the pull request and report it to the owner.
-- After an update, repeat the checks in step 1.
-
-### 3. Conflicts
-
-- After every merge into `main`, look at the other open pull requests: `gh pr list --limit 200 --json number,mergeable,mergeStateStatus`. `CONFLICTING` or `DIRTY` means you resolve it now. Do not leave a conflicting pull request for the owner. This applies to your own pull request branches. On a branch that another contributor owns in this repository (Dependabot's, or the owner's), the only thing you may do is `gh pr update-branch <number>`, a non-forced update that rewrites nothing. If it is refused or conflicts, leave the branch alone, comment on the pull request and report it to the owner, who resolves it (on a Dependabot pull request the comment `@dependabot rebase` asks Dependabot to rebase).
-- `createCommitOnBranch` makes a commit with one parent, so it cannot publish a local merge commit, and commits must be signed. Resolve like this: merge `origin/main` into a local copy, keep the intent of both sides and run the tests. Create a temporary branch from the current `main`, put the resolved result on it as one signed commit with `createCommitOnBranch`, move the pull request branch to that commit (`PATCH /git/refs/heads/<branch>` with `force: true`) and delete the temporary branch. Moving your own pull request branch this way is the only forced ref update that is allowed; never touch `main`.
-- Before publishing, check whether the pull request adds executable files or symbolic links, or changes file modes (`git diff --summary origin/main` shows `mode 100755`, `mode 120000` and mode changes). `createCommitOnBranch` cannot set a file mode or create a symbolic link, so it would drop the mode and turn a link into a regular file. If there are any, stop and report the blocker to the owner instead of publishing.
-- Just before the forced `PATCH`, read the branch head again. If it is not the head you started from, discard the prepared commit and start over from the new head. The `PATCH` has no expected-old-value condition, so a push that lands between that read and the `PATCH` is overwritten; that short window is accepted.
-- `.github/workflows/actions.lock` conflicts whenever several pull requests touch workflows. Do not merge it by hand: take the workflows from both sides and regenerate it with `gh actions-lock --no-narrow`, then check it with `gh actions-lock --verify-local`.
-- Check the pull request again afterwards (step 1): `MERGEABLE`, auto-merge on, checks started.
-
-### 4. Reviews
-
-- Every commit that is pushed gets a CodeRabbit review. It arrives a few minutes after the push (two to four minutes is normal, later on a busy day) and again for each new commit. The code scanning tools (CodeQL, Semgrep, Trivy) add their findings as review threads when their checks finish, which can be much later: about twenty minutes for the Swift analysis in skerry. So there is no single moment to look: check after the push, again when the checks have finished, and once more before you call the pull request done.
-- Because every commit triggers a review, prefer one large commit to several small ones. When a pull request needs more work, put it in one bigger commit.
-- Read all of it. The REST endpoints for reviews and comments do not show inline threads. List the unresolved threads with GraphQL in every open pull request: `pullRequest(number: N) { reviewThreads(first: 100) { pageInfo { hasNextPage endCursor } nodes { id isResolved path line comments(first: 20) { nodes { author { login } body } } } } }`. Both connections need `first`; when `hasNextPage` is true, repeat the query with `after: endCursor`. Read the review bodies and the check results too.
-- Fix what is valid **with a code change**. A reply and a resolved thread are not a fix. Verify each finding against the current code, not against its label or its severity. A finding that is wrong gets a reply that says why, with the evidence, and only then is the thread resolved. A finding that is a policy decision for the owner stays open.
-- The ruleset requires all review threads to be resolved before a pull request can merge.
-- CodeRabbit's rule "Merge low-risk changes" can merge a pull request once its review is done, so do not leave the review check for later.
-- Never resolve a thread to get past a gate.
 
 ## Labels
 
