@@ -6,7 +6,7 @@ What the repository does by itself, and what it needs from the owner. Read this 
 
 - `main` is protected by a ruleset: squash merges only, signed commits, review by the code owners, CodeQL code scanning and GitHub's native merge queue.
 - Enable auto-merge on a pull request (`gh pr merge --auto --squash`). The queue updates the branch against `main`, runs the checks on the merge group and merges when everything is green.
-- A pull request that changes `.github/workflows/` needs a review by the owner named in `.github/CODEOWNERS`.
+- A pull request that changes `.github/workflows/`, the scripts they run in `.github/scripts/` or `.github/CODEOWNERS` itself needs a review by the owner named in `.github/CODEOWNERS`. Nothing else is covered, so other changes need no code-owner review.
 - The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result.
 - Mergify is not used. Do not add `.mergify.yml` or `@mergifyio` commands.
 
