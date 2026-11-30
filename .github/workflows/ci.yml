@@ -14,11 +14,15 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   app:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      code-quality: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,9 +35,23 @@ jobs:
       - run: sh tools/deploy.sh cloudflare.example.env --dry-run
       - run: node --test tools/*.test.mjs
       - run: node tools/check-addresses.mjs
+      # The upload is skipped for pull requests from forks, which get a read-only token.
+      - run: npm run test:coverage
+        working-directory: app
+      - name: Upload coverage report
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: app/coverage/cobertura-coverage.xml
+          language: TypeScript
+          label: code-coverage/c8
 
   kontakter:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      code-quality: write
     defaults:
       run:
         working-directory: kontakter
@@ -47,4 +65,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/kontakter-venv"
           echo "$RUNNER_TEMP/kontakter-venv/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/kontakter-venv/bin/pip" install -r requirements-dev.txt requests pypdf dnspython playwright
-      - run: python -m pytest -q
+      - run: python -m pytest -q --cov --cov-report=xml
+      - name: Upload coverage report
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: kontakter/coverage.xml
+          language: Python
+          label: code-coverage/pytest
