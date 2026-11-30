@@ -11,21 +11,33 @@ This page is for coding agents and maintainers. Read it before you change a runn
 - Do not use `setup-node`, `setup-python`, `dtolnay/rust-toolchain` or similar actions for a toolchain.
 - Dependabot does not manage these packages: `.github/dependabot.yml` has no ecosystem for them.
 
+## Reference: what Ubuntu says is new in 26.04
+
+The page to point at is the Ubuntu 26.04 LTS release notes, [summary for LTS users](https://documentation.ubuntu.com/release-notes/26.04/summary-for-lts-users/) (last updated 14 October 2026), section "Development". It says, among other things:
+
+> Python has been updated from version 3.12 to 3.14. … Rust has been updated from version 1.75 to 1.93, while 1.91 and 1.92 are also available. … OpenJDK has been updated from version 21 to 25.
+
+The same page gives GCC 14 to 15.2, LLVM 18 to 21 and glibc 2.39 to 2.43. It does not mention Node.js, npm, pipx, pip or venv; for those the archive is the source. [Changes in 26.04.1](https://documentation.ubuntu.com/release-notes/26.04/1/) (point release 27 August 2026) lists bug fixes in Main and Restricted and mentions none of the packages below, so the point release did not change them.
+
+For the exact version of one package, use `https://packages.ubuntu.com/resolute/<package>`, or the archive index `http://archive.ubuntu.com/ubuntu/dists/resolute/<main|universe>/binary-amd64/Packages.gz`. The release notes disagree with the archive on Go (1.25 in the notes, `golang-go` 1.26 in the archive). No Go is installed here.
+
 ## The packages
 
 Versions were read from the Ubuntu archive indexes (`dists/resolute`, `dists/resolute-updates`, `dists/resolute-security`) on 2026-11-30 and installed together in an `ubuntu:26.04` container to check that they resolve. "Newest in updates" is the newest version in `resolute-updates` or `resolute-security` on that date; "none" means the archive has not changed the package since the release.
 
-| Package | Version (26.04) | Component | Newest in updates | Installed by |
-|---|---|---|---|---|
-| `nodejs` | `22.22.1+dfsg+~cs22.19.15-1ubuntu1` | universe | none | `ci.yml`, `pages.yml` |
-| `npm` | `9.2.0~ds3-1` | universe | none | `ci.yml` |
-| `python3` | `3.14.3-0ubuntu2` | main | none | `ci.yml`, `pages.yml` |
-| `python3.14` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `python3.14-minimal` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `libpython3.14-minimal` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `libpython3.14-stdlib` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `python3-venv` | `3.14.3-0ubuntu2` | universe | none | `ci.yml`, `pages.yml` |
-| `python3.14-venv` | `3.14.4-1` | universe | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| Package | Pinned (26.04 release) | During the LTS | Component | Newest in updates | Installed by |
+|---|---|---|---|---|---|
+| `nodejs` | `22.22.1+dfsg+~cs22.19.15-1ubuntu1` | `22.22.1+dfsg+~cs22.19.15-xx` | universe | none | `ci.yml`, `pages.yml` |
+| `npm` | `9.2.0~ds3-1` | `9.2.0~ds3-xx` | universe | none | `ci.yml` |
+| `python3` | `3.14.3-0ubuntu2` | `3.14.3-xx` | main | none | `ci.yml`, `pages.yml` |
+| `python3.14` | `3.14.4-1` | `3.14.4-xx` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `python3.14-minimal` | `3.14.4-1` | `3.14.4-xx` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `libpython3.14-minimal` | `3.14.4-1` | `3.14.4-xx` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `libpython3.14-stdlib` | `3.14.4-1` | `3.14.4-xx` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `python3-venv` | `3.14.3-0ubuntu2` | `3.14.3-xx` | universe | none | `ci.yml`, `pages.yml` |
+| `python3.14-venv` | `3.14.4-1` | `3.14.4-xx` | universe | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+
+In the "During the LTS" column `xx` is the Ubuntu revision, the part after the last hyphen. Updates in `-updates` and `-security` change that part: for these packages in 24.04, over two and a half years, only the revision changed (`python3.12` 3.12.3-1 to 3.12.3-1ubuntu0.17, `rustc` 1.75.0 revision 7 to 7.4), and in 26.04 so far `python3.14` went from 3.14.4-1 to 3.14.4-1ubuntu0.2. The part before the hyphen is the upstream version, and for these packages it has not changed. That is what has been observed, not a promise: other packages do get new upstream versions in updates (OpenJDK 21.0.3 to 21.0.13.1 in 24.04, `golang-1.26-go` 1.26.0 to 1.26.8 in 26.04).
 
 `python3`, `rustc`, `cargo`, `rustfmt` and `rust-clippy` hold no program themselves: they depend on the package that does (`python3.14`, `rustc-1.93`, `cargo-1.93`, `rustfmt-1.93`, `rust-1.93-clippy`). Those are pinned too, so the pin freezes the program and not only the name. `nodejs` holds its program itself.
 
