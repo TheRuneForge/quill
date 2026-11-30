@@ -15,7 +15,7 @@
 
 - Never work around rulesets, checks or branch rules.
 - Ask before deviating from a tool's standard setup.
-- Read `docs/agents/repository-automation.md` before changing labels, assignees, security alert issues, the merge process or a dependency tool.
+- Read `docs/agents/repository-automation.md` before changing labels, assignees, security alert issues, the merge process or a dependency tool, and every time you open or work on a pull request: it holds the routine for reviews, conflicts, branch updates, squash and auto-merge.
 
 ## Git and review
 
