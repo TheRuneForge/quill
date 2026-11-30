@@ -347,9 +347,14 @@ jobs:
                           owners.append(token[1:])
               return owners
 
+          # The owners from CODEOWNERS, and the account that works the alerts next to them: it
+          # opens the pull requests that fix them. Both get every alert issue, so nobody has to
+          # assign it by hand.
+          WORKERS = ["CampfireQueen"]
           ASSIGNEES = code_owners()
+          ASSIGNEES += [name for name in WORKERS if name not in ASSIGNEES]
 
-          created = reopened = unchanged = 0
+          created = reopened = unchanged = assigned = 0
           failed_alerts = []
           for alert in alerts:
               current = existing.get(alert["key"])
@@ -357,13 +362,23 @@ jobs:
                   if current:
                       if current.get("state") == "closed":
                           reopen = {"state": "open"}
-                          if ASSIGNEES and not current.get("assignees"):
-                              reopen["assignees"] = ASSIGNEES
+                          have = [(a or {}).get("login") for a in current.get("assignees") or []]
+                          if [name for name in ASSIGNEES if name not in have]:
+                              reopen["assignees"] = have + [name for name in ASSIGNEES if name not in have]
                           request("PATCH", f"/repos/{REPOSITORY}/issues/{current['number']}", reopen)
                           reopened += 1
                           print(f"Reopened issue #{current['number']} for {alert['key']}")
                       else:
-                          unchanged += 1
+                          # An open issue gets the assignees it lacks, without removing the ones
+                          # somebody added.
+                          have = [(a or {}).get("login") for a in current.get("assignees") or []]
+                          missing = [name for name in ASSIGNEES if name not in have]
+                          if missing:
+                              request("POST", f"/repos/{REPOSITORY}/issues/{current['number']}/assignees", {"assignees": missing})
+                              assigned += 1
+                              print(f"Assigned {', '.join(missing)} to issue #{current['number']}")
+                          else:
+                              unchanged += 1
                       continue
 
                   issue = request("POST", f"/repos/{REPOSITORY}/issues", {
@@ -400,7 +415,7 @@ jobs:
 
           print(
               f"Security alert sync complete: {len(alerts)} collected open alerts, "
-              f"{created} issues created, {reopened} reopened, {closed} closed, {unchanged} already tracked."
+              f"{created} issues created, {reopened} reopened, {assigned} assigned, {closed} closed, {unchanged} already tracked."
           )
           if failed_alerts:
               sys.exit(f"Could not create or reopen issues for: {', '.join(failed_alerts)}")
