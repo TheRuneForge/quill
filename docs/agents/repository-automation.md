@@ -14,6 +14,8 @@ What the repository does by itself, and what it needs from the owner. Read this 
 
 These steps are not optional and not one-off. Run them for every pull request you open or touch, every time, without waiting to be asked. A pull request is not done until each step has been checked, not when you push.
 
+This routine is the exception that `AGENTS.md` names to "check a PR's state only when asked": each check is a single read at the moment this routine names (after a push, when the checks have finished, after a branch update, before you call the pull request done). It never means a subscription, a background monitor or a polling loop, which stay forbidden.
+
 ### 1. Squash and auto-merge
 
 - Right after opening a pull request, run `gh pr merge <number> --auto --squash`. The queue merges with squash, so there is no other strategy to pick, and it prints that the strategy is set by the queue.
@@ -24,13 +26,13 @@ These steps are not optional and not one-off. Run them for every pull request yo
 ### 2. Update the branch
 
 - Keep every open pull request current with `main`. Whenever another pull request has merged, update the others with `gh pr update-branch <number>` (GitHub's "Update branch"); do not wait for the queue to complain.
-- If the update is refused or conflicts, rebuild the branch as one signed commit on top of the current `main` (see Conflicts). Never use `git push` with an unsigned commit.
+- If the update is refused or conflicts, resolve it as described under Conflicts. Never use `git push` with an unsigned commit, and never force-push.
 - After an update, repeat the checks in step 1.
 
 ### 3. Conflicts
 
-- After every merge into `main`, look at the other open pull requests: `gh pr list --json number,mergeable,mergeStateStatus`. `CONFLICTING` or `DIRTY` means you resolve it now. Do not leave a conflicting pull request for the owner.
-- Merge `main` into the branch locally, keep the intent of both sides, run the tests, and push the result as one signed commit.
+- After every merge into `main`, look at the other open pull requests: `gh pr list --limit 200 --json number,mergeable,mergeStateStatus`. `CONFLICTING` or `DIRTY` means you resolve it now. Do not leave a conflicting pull request for the owner.
+- Merge `main` into the branch locally, keep the intent of both sides, run the tests, and push the result as one signed commit on top of the branch with the GraphQL `createCommitOnBranch` mutation (no force-push).
 - `.github/workflows/actions.lock` conflicts whenever several pull requests touch workflows. Do not merge it by hand: take the workflows from both sides and regenerate it with `gh actions-lock --no-narrow`, then check it with `gh actions-lock --verify-local`.
 - Check the pull request again afterwards (step 1): `MERGEABLE`, auto-merge on, checks started.
 
@@ -38,7 +40,7 @@ These steps are not optional and not one-off. Run them for every pull request yo
 
 - Every commit that is pushed gets a CodeRabbit review. It arrives a few minutes after the push (two to four minutes is normal, later on a busy day) and again for each new commit. The code scanning tools (CodeQL, Semgrep, Trivy) add their findings as review threads when their checks finish, which can be much later: about twenty minutes for the Swift analysis in skerry. So there is no single moment to look: check after the push, again when the checks have finished, and once more before you call the pull request done.
 - Because every commit triggers a review, prefer one large commit to several small ones. When a pull request needs more work, put it in one bigger commit.
-- Read all of it. The REST endpoints for reviews and comments do not show inline threads. List the unresolved threads with GraphQL (`pullRequest.reviewThreads { nodes { isResolved path line comments { nodes { body } } } }`) in every open pull request, and read the review bodies and the check results too.
+- Read all of it. The REST endpoints for reviews and comments do not show inline threads. List the unresolved threads with GraphQL in every open pull request: `pullRequest(number: N) { reviewThreads(first: 100) { pageInfo { hasNextPage endCursor } nodes { id isResolved path line comments(first: 20) { nodes { author { login } body } } } } }`. Both connections need `first`; when `hasNextPage` is true, repeat the query with `after: endCursor`. Read the review bodies and the check results too.
 - Fix what is valid **with a code change**. A reply and a resolved thread are not a fix. Verify each finding against the current code, not against its label or its severity. A finding that is wrong gets a reply that says why, with the evidence, and only then is the thread resolved. A finding that is a policy decision for the owner stays open.
 - The ruleset requires all review threads to be resolved before a pull request can merge.
 - CodeRabbit's rule "Merge low-risk changes" can merge a pull request once its review is done, so do not leave the review check for later.
