@@ -41,25 +41,6 @@ if (!valuesFile || !outArg) {
   process.exit(2);
 }
 const source = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
-const resolveValuesFile = (candidate) => {
-  const absolute = resolve(candidate);
-  const roots = [source, process.cwd(), tmpdir()]
-    .map((root) => resolve(root));
-  if (!roots.some((root) => absolute === root || absolute.startsWith(root.endsWith(sep) ? root : root + sep))) {
-    throw new Error("values file must be inside the repository, working directory, or system temp directory");
-  }
-  let path;
-  try {
-    path = realpathSync(absolute);
-  } catch {
-    throw new Error("values file must be an existing file inside the repository, working directory, or system temp directory");
-  }
-  if (!roots.some((root) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep))) {
-    throw new Error("values file must resolve inside the repository, working directory, or system temp directory");
-  }
-  return path;
-};
-
 // Output and overlay paths must stay strictly beneath the repo, the working
 // directory, the system temp directory or /srv (the container's site
 // directory), so a mistyped argument cannot make this script write, copy or
@@ -72,9 +53,13 @@ const tryRealpath = (path) => {
     return null;
   }
 };
-const allowedRoots = [source, process.cwd(), tmpdir(), "/srv"]
-  .map(tryRealpath)
-  .filter((root) => root && root !== rootDir(root));
+const usableRoots = (roots) =>
+  roots.map(tryRealpath).filter((root) => root && root !== rootDir(root));
+const allowedRoots = usableRoots([source, process.cwd(), tmpdir(), "/srv"]);
+// Values files and the files they reference are only read, so they may also
+// come from /run/secrets. It is never a root for output or overlay paths,
+// which are written to and replaced.
+const readRoots = usableRoots([source, process.cwd(), tmpdir(), "/srv", "/run/secrets"]);
 // Resolves symbolic links in the deepest existing ancestor, so the check
 // below sees where a path really ends up before anything is created.
 const canonical = (path) => {
@@ -87,7 +72,15 @@ const canonical = (path) => {
   }
   return join(tryRealpath(existing) ?? existing, ...rest);
 };
-const rootOf = (path) => allowedRoots.find((root) => path !== root && path.startsWith(root + sep));
+const secretsRoot = tryRealpath("/run/secrets") ?? "/run/secrets";
+const isUnderSecrets = (path) => path === secretsRoot || path.startsWith(secretsRoot + sep);
+// The root a path is strictly beneath. Writable paths are never under
+// /run/secrets, even when the working directory (say /run) makes it part of
+// an allowed root; reads may be.
+const rootOf = (path, roots = allowedRoots) =>
+  roots === allowedRoots && isUnderSecrets(path)
+    ? undefined
+    : roots.find((root) => path !== root && path.startsWith(root + sep));
 const outsideMessage = "must be inside the repo, the working directory, the temp directory or /srv.";
 // Each path is checked inline against the allowed root it falls under, right
 // where it is canonicalized, so nothing is created, copied or removed first.
@@ -102,6 +95,14 @@ const isLink = (path) => {
   } catch {
     return false;
   }
+};
+const readAllowedFile = (path, label) => {
+  const checked = canonical(path);
+  const checkedRoot = rootOf(checked, readRoots);
+  if (!checkedRoot || checked === checkedRoot || !checked.startsWith(checkedRoot + sep)) {
+    throw new Error(`${label} must be inside the repo, the working directory, the temp directory, /srv or /run/secrets.`);
+  }
+  return readFileSync(checked, "utf8");
 };
 // Likewise refuse an output path that is itself a symbolic link, which
 // canonical() would otherwise resolve to (and then replace) its target.
@@ -178,23 +179,18 @@ const TEXT = new Set([
   "",
 ]);
 
-// References resolve against `base`: the directory of the values file as the
-// caller supplied it (like tools/deploy.sh), not of a symlink target.
-function parseEnv(file, base = dirname(resolve(file))) {
+function parseEnv(file) {
+  // "@path" references resolve against the directory of the values file as it
+  // was supplied (like tools/deploy.sh), not of a symbolic link's target.
+  const base = dirname(resolve(file));
   const values = new Map();
-  for (const line of readFileSync(file, "utf8").split("\n")) {
+  for (const line of readAllowedFile(file, "Values file").split("\n")) {
     const match = line.match(/^([A-Z][A-Z0-9_]*)=(.*)$/);
     if (!match) continue;
     let value = match[2];
     if (value.startsWith("@")) {
-      const valuesRoot = realpathSync(base);
-      const candidate = resolve(valuesRoot, value.slice(1));
-      const resolved = realpathSync(candidate);
-      const rel = relative(valuesRoot, resolved);
-      if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
-        throw new Error("A values-file reference must stay within the values file directory.");
-      }
-      value = readFileSync(resolved, "utf8").trimEnd();
+      const secretFile = resolve(base, value.slice(1));
+      value = readAllowedFile(secretFile, "Referenced values file").trimEnd();
     }
     values.set(match[1], value.replace(/\\n/g, "\n"));
   }
@@ -209,7 +205,7 @@ const values =
           .filter((name) => name in process.env)
           .map((name) => [name, process.env[name].replace(/\\n/g, "\n")]),
       )
-    : parseEnv(resolveValuesFile(valuesFile), dirname(resolve(valuesFile)));
+    : parseEnv(valuesFile);
 const missing = declared.filter((name) => !values.has(name));
 if (missing.length) {
   console.error(
@@ -249,23 +245,20 @@ if (overlayArg) {
 }
 
 // Dependencies stay in the repo; link them instead of copying.
-(function linkModules(dir) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+const findModules = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
     if (
       !entry.isDirectory() ||
       entry.name.startsWith(".") ||
       (SKIP.has(entry.name) && entry.name !== "node_modules") ||
-      join(dir, entry.name) === out
+      path === out
     )
-      continue;
-    const path = join(dir, entry.name);
-    if (entry.name === "node_modules") {
-      symlinkSync(path, join(out, relative(source, path)));
-    } else if (relative(source, path).split(sep).length < 3) {
-      linkModules(path);
-    }
-  }
-})(source);
+      return [];
+    if (entry.name === "node_modules") return [path];
+    return relative(source, path).split(sep).length < 3 ? findModules(path) : [];
+  });
+for (const path of findModules(source)) symlinkSync(path, join(out, relative(source, path)));
 
 let replaced = 0;
 (function substitute(dir) {

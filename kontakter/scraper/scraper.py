@@ -10,14 +10,17 @@ Sparar resultat som VCF-filer (en per region + en samlad).
 
 import asyncio
 import csv
+import hashlib
 import ipaddress
+import itertools
 import logging
 import os
-from pathlib import Path
 import re
 import sys
 import socket
+import tempfile
 import unicodedata
+from pathlib import Path
 import requests
 from io import BytesIO
 from urllib.parse import unquote, urlsplit
@@ -32,55 +35,104 @@ from quill_common import (
     party_anywhere as _extract_party_anywhere,
 )
 
-DEFAULT_LOG_DIR = "/logs"
-DEFAULT_OUTPUT_DIR = "/output"
+def _has_control_characters(value: str) -> bool:
+    return any(ord(char) < 32 or ord(char) == 127 for char in value)
 
 
-def configured_directory(variable: str, default: str) -> Path:
-    value = os.environ.get(variable, default).strip()
-    if not value:
-        raise ValueError(f"{variable} must be a non-empty directory path")
-    test_mode = os.environ.get("QUILL_SCRAPER_TEST_MODE") == "1"
-    base = Path(__file__).resolve().parent
-    if test_mode:
-        folder = "logs" if variable == "LOG_DIR" else "output"
-        candidate = base / ".test-output" / folder
-    else:
-        choices = {
-            ("LOG_DIR", DEFAULT_LOG_DIR): Path(DEFAULT_LOG_DIR),
-            ("LOG_DIR", "./logs"): base / "logs",
-            ("OUTPUT_DIR", DEFAULT_OUTPUT_DIR): Path(DEFAULT_OUTPUT_DIR),
-            ("OUTPUT_DIR", "./output"): base / "output",
-        }
-        candidate = choices.get((variable, value))
-        if candidate is None:
-            raise ValueError(f"{variable} must be /{variable.lower().replace('_dir', '')} or its documented relative directory")
-    candidate.mkdir(parents=True, exist_ok=True)
-    resolved = candidate.resolve(strict=True)
-    if not resolved.is_dir():
-        raise ValueError(f"{variable} must point to a directory")
+def _configured_directory(name: str, default: str) -> str:
+    """Canonical path of an operator-configured directory (LOG_DIR, OUTPUT_DIR).
+
+    It must lie below the working directory, the temp directory, /logs or
+    /output. The returned value is only produced inside the root check."""
+    raw = os.environ.get(name, default)
+    if not raw or _has_control_characters(raw):
+        raise ValueError(f"{name} måste vara en giltig katalogsökväg")
+    resolved = os.path.realpath(os.path.join(os.getcwd(), os.path.expanduser(raw)))
+    for root in (
+        os.path.realpath(os.getcwd()),
+        os.path.realpath(tempfile.gettempdir()),
+        "/logs",
+        "/output",
+    ):
+        if resolved == root:
+            return root
+        if resolved.startswith(root + os.sep):
+            return resolved
+    raise ValueError(
+        f"{name} måste ligga under arbetskatalogen, tempkatalogen, /logs eller /output"
+    )
+
+
+def _safe_output_file(path: str) -> str:
+    """Path of a regular file directly inside OUT_DIR; symbolic links are refused."""
+    if _has_control_characters(path):
+        raise ValueError("Utdatafilens sökväg innehåller kontrolltecken")
+    absolute = os.path.join(os.getcwd(), os.path.expanduser(path))
+    resolved = os.path.realpath(absolute)
+    if os.path.islink(absolute) or not resolved.startswith(OUT_DIR + os.sep) or os.sep in resolved[len(OUT_DIR) + 1:]:
+        raise ValueError("Utdatafilen måste vara en vanlig fil direkt i OUTPUT_DIR")
     return resolved
 
 
+def _write_text(path: str, text: str) -> None:
+    """Write text to a regular file directly inside OUT_DIR (a plain function,
+    so async callers do not open files themselves)."""
+    with open(_safe_output_file(path), "w", encoding="utf-8") as f:
+        f.write(text)
 
-LOG_DIR = configured_directory("LOG_DIR", DEFAULT_LOG_DIR)
-OUT_DIR = configured_directory("OUTPUT_DIR", DEFAULT_OUTPUT_DIR)
+
+def _safe_log_value(value: str) -> str:
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")
 
 
-def output_path(filename: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9]+)?", filename):
-        raise ValueError("Output filename must be a single safe path component")
-    root = Path(OUT_DIR).resolve()
-    path = (root / filename).resolve()
-    if path.parent != root:
-        raise ValueError("Output file must remain inside OUTPUT_DIR")
-    return path
+def _safe_filename(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value)
+    safe = re.sub(r"[^\w.-]+", "_", normalized, flags=re.UNICODE)
+    return safe.strip("._") or "region"
+
+
+class _RegionFilenames:
+    """Hands out one VCF file name per region. Different regions can normalize
+    to the same name (for example "A+B" and "A B"); a later one gets a short
+    digest of its full name, and a counter if even that is taken, so that no
+    export overwrites another. A region keeps the name it was given."""
+
+    def __init__(self):
+        self._assigned = {}
+        self._taken = set()
+
+    def __call__(self, region: str) -> str:
+        if region in self._assigned:
+            return self._assigned[region]
+        base = _safe_filename(region)
+        digest = hashlib.sha256(unicodedata.normalize("NFKC", region).encode("utf-8")).hexdigest()[:8]
+        candidates = itertools.chain(
+            (base, f"{base}-{digest}"), (f"{base}-{digest}-{n}" for n in itertools.count(2))
+        )
+        name = next(c for c in candidates if c.casefold() not in self._taken)
+        self._taken.add(name.casefold())
+        self._assigned[region] = name
+        return name
+
+
+LOG_DIR = _configured_directory("LOG_DIR", "/logs")
+OUT_DIR = _configured_directory("OUTPUT_DIR", "/output")
+os.makedirs(LOG_DIR, exist_ok=True)
+os.makedirs(OUT_DIR, exist_ok=True)
+
+
+def _open_log_stream(directory: str):
+    """Append-only log stream for scraper.log that refuses a symbolic link at
+    the final path component, so log lines cannot be redirected elsewhere."""
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    return os.fdopen(os.open(os.path.join(directory, "scraper.log"), flags, 0o600), "a", encoding="utf-8")
+
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
     handlers=[
-        logging.FileHandler(LOG_DIR / "scraper.log", encoding="utf-8"),
+        logging.StreamHandler(_open_log_stream(LOG_DIR)),
         logging.StreamHandler(sys.stdout),
     ],
 )
@@ -865,8 +917,8 @@ async def scrape_pdf_lista(context, namn, url, domain):
     return people
 
 
-def spara_vcf(namn, emails, filename):
-    path = output_path(filename)
+def spara_vcf(namn, emails, path):
+    path = _safe_output_file(path)
     lines = [
         "BEGIN:VCARD",
         "VERSION:3.0",
@@ -879,44 +931,57 @@ def spara_vcf(namn, emails, filename):
     lines.append("END:VCARD")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    log.info("VCF sparad")
+    log.info(f"Sparad: {_safe_log_value(path)}")
 
 
-def _format_person_line(person):
-    person_name, email, party, role = person
-    suffix = (f" ({party})" if party else "") + (f" [{role}]" if role else "")
-    return f"{person_name} <{email}>{suffix}" if person_name else f"{email}{suffix}"
+def _person_line(person_namn, email, party, role):
+    """En rad i .txt-listan: 'Namn <email> (PARTI) [Roll]', eller bara 'email (PARTI)
+    [Roll]' när namn saknas; parti och roll utelämnas helt om de är okända."""
+    suffix = ""
+    if party:
+        suffix += f" ({party})"
+    if role:
+        suffix += f" [{role}]"
+    if person_namn:
+        return f"{person_namn} <{email}>{suffix}"
+    return f"{email}{suffix}"
 
 
-def spara_txt(alla_people, filename):
-    """Skriver en läsbar, alfabetiskt sorterad lista över alla kontakter."""
-    path = output_path(filename)
+def spara_txt(alla_people, path):
+    """Skriver en läsbar lista över samtliga kommuners/regioners förtroendevalda,
+    sorterad alfabetiskt på kommun/region-namn och sedan på ledamotens namn
+    (ledamöter utan känt namn sorteras in efter sin e-postadress istället).
+    Format per rad: 'Namn <email> (PARTI) [Roll]' — parti inom parentes,
+    roll inom hakparentes, båda valfria och utelämnas helt om okända."""
+    path = _safe_output_file(path)
     lines = []
-    for area, people in sorted(alla_people.items(), key=lambda item: swedish_key(item[0])):
-        if people:
-            lines.append(f"## {area}")
-            lines.extend(
-                _format_person_line(person)
-                for person in sorted(people, key=lambda pe: swedish_key(pe[0] or pe[1]))
-            )
-            lines.append("")
+    for namn in sorted(alla_people.keys(), key=swedish_key):
+        people = alla_people[namn]
+        if not people:
+            continue
+        lines.append(f"## {namn}")
+        for person_namn, email, party, role in sorted(
+            people, key=lambda pe: swedish_key(pe[0] or pe[1])
+        ):
+            lines.append(_person_line(person_namn, email, party, role))
+        lines.append("")
 
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines).rstrip() + "\n")
-    log.info("TXT sparad")
+    log.info(f"Sparad: {_safe_log_value(path)}")
 
 
 CSV_FIELDS = ["area_name", "name", "email", "party", "role", "source"]
 
 
-def spara_csv(alla_people, sources, filename):
+def spara_csv(alla_people, sources, path):
     """Skriver en maskinläsbar CSV som är den kanoniska överföringsformen till
     sync_to_d1.py (istället för att parsa den människoläsbara .txt:en tillbaka,
     vilket är sprött för namn som själva innehåller '<' eller '(PARTI)').
     'source' anger hur adressen togs fram — 'pattern-guess' för de källor där
     adressen byggts från ett namnmönster och alltså kan vara felaktig/tillhöra
     fel person, 'scraped' för adresser som faktiskt stod på sidan."""
-    path = output_path(filename)
+    path = _safe_output_file(path)
     with open(path, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         w.writeheader()
@@ -929,15 +994,15 @@ def spara_csv(alla_people, sources, filename):
                     "area_name": area, "name": person_namn, "email": email,
                     "party": party or "", "role": role or "", "source": source,
                 })
-    log.info("CSV sparad")
+    log.info(f"Sparad: {_safe_log_value(path)}")
 
 
-def spara_gissade(alla_people, sources, filename):
+def spara_gissade(alla_people, sources, path):
     """Listar de adresser som byggts från namnmönster (typ namnmonster/namnlista)
     och alltså inte verifierats mot en publicerad mailto-länk. Ger operatören en
     överblick över vilka adresser som bör behandlas försiktigt (kan vara
     felstavade eller tillhöra en annan person med liknande namn)."""
-    path = output_path(filename)
+    path = _safe_output_file(path)
     lines = []
     for area in sorted(alla_people.keys(), key=swedish_key):
         if sources.get(area) not in GUESSED_TYPES:
@@ -953,7 +1018,7 @@ def spara_gissade(alla_people, sources, filename):
         lines.append("")
     with open(path, "w", encoding="utf-8") as f:
         f.write(("\n".join(lines).rstrip() + "\n") if lines else "")
-    log.info("Gissade adresser sparade")
+    log.info(f"Sparad: {_safe_log_value(path)} ({sum(1 for a in alla_people if sources.get(a) in GUESSED_TYPES)} områden)")
 
 
 # Typer där e-posten byggs från ett namnmönster (gissning), inte skrapas från en
@@ -964,6 +1029,7 @@ GUESSED_TYPES = {"namnmonster", "namnlista"}
 async def main():
     alla_people = {}
     source_types = {}  # område -> region["typ"], för att flagga gissade adresser
+    region_filename = _RegionFilenames()
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(
@@ -1046,8 +1112,7 @@ async def main():
                 alla_people[namn] = people
                 source_types[namn] = region["typ"]
                 emails = {email for _, email, _, _ in people}
-                safe = re.sub(r"[^A-Za-z0-9_-]+", "_", namn).strip("_-") or "region"
-                spara_vcf(namn, emails, safe + ".vcf")
+                spara_vcf(namn, emails, str(Path(OUT_DIR) / f"{region_filename(namn)}.vcf"))
 
             await asyncio.sleep(2)
 
@@ -1070,15 +1135,11 @@ async def main():
         lines.append(f"EMAIL;TYPE=WORK:{email}")
     lines.append("END:VCARD")
 
-    await asyncio.to_thread(
-        output_path("Alla_regioner.vcf").write_text,
-        "\n".join(lines),
-        encoding="utf-8",
-    )
+    _write_text(str(Path(OUT_DIR) / "Alla_regioner.vcf"), "\n".join(lines))
 
-    spara_txt(alla_people, "Alla_kommuner_och_regioner.txt")
-    spara_csv(alla_people, source_types, "Alla_kommuner_och_regioner.csv")
-    spara_gissade(alla_people, source_types, "gissade_adresser.txt")
+    spara_txt(alla_people, f"{OUT_DIR}/Alla_kommuner_och_regioner.txt")
+    spara_csv(alla_people, source_types, f"{OUT_DIR}/Alla_kommuner_och_regioner.csv")
+    spara_gissade(alla_people, source_types, f"{OUT_DIR}/gissade_adresser.txt")
 
     log.info(f"Klar. {len(alla)} unika adresser från {len(alla_people)} regioner.")
 

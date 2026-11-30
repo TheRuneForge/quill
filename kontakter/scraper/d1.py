@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from urllib.parse import quote
 
 import requests
 
@@ -34,21 +35,35 @@ def _env(*names: str) -> str:
     sys.exit(f"FEL: sätt en av miljövariablerna: {', '.join(names)}")
 
 
+_ACCOUNT_ID = re.compile(r"[0-9a-fA-F]{32}\Z")
+_DATABASE_ID = re.compile(
+    r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\Z"
+)
+
+
+def _url_segment(name: str, value: str, pattern: re.Pattern[str]) -> str:
+    if not pattern.fullmatch(value):
+        raise ValueError(f"FEL: {name} har ogiltigt format")
+    return quote(value, safe="")
+
+
 class D1Client:
     """Tunn wrapper runt D1:s query-endpoint med en återanvänd requests-Session
     (connection pooling för de skript som gör tusentals anrop)."""
 
     def __init__(self, session: requests.Session | None = None):
-        self.account_id = _env("CLOUDFLARE_ACCOUNT_ID")
+        self.account_id = _url_segment(
+            "CLOUDFLARE_ACCOUNT_ID", _env("CLOUDFLARE_ACCOUNT_ID"), _ACCOUNT_ID
+        )
         self.token = _env("CLOUDFLARE_API_TOKEN")
-        self.db = _env("D1_DATABASE_UUID", "D1_DATABASE_ID")
-        if not re.fullmatch(r"[0-9a-fA-F]{32}", self.account_id):
-            raise ValueError("CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal ID")
-        if not re.fullmatch(r"[0-9a-fA-F-]{32,36}", self.db) or self.db.count("-") not in {0, 4}:
-            raise ValueError("D1_DATABASE_UUID must be a 32- or 36-character hexadecimal ID")
+        self.db = _url_segment(
+            "D1_DATABASE_UUID/D1_DATABASE_ID",
+            _env("D1_DATABASE_UUID", "D1_DATABASE_ID"),
+            _DATABASE_ID,
+        )
         self.url = (
-            f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}"
-            f"/d1/database/{self.db}/query"
+            "https://api.cloudflare.com/client/v4/accounts/"
+            f"{self.account_id}/d1/database/{self.db}/query"
         )
         self.session = session or requests.Session()
         self.session.headers.update(
