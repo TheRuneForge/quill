@@ -192,6 +192,6 @@ python -m pytest -q
 | `security.yml` | merge queue, varje vecka | Semgrep och Trivy (filsystemsskanning) med SARIF-uppladdning till kodskanningen; pull requests från forks laddar inte upp SARIF utan får en textsammanfattning i jobbloggen |
 | `claude.yml` | kommentarer, granskningar och nya ärenden | Claude Code svarar på förfrågningar i ärenden och pull requests |
 
-Åtgärderna är fästa vid commit-SHA och finns i `.github/workflows/actions.lock`. Merge sker via GitHubs egen merge queue. Etiketter, tilldelning, säkerhetslarm och beroendeverktyg beskrivs i `docs/agents/repository-automation.md`.
+Åtgärderna är fästa vid commit-SHA. Merge sker via GitHubs egen merge queue. Etiketter, tilldelning, säkerhetslarm och beroendeverktyg beskrivs i `docs/agents/repository-automation.md`.
 
 English: see [docs/eng/README.md](docs/eng/README.md).

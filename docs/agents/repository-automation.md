@@ -33,7 +33,7 @@ Public repositories keep details out of the issue: a Dependabot issue carries on
 
 ## Dependencies
 
-Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates the workflow actions, the npm packages of `app/`, the Docker base image digest and compose images, and the Python requirements in the repository root and under `kontakter/`. It runs weekly, waits 7 days after a release (cooldown), groups minor and patch updates, labels the pull requests `dependencies`, assigns the owner and titles them `chore(deps)`. Toolchains (Node, Python) come from the Ubuntu archive and are not touched by Dependabot. Dependabot cannot enable auto-merge here (that needs `pull_request_target`, which is switched off), so its pull requests go through the queue like any other. After a bump of an action, check that `actions.lock` followed with `gh actions-lock --verify-local`.
+Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates the workflow actions, the npm packages of `app/`, the Docker base image digest and compose images, and the Python requirements in the repository root and under `kontakter/`. It runs weekly, waits 7 days after a release (cooldown), groups minor and patch updates, labels the pull requests `dependencies`, assigns the owner and titles them `chore(deps)`. Toolchains (Node, Python) come from the Ubuntu archive and are not touched by Dependabot. Dependabot cannot enable auto-merge here (that needs `pull_request_target`, which is switched off), so its pull requests go through the queue like any other.
 
 ## Code coverage
 
@@ -41,5 +41,5 @@ Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates th
 
 ## Workflow pins
 
-Every action is pinned by commit SHA with the version in a comment, and `.github/workflows/actions.lock` is keyed by the same SHA. After changing a `uses:` line run `gh actions-lock --no-narrow` and `gh actions-lock --verify-local`. The details are in `docs/agents/ubuntu-baseline.md` or, where that file does not exist yet, in the workflow comments.
+Every action is pinned by commit SHA with the version in a comment.
 

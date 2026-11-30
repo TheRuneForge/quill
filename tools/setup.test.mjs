@@ -263,7 +263,6 @@ test("README and the engineering docs show the exact Workers Builds commands", (
 
 test("no GitHub workflow deploys; Workers Builds does", () => {
   assert.ok(!existsSync(join(root, ".github/workflows/deploy.yml")));
-  assert.doesNotMatch(readFileSync(join(root, ".github/workflows/actions.lock"), "utf8"), /deploy\.yml/);
 });
 
 test("finds resources and accounts that are not on the first page of a list", async () => {
