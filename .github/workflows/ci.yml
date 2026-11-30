@@ -24,8 +24,11 @@ jobs:
       id-token: write
       code-quality: write
     steps:
+      # Check out the pull request head, not the merge commit, so the coverage line numbers
+      # match the commit the report is recorded against.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: sh .github/scripts/ubuntu-toolchain.sh nodejs npm
       - run: npm ci
@@ -56,8 +59,11 @@ jobs:
       run:
         working-directory: kontakter
     steps:
+      # Check out the pull request head, not the merge commit, so the coverage line numbers
+      # match the commit the report is recorded against.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: sh "$GITHUB_WORKSPACE/.github/scripts/ubuntu-toolchain.sh" python3 python3-venv
       # Ubuntu's Python refuses pip outside a virtual environment (PEP 668).
