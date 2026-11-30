@@ -6,7 +6,7 @@
     "dev": "wrangler dev",
     "types": "wrangler types",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:coverage": "c8 node --import tsx --test tests/*.test.ts",
+    "test:coverage": "c8 --reporter=cobertura --reporter=text-summary node --import tsx --test tests/*.test.ts",
     "typecheck": "wrangler types && tsc --noEmit",
     "validate": "npm test && node --test ../scripts/verify-production.test.mjs && for f in public/*.js; do node --check \"$f\" || exit 1; done && wrangler d1 migrations apply DB --local && wrangler types && tsc --noEmit && wrangler deploy --dry-run"
   },

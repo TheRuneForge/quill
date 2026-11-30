@@ -35,7 +35,12 @@ Public repositories keep details out of the issue: a Dependabot issue carries on
 
 ## Dependencies
 
-Dependabot (`.github/dependabot.yml`) updates workflow actions, with a 7-day cooldown, the `dependencies` label and the owner as assignee. Renovate (`renovate.json`) updates everything else and has its GitHub Actions manager switched off: its lockfile step cannot run behind the Aqua organisation IP allow list, whereas Dependabot can keep `actions.lock` in step.
+Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates the workflow actions, the npm packages of `app/`, the Docker base image digest and compose images, and the Python requirements in the repository root and under `kontakter/`. It runs weekly, waits 7 days after a release (cooldown), groups minor and patch updates, labels the pull requests `dependencies`, assigns the owner and titles them `chore(deps)`. Toolchains (Node, Python) come from the Ubuntu archive and are not touched by Dependabot. Dependabot cannot enable auto-merge here (that needs `pull_request_target`, which is switched off), so its pull requests go through the queue like any other. After a bump of an action, check that `actions.lock` followed with `gh actions-lock --verify-local`.
+
+## Code coverage
+
+`ci.yml` uploads two Cobertura XML reports to GitHub Code Quality with `actions/upload-code-coverage`: `app/coverage/cobertura-coverage.xml` from `npm run test:coverage` (c8, label `code-coverage/c8`) and `kontakter/coverage.xml` from `pytest --cov` (label `code-coverage/pytest`). The jobs that upload have `code-quality: write`, and the upload is skipped for pull requests from forks, which get a read-only token. A bot comments the coverage on each pull request. The "Restrict code coverage" rule is not on: it would have to be set in the ruleset, together with each coverage job as a required status check.
+
 ## Workflow pins
 
 Every action is pinned by commit SHA with the version in a comment, and `.github/workflows/actions.lock` is keyed by the same SHA. After changing a `uses:` line run `gh actions-lock --no-narrow` and `gh actions-lock --verify-local`. The details are in `docs/agents/ubuntu-baseline.md` or, where that file does not exist yet, in the workflow comments.
