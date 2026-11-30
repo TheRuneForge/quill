@@ -22,7 +22,7 @@
 - Squash merge, signed commits.
 - Merging is done by GitHub's native merge queue. After creating a PR, enable auto-merge on it (`gh pr merge --auto --squash`) and let the queue merge it. Do not merge it directly.
 - Never merge a PR yourself. Keep its branch current with `gh pr update-branch` and resolve conflicts as `docs/agents/repository-automation.md` describes (routine for every pull request); the merge queue still updates it against main and tests it before merging.
-- Never push to main. Never force-push.
+- Never push to main. Never force-push, with one exception: moving your own PR branch to a fresh signed commit on top of main when `gh pr update-branch` cannot resolve a conflict (see the routine in `docs/agents/repository-automation.md`).
 - If a PR is dequeued or a check fails, fix it on the same branch, push, and queue it again. Do not open a replacement PR.
 - A review conversation is resolved only after the comment is read in full and the flagged code is analyzed. A confirmed defect is fixed before resolving.
 - Nothing personal in code or docs. Generic placeholders only.

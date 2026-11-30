@@ -26,13 +26,13 @@ This routine is the exception that `AGENTS.md` names to "check a PR's state only
 ### 2. Update the branch
 
 - Keep every open pull request current with `main`. Whenever another pull request has merged, update the others with `gh pr update-branch <number>` (GitHub's "Update branch"); do not wait for the queue to complain.
-- If the update is refused or conflicts, resolve it as described under Conflicts. Never use `git push` with an unsigned commit, and never force-push.
+- If the update is refused or conflicts, resolve it as described under Conflicts. Never use `git push` with an unsigned commit. Only a pull request branch in this repository can be changed: if the branch lives in a fork, say so in a comment on the pull request and report it to the owner.
 - After an update, repeat the checks in step 1.
 
 ### 3. Conflicts
 
 - After every merge into `main`, look at the other open pull requests: `gh pr list --limit 200 --json number,mergeable,mergeStateStatus`. `CONFLICTING` or `DIRTY` means you resolve it now. Do not leave a conflicting pull request for the owner.
-- Merge `main` into the branch locally, keep the intent of both sides, run the tests, and push the result as one signed commit on top of the branch with the GraphQL `createCommitOnBranch` mutation (no force-push).
+- `createCommitOnBranch` makes a commit with one parent, so it cannot publish a local merge commit, and commits must be signed. Resolve like this: merge `origin/main` into a local copy, keep the intent of both sides and run the tests. Create a temporary branch from the current `main`, put the resolved result on it as one signed commit with `createCommitOnBranch`, move the pull request branch to that commit (`PATCH /git/refs/heads/<branch>` with `force: true`) and delete the temporary branch. Moving your own pull request branch this way is the only forced ref update that is allowed; never touch `main`.
 - `.github/workflows/actions.lock` conflicts whenever several pull requests touch workflows. Do not merge it by hand: take the workflows from both sides and regenerate it with `gh actions-lock --no-narrow`, then check it with `gh actions-lock --verify-local`.
 - Check the pull request again afterwards (step 1): `MERGEABLE`, auto-merge on, checks started.
 
