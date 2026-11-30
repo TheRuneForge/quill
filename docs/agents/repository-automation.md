@@ -60,7 +60,7 @@ This routine is the exception that `AGENTS.md` names to "check a PR's state only
 
 ## Security alert issues
 
-`.github/workflows/security-alert-issues.yml` runs every six hours and on demand. It turns Dependabot, code scanning and secret scanning alerts into issues labelled `security-alert`, the alert kind and `severity:<level>`, reopens an issue whose alert comes back, and closes the issue (as completed) when its alert is fixed or dismissed.
+`.github/workflows/security-alert-issues.yml` runs every six hours and on demand. It turns Dependabot, code scanning and secret scanning alerts into issues labelled `security-alert`, the alert kind and `severity:<level>`, reopens an issue whose alert comes back, and closes the issue (as completed) when its alert is fixed or dismissed. Every alert issue is assigned to the code owners from `.github/CODEOWNERS` and to the accounts that open the fixing pull requests: the logins in the repository variable `ALERT_WORKERS`, or `CampfireQueen` when it is not set. An open issue that lacks one of them gets it on the next run, and nobody is removed.
 
 The default `GITHUB_TOKEN` cannot read alerts, so the workflow uses a GitHub App:
 
