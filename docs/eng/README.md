@@ -189,7 +189,6 @@ python -m pytest -q
 |---|---|---|
 | `ci.yml` | pull requests, `main` and the merge queue | `npm ci` and `npm run validate` in `app/`, a dry run of `tools/deploy.sh`, the tool tests and `tools/check-addresses.mjs`, and the Python tests in `kontakter/`; the coverage (c8 and pytest-cov) is uploaded as Cobertura to GitHub Code Quality |
 | `pages.yml` | pull requests, `main` | builds the documentation and publishes it to GitHub Pages from `main` |
-| `security.yml` | pull requests, `main`, the merge queue, weekly | Semgrep and Trivy (filesystem scan) with SARIF upload to code scanning; pull requests from forks upload no SARIF and get a text summary in the job log instead |
 | `claude.yml` | comments, reviews and new issues | Claude Code answers requests in issues and pull requests |
 
 Actions are pinned by commit SHA and recorded in `.github/workflows/actions.lock`. Merging goes through GitHub's native merge queue. Labels, assignees, security alerts and the dependency tools are described in `docs/agents/repository-automation.md`.
