@@ -21,7 +21,7 @@
 
 - Squash merge, signed commits.
 - Merging is done by GitHub's native merge queue. After creating a PR, enable auto-merge on it (`gh pr merge --auto --squash`) and let the queue merge it. Do not merge it directly.
-- Never merge, rebase or update a PR branch yourself. The merge queue updates it against main and tests it before merging.
+- Never merge a PR yourself. Keep its branch current with `gh pr update-branch` and resolve conflicts as `docs/agents/repository-automation.md` describes (routine for every pull request); the merge queue still updates it against main and tests it before merging.
 - Never push to main. Never force-push.
 - If a PR is dequeued or a check fails, fix it on the same branch, push, and queue it again. Do not open a replacement PR.
 - A review conversation is resolved only after the comment is read in full and the flagged code is analyzed. A confirmed defect is fixed before resolving.
@@ -69,13 +69,13 @@ If a required check cannot be run, or a finding cannot be resolved, do not silen
 
 ### 3. No PR activity subscriptions
 
-Do not subscribe to GitHub activity on pull requests (for example with `subscribe_pr_activity`), and do not start background monitors or polling loops to watch a PR. Check a PR's state only when asked, or once when it is directly needed to finish the task. If a subscription already exists, unsubscribe from it.
+Do not subscribe to GitHub activity on pull requests (for example with `subscribe_pr_activity`), and do not start background monitors or polling loops to watch a PR. Check a PR's state when asked, when it is directly needed to finish the task, or at the moments the routine in `docs/agents/repository-automation.md` names. Each check is a single read, never a subscription, monitor or loop. If a subscription already exists, unsubscribe from it.
 
 ## Reporting and context
 
 - Report only the result, and only when done or blocked. No progress updates, no recaps.
 - Never poll. Never read GitHub notifications.
-- React only to warnings, errors and security alerts. Ignore routine confirmations such as bot comments and merge or subscription notices.
+- React only to warnings, errors and security alerts. Ignore routine confirmations such as merge or subscription notices. Review findings from bots (CodeRabbit, CodeQL, Trivy, Semgrep) are not confirmations: read and handle them as the routine describes.
 - Load only the tools, files and history the current task needs.
 
 ## Language
