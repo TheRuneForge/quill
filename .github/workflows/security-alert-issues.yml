@@ -356,7 +356,9 @@ jobs:
           ASSIGNEES = code_owners()
           # GitHub logins are case-insensitive and are returned in their canonical case, so they
           # are compared in lower case.
-          ASSIGNEES += [name for name in WORKERS if name.lower() not in [a.lower() for a in ASSIGNEES]]
+          for name in WORKERS:
+              if name.lower() not in [a.lower() for a in ASSIGNEES]:
+                  ASSIGNEES.append(name)
 
           created = reopened = unchanged = assigned = 0
           failed_alerts = []
@@ -372,6 +374,7 @@ jobs:
                           missing = [name for name in ASSIGNEES if name.lower() not in have]
                           if missing:
                               request("POST", f"/repos/{REPOSITORY}/issues/{current['number']}/assignees", {"assignees": missing})
+                              assigned += 1
                           reopened += 1
                           print(f"Reopened issue #{current['number']} for {alert['key']}")
                       else:
