@@ -350,9 +350,9 @@ jobs:
 
           # The owners from CODEOWNERS, and the accounts that work the alerts next to them: they
           # open the pull requests that fix them. All of them get every alert issue, so nobody
-          # has to assign it by hand. The repository variable ALERT_WORKERS (logins separated by
-          # spaces or commas) overrides the default account.
-          WORKERS = [w for w in re.split(r"[\s,]+", os.environ.get("ALERT_WORKERS", "")) if w] or ["CampfireQueen"]
+          # has to assign it by hand. They are named in the repository variable ALERT_WORKERS
+          # (logins separated by spaces or commas); without it only the code owners are assigned.
+          WORKERS = [w for w in re.split(r"[\s,]+", os.environ.get("ALERT_WORKERS", "")) if w]
           ASSIGNEES = code_owners()
           # GitHub logins are case-insensitive and are returned in their canonical case, so they
           # are compared in lower case.
