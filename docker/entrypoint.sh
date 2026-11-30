@@ -108,6 +108,9 @@ npx wrangler d1 migrations apply DB --local --persist-to /data
 
 node docker/scheduler.mjs &
 scheduler_pid=$!
+# The health check (docker/healthcheck.mjs) probes the port wrangler binds to, which can
+# come from /data/settings.env.
+printf '%s\n' "${PORT:-8787}" >/tmp/wrangler-port
 npx wrangler dev --local --persist-to /data --test-scheduled \
   --ip 0.0.0.0 --port "${PORT:-8787}" \
   --env-file "$vars" --show-interactive-dev-session=false &
