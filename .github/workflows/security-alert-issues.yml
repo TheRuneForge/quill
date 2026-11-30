@@ -33,6 +33,7 @@ jobs:
           ALERTS_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
+          ALERT_WORKERS: ${{ vars.ALERT_WORKERS }}
         run: |
           python3 <<'PY'
           import http.client
@@ -347,10 +348,11 @@ jobs:
                           owners.append(token[1:])
               return owners
 
-          # The owners from CODEOWNERS, and the account that works the alerts next to them: it
-          # opens the pull requests that fix them. Both get every alert issue, so nobody has to
-          # assign it by hand.
-          WORKERS = ["CampfireQueen"]
+          # The owners from CODEOWNERS, and the accounts that work the alerts next to them: they
+          # open the pull requests that fix them. All of them get every alert issue, so nobody
+          # has to assign it by hand. The repository variable ALERT_WORKERS (logins separated by
+          # spaces or commas) overrides the default account.
+          WORKERS = re.split(r"[\s,]+", os.environ.get("ALERT_WORKERS", "").strip()) if os.environ.get("ALERT_WORKERS", "").strip() else ["CampfireQueen"]
           ASSIGNEES = code_owners()
           ASSIGNEES += [name for name in WORKERS if name not in ASSIGNEES]
 
@@ -361,11 +363,13 @@ jobs:
               try:
                   if current:
                       if current.get("state") == "closed":
-                          reopen = {"state": "open"}
+                          # Reopen first, without an assignee list: a PATCH with one replaces the
+                          # assignees, and the snapshot taken at the start of the run can be stale.
+                          request("PATCH", f"/repos/{REPOSITORY}/issues/{current['number']}", {"state": "open"})
                           have = [(a or {}).get("login") for a in current.get("assignees") or []]
-                          if [name for name in ASSIGNEES if name not in have]:
-                              reopen["assignees"] = have + [name for name in ASSIGNEES if name not in have]
-                          request("PATCH", f"/repos/{REPOSITORY}/issues/{current['number']}", reopen)
+                          missing = [name for name in ASSIGNEES if name not in have]
+                          if missing:
+                              request("POST", f"/repos/{REPOSITORY}/issues/{current['number']}/assignees", {"assignees": missing})
                           reopened += 1
                           print(f"Reopened issue #{current['number']} for {alert['key']}")
                       else:
