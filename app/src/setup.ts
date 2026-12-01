@@ -131,11 +131,15 @@ async function adminSession(req: Request, env: Env): Promise<boolean> {
 async function createAdmin(
   env: Env,
   input: { email?: unknown; password?: unknown },
+  accessIdentity: string,
 ): Promise<string> {
   if (typeof input.email !== "string" || typeof input.password !== "string")
     throw new Error("E-postadress och lösenord krävs");
   const email = validateMailboxAddress(input.email, "e-postadress").toLocaleLowerCase("sv-SE");
   if (email.length > 254) throw new Error("E-postadressen är för lång");
+  // The administrator is the person Access let in, not whoever types an address.
+  if (email !== accessIdentity.toLocaleLowerCase("sv-SE"))
+    throw new Error("Adressen måste vara samma som du loggade in med i Cloudflare Access");
   if (input.password.length < 12 || input.password.length > 1024)
     throw new Error("Lösenordet måste vara minst 12 tecken");
   // An account that already exists is never promoted: it may have been
@@ -181,16 +185,19 @@ async function saveMail(env: Env, input: Record<string, unknown>) {
     throw new Error("Välj SMTP eller Resend");
   }
   const encrypted = await encryptSecret(JSON.stringify(mail), await settingsKey(env));
-  await env.DB.prepare(
-    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+  // The write itself requires an administrator to exist, whatever any cache said.
+  const saved = await env.DB.prepare(
+    `INSERT INTO app_settings (key, value, updated_at)
+     SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE is_admin = 1 AND deletion_requested_at IS NULL)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
   )
     .bind(SETTINGS_KEY, encrypted, Date.now())
     .run();
+  if ((saved.meta.changes ?? 0) < 1) throw new Error("Det finns ingen administratör än");
   overridesCache = null;
 }
 
-async function status(req: Request, env: Env, url: URL) {
+async function status(req: Request, env: Env, url: URL, identity: string) {
   const admin = await hasAdminAccount(env);
   let mail: { kind: string; from: string } | null = null;
   try {
@@ -201,6 +208,7 @@ async function status(req: Request, env: Env, url: URL) {
   }
   return {
     hasAdmin: admin,
+    accessEmail: identity,
     host: { configured: CONFIGURED_HOST, current: url.host },
     mailKeyPresent: Boolean(env.MAIL_CRED_KEY),
     mail,
@@ -214,7 +222,8 @@ export async function handleSetup(req: Request, env: Env, url: URL): Promise<Res
   if (!PAGES.has(url.pathname) && !isApi) return null;
   // Not configured (self-hosted, or no Access application yet): the wizard does not exist.
   if (!accessConfigured(env)) return new Response("Not found", { status: 404 });
-  if ((await verifyAccessJwt(req, env)) === null)
+  const identity = await verifyAccessJwt(req, env);
+  if (identity === null)
     return new Response("Forbidden", { status: 403, headers: { "Cache-Control": "no-store" } });
 
   try {
@@ -235,11 +244,11 @@ export async function handleSetup(req: Request, env: Env, url: URL): Promise<Res
     }
 
     if (url.pathname === "/api/setup/status" && req.method === "GET")
-      return json(await status(req, env, url));
+      return json(await status(req, env, url, identity));
     if (req.method !== "POST") return json({ error: "Metoden stöds inte" }, 405);
     const input = await req.json<Record<string, unknown>>();
     if (url.pathname === "/api/setup/admin") {
-      const email = await createAdmin(env, input);
+      const email = await createAdmin(env, input, identity);
       // Sign the new administrator in, so the next step can use the same visit.
       const account = await getAccountByEmail(env.DB, email);
       const token = randomId() + randomId();
@@ -252,6 +261,8 @@ export async function handleSetup(req: Request, env: Env, url: URL): Promise<Res
       return response;
     }
     if (url.pathname === "/api/setup/mail") {
+      // Mail settings change where account-recovery mail goes: only a signed-in administrator.
+      if (!(await adminSession(req, env))) return json({ error: "Skapa administratören och logga in först" }, 403);
       await saveMail(env, input);
       return json({ ok: true });
     }

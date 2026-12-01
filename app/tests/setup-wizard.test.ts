@@ -126,7 +126,7 @@ test.beforeEach(() => {
 test("the first administrator is created and signed in", async () => {
   const { env, inserts, kv } = fakeEnv({ admin: false, existing: false });
   const response = await call(env, "/api/setup/admin", "POST", {
-    email: "Boss@Example.com",
+    email: "Admin@Example.com",
     password: "a long enough password",
   });
   assert.equal(response?.status, 200);
@@ -135,16 +135,32 @@ test("the first administrator is created and signed in", async () => {
   assert.ok([...kv.keys()].some((key) => key.startsWith("session:")));
 });
 
+test("the administrator must be the person Access let in", async () => {
+  const { env, inserts } = fakeEnv({ admin: false, existing: false });
+  const response = await call(env, "/api/setup/admin", "POST", {
+    email: "someone-else@example.com",
+    password: "a long enough password",
+  });
+  assert.equal(response?.status, 400);
+  assert.equal(inserts.length, 0);
+});
+
+test("mail settings need a signed-in administrator, even before one exists", async () => {
+  const { env } = fakeEnv({ admin: false, existing: false });
+  const response = await call(env, "/api/setup/mail", "POST", { kind: "resend", from: "a@example.com", resendApiKey: "re_x" });
+  assert.equal(response?.status, 403);
+});
+
 test("an existing account is never promoted and a short password is refused", async () => {
   const taken = fakeEnv({ admin: false, existing: true });
   const refused = await call(taken.env, "/api/setup/admin", "POST", {
-    email: "boss@example.com",
+    email: "admin@example.com",
     password: "a long enough password",
   });
   assert.equal(refused?.status, 400);
   assert.equal(taken.inserts.length, 0);
   const short = fakeEnv({ admin: false, existing: false });
-  assert.equal((await call(short.env, "/api/setup/admin", "POST", { email: "x@example.com", password: "short" }))?.status, 400);
+  assert.equal((await call(short.env, "/api/setup/admin", "POST", { email: "admin@example.com", password: "short" }))?.status, 400);
   assert.equal(short.inserts.length, 0);
 });
 

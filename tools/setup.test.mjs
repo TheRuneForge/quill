@@ -21,7 +21,7 @@ function cloudflare(state = {}) {
   const fetchImpl = async (url, init = {}) => {
     const method = init.method ?? "GET";
     const path = new URL(url).pathname.replace("/client/v4", "");
-    calls.push({ method, path, body: init.body, auth: init.headers?.Authorization });
+    calls.push({ method, path, search: new URL(url).search, body: init.body, auth: init.headers?.Authorization });
     for (const [needle, status] of Object.entries(s.fail)) if (path.includes(needle)) return reply(null, status, [{ code: 9109, message: "denied" }]);
     const page = Number(new URL(url).searchParams.get("page") ?? 1);
     const paged = (items) => items.slice((page - 1) * 100, page * 100);
@@ -59,6 +59,12 @@ function cloudflare(state = {}) {
       return s.bindings ? reply({ bindings: s.bindings }) : reply(null, 404, [{ code: 10007, message: "not found" }]);
     }
     if (path.endsWith("/workers/scripts")) return reply(paged(s.scripts ?? []));
+    if (path.endsWith("/previews")) return reply(s.previews ?? []);
+    if (path.includes("/previews/") && method === "PATCH") {
+      const preview = (s.previews ?? []).find((p) => path.endsWith(`/${p.preview_id}`));
+      preview.settings = { ...preview.settings, ...JSON.parse(init.body).settings };
+      return reply(preview);
+    }
     if (path.includes("/builds/workers/")) {
       if (method === "PATCH") {
         const patch = JSON.parse(init.body);
@@ -490,4 +496,28 @@ test("a deliberate Access refusal is not undone by the variables the Worker alre
   });
   const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
   assert.ok(!r.deployed[0].ACCESS_AUD);
+});
+
+test("existing previews are brought in line too", async () => {
+  const account = cloudflare({
+    scripts: [{ id: WORKER, tag: TAG }],
+    previews: [{ preview_id: "pv1", settings: { build_command: "npm run build", deploy_command: "npx wrangler preview" } }],
+    builds: { previews_enabled: true, production_settings: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND }, previews_base_config: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND } },
+  });
+  const r = await run(account);
+  const patch = r.writes.find((w) => w.path.endsWith("/previews/pv1"));
+  assert.deepEqual(JSON.parse(patch.body), { settings: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND } });
+  // A changed base is sent with patch_existing_previews.
+  const base = cloudflare({ scripts: [{ id: WORKER, tag: TAG }] });
+  const changed = await run(base);
+  assert.match(base.calls.find((c) => c.method === "PATCH").search, /patch_existing_previews=true/);
+  assert.equal(changed.status, 0);
+});
+
+test("an existing Access application that does not cover the current host is not reused", async () => {
+  const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  const old = { name: ACCESS_APP, id: "app2", aud: "audtag2", policies, destinations: [{ type: "public", uri: "old.example.com/setup" }] };
+  const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [old] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.ok(!r.deployed[0].ACCESS_AUD);
+  assert.match(r.out, /does not cover letters\.example\.com\/setup/);
 });

@@ -264,6 +264,9 @@ export function accessEmails(env) {
   return emails.every((email) => EMAIL.test(email)) ? emails : [];
 }
 
+// The paths of the wizard that Access has to protect.
+export const wizardDestinations = (host) => [`${host}/setup`, `${host}/setup.html`, `${host}/setup.js`, `${host}/api/setup/*`];
+
 // Finds or creates the Access application that guards /setup, and returns the
 // two values the Worker needs to check Access tokens. Failing here never stops a
 // deploy: without the values the wizard simply stays switched off.
@@ -301,6 +304,13 @@ export async function ensureAccess(api, account, settings, { create, say }) {
         say(`Access: application "${ACCESS_APP}" exists but its policy is not an allowlist of ADMIN_EMAIL, so the setup wizard stays off`);
         return null;
       }
+      const host = settings.values.PUBLIC_HOST ?? "";
+      const covered = new Set((app.destinations ?? []).map((destination) => destination?.uri));
+      const missing = wizardDestinations(host).filter((uri) => !covered.has(uri));
+      if (missing.length) {
+        say(`Access: application "${ACCESS_APP}" does not cover ${missing.join(", ")}; add them in Zero Trust (Access, Applications) and build again. The setup wizard stays off`);
+        return null;
+      }
       say(`Access application "${ACCESS_APP}" exists (reused)`);
     } else if (!create) {
       say(`Would create Access application "${ACCESS_APP}"`);
@@ -316,12 +326,7 @@ export async function ensureAccess(api, account, settings, { create, say }) {
           name: ACCESS_APP,
           type: "self_hosted",
           session_duration: "24h",
-          destinations: [
-            `${host}/setup`,
-            `${host}/setup.html`,
-            `${host}/setup.js`,
-            `${host}/api/setup/*`,
-          ].map((uri) => ({ type: "public", uri })),
+          destinations: wizardDestinations(host).map((uri) => ({ type: "public", uri })),
           policies: [
             {
               name: `${ACCESS_APP}-admins`,
@@ -382,8 +387,23 @@ export async function ensureBuildSettings(api, account, { create, say }) {
     if (!Object.keys(patch).length) say("Build commands are as expected");
     else if (!create) say(`Would update build commands: ${Object.keys(patch).join(", ")}`);
     else {
-      await api("PATCH", ["accounts", account, "builds", "workers", tag], { body: patch });
+      // A changed preview base also goes to the previews that already exist.
+      await api("PATCH", ["accounts", account, "builds", "workers", tag], {
+        body: patch,
+        query: patch.previews_base_config ? { patch_existing_previews: "true" } : {},
+      });
       say(`Updated build commands: ${Object.keys(patch).join(", ")}`);
+    }
+    // A preview made earlier keeps its own copy of the base: bring those in line too.
+    const previews = await listAll(api, ["accounts", account, "builds", "workers", tag, "previews"]).catch(() => []);
+    for (const preview of previews) {
+      const diff = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => preview?.settings?.[key] !== undefined && preview.settings[key] !== value));
+      if (!Object.keys(diff).length || !preview.preview_id || !SEGMENT.test(preview.preview_id)) continue;
+      if (!create) say(`Would update the build commands of preview ${preview.preview_id}`);
+      else {
+        await api("PATCH", ["accounts", account, "builds", "workers", tag, "previews", preview.preview_id], { body: { settings: diff } });
+        say(`Updated the build commands of preview ${preview.preview_id}`);
+      }
     }
     if (current?.previews_enabled !== true) {
       say("Preview builds are off. Turn them on in the Cloudflare dashboard for the status check on pull requests.");

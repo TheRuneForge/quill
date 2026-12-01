@@ -29,6 +29,7 @@
       ? "Du kör guiden igen. Det som redan finns ändras bara om du sparar."
       : "Det finns ännu ingen administratör. Skapa den första och ställ in e-posten.";
     show("#step-admin", !status.hasAdmin);
+    if (status.accessEmail && !$("#admin-email").value) $("#admin-email").value = status.accessEmail;
     show("#step-host", true);
     show("#step-mail", status.hasAdmin);
     show("#step-done", status.hasAdmin);
