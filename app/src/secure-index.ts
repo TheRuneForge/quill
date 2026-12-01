@@ -15,7 +15,7 @@ const MAX_SEND_REQUEST_BYTES = 30 * 1024 * 1024;
 const SECURITY_HEADERS: Record<string, string> = {
   "Content-Security-Policy": [
     "default-src 'self'",
-    "script-src 'self' https://challenges.cloudflare.com https://cdn.jsdelivr.net",
+    "script-src 'self' https://challenges.cloudflare.com https://cdn.jsdelivr.net/npm/mammoth@1.13.0/mammoth.browser.min.js",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "font-src 'self' data:",

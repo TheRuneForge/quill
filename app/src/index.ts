@@ -49,6 +49,7 @@ import {
 } from "./private-contacts";
 import {
   createAndEnqueueSendJob,
+  validateLetterContent,
   findSendJobByIdempotencyKey,
   enqueuePendingUserSendJobs,
   getSendJobsForAccount,
@@ -85,7 +86,6 @@ import {
 export { CredentialRateLimiter } from "./rate-limiter";
 
 const ALLOWED_RETENTION_MS = new Set([300000, 86400000, 259200000, 604800000]);
-const MAX_LETTER_HTML_BYTES = 1024 * 1024;
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -531,10 +531,9 @@ const AUTHED_ROUTES: RouteDef[] = [
         const existing = await findSendJobByIdempotencyKey(c.env, c.accountId, idempotencyKey);
         if (existing) return json(existing);
       }
-      if (typeof input.letterHtml !== "string" || !input.letterHtml.trim())
-        throw new Error("Brevtext krävs");
-      if (new TextEncoder().encode(input.letterHtml).byteLength > MAX_LETTER_HTML_BYTES)
-        throw new Error("Brevtexten är för stor");
+      validateLetterContent(input.letterHtml);
+      if (input.subject !== undefined && (typeof input.subject !== "string" || input.subject.length > 998))
+        throw new Error("Ämnesraden är för lång");
       const introText = normalizeSelectedLetterIntroText(input.introText);
       const letterId = randomId();
       let htmlBody = input.letterHtml;

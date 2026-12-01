@@ -7,6 +7,7 @@ import {
 } from "./smtp-credential-test";
 import { exchangeMicrosoftMailCode } from "../../shared/graph-mail";
 import type { Env } from "./db";
+import { enforceAttemptLimit } from "./rate-limit";
 
 export const MICROSOFT_GRAPH_DAILY_LIMIT = 300;
 export const HARDCODED_CEILING_PCT = 0.9;
@@ -61,7 +62,16 @@ function validateGenericSmtpEndpoint(
   ) {
     throw new Error("Lokala eller interna SMTP-värdar är inte tillåtna");
   }
-  if (/^\[.*\]$/.test(host) || host.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+  // Short or hex IPv4 forms (127.1, 0x7f.1) are not valid public DNS names: the
+  // last label of a real host contains a letter and is not a 0x number.
+  const lastLabel = host.slice(host.lastIndexOf(".") + 1);
+  if (
+    /^\[.*\]$/.test(host) ||
+    host.includes(":") ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ||
+    !/[a-z]/.test(lastLabel) ||
+    /^0x[0-9a-f]*$/.test(lastLabel)
+  ) {
     throw new Error("Ange ett publikt DNS-namn för SMTP-servern, inte en IP-adress");
   }
   if (
@@ -120,6 +130,11 @@ export async function addMailCredential(
   const fromAddress = validateMailboxAddress(input.fromAddress ?? "", "avsändaradress");
   if (!input.password || input.password.length > 4096) throw new Error("Ogiltigt SMTP-lösenord");
 
+  // Every call makes an outbound SMTP login attempt, so cap them per account.
+  await enforceAttemptLimit(env, "add-mail-credential", accountId, {
+    max: 10,
+    windowSeconds: 3600,
+  });
   await testSmtpAuth({ host, port, user, password: input.password, fromAddress });
 
   const id = randomId();

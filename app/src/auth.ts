@@ -326,6 +326,13 @@ export async function reauthenticateAccount(
 
 export async function requestPasswordReset(env: Env, email: string): Promise<void> {
   email = normalizeAccountEmail(email);
+  // Counted for known and unknown addresses alike, and a refusal is silent, so
+  // neither mail-bombing nor the response reveals which addresses exist.
+  try {
+    await enforceAttemptLimit(env, "reset-request", email, { max: 3, windowSeconds: 3600 });
+  } catch {
+    return;
+  }
   const account = await getAccountByEmail(env.DB, email);
   if (!account) return; // avslöja inte om e-posten finns eller inte
 
@@ -366,6 +373,9 @@ export async function resetPassword(env: Env, token: string, newPassword: string
     env.DB.prepare(
       "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1, email_verified = 1, reset_token = NULL, reset_expires_at = NULL WHERE id = ?",
     ).bind(hash, salt, account.id),
+    // API keys outlive a password change otherwise, which would let a key made
+    // from a hijacked session survive the reset.
+    env.DB.prepare("DELETE FROM api_keys WHERE account_id = ?").bind(account.id),
   ];
   // The address was never verified, so whoever pre-registered it may have left
   // secrets behind. Revoke them now that the real owner takes the account over.

@@ -1,4 +1,4 @@
-import { randomId } from "../../shared/crypto";
+import { randomId, timingSafeEqual } from "../../shared/crypto";
 import { canonicalRole } from "./roles";
 import { isIrrelevantRecipientRole } from "./recipient-roles";
 import { parseIncludedRecipient } from "./recipient-address";
@@ -143,7 +143,13 @@ export async function verifyAccountEmail(
     .prepare("SELECT verification_code, verification_expires_at FROM accounts WHERE id = ?")
     .bind(accountId)
     .first<{ verification_code: string; verification_expires_at: number }>();
-  if (!a || a.verification_code !== code || Date.now() > a.verification_expires_at) return false;
+  if (
+    !a ||
+    typeof code !== "string" ||
+    !timingSafeEqual(String(a.verification_code ?? ""), code) ||
+    Date.now() > a.verification_expires_at
+  )
+    return false;
   await db.prepare("UPDATE accounts SET email_verified = 1 WHERE id = ?").bind(accountId).run();
   return true;
 }
@@ -354,43 +360,39 @@ export async function getRecipientsForAreas(
   }
   if (policyKeys.length && byEmail.size) {
     const p = policySql(policyKeys);
-    try {
+    const { results } = await db
+      .prepare(
+        `SELECT DISTINCT lower(trim(pol.email)) AS email_key FROM public_contact_assignments a JOIN public_contacts pol ON pol.id=a.contact_id WHERE pol.area_type IN ('kommun','region') AND pol.area_name IN (SELECT value FROM json_each(?)) AND ${p.sql}`,
+      )
+      .bind(JSON.stringify(areaNames), ...p.params)
+      .all<{ email_key: string }>();
+    const allowed = new Set(results.map((r) => r.email_key));
+    const { results: locals } = await db
+      .prepare(
+        `SELECT DISTINCT lower(trim(email)) AS email_key FROM public_contacts WHERE area_type IN ('kommun','region') AND area_name IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(JSON.stringify(areaNames))
+      .all<{ email_key: string }>();
+    for (const r of locals) if (!allowed.has(r.email_key)) byEmail.delete(r.email_key);
+  }
+  if (excludedBodyKeys.length && byEmail.size && areaNames.length) {
+    const p = policySql(excludedBodyKeys);
+    if (p.sql !== "0") {
       const { results } = await db
         .prepare(
           `SELECT DISTINCT lower(trim(pol.email)) AS email_key FROM public_contact_assignments a JOIN public_contacts pol ON pol.id=a.contact_id WHERE pol.area_type IN ('kommun','region') AND pol.area_name IN (SELECT value FROM json_each(?)) AND ${p.sql}`,
         )
         .bind(JSON.stringify(areaNames), ...p.params)
         .all<{ email_key: string }>();
-      const allowed = new Set(results.map((r) => r.email_key));
-      const { results: locals } = await db
+      const excluded = new Set(results.map((r) => r.email_key));
+      const { results: otherBranches } = await db
         .prepare(
-          `SELECT DISTINCT lower(trim(email)) AS email_key FROM public_contacts WHERE area_type IN ('kommun','region') AND area_name IN (SELECT value FROM json_each(?))`,
+          `SELECT DISTINCT lower(trim(email)) AS email_key FROM public_contacts WHERE area_name IN (SELECT value FROM json_each(?)) AND area_type NOT IN ('kommun','region') AND email IS NOT NULL AND TRIM(email) != ''`,
         )
         .bind(JSON.stringify(areaNames))
         .all<{ email_key: string }>();
-      for (const r of locals) if (!allowed.has(r.email_key)) byEmail.delete(r.email_key);
-    } catch {}
-  }
-  if (excludedBodyKeys.length && byEmail.size && areaNames.length) {
-    const p = policySql(excludedBodyKeys);
-    if (p.sql !== "0") {
-      try {
-        const { results } = await db
-          .prepare(
-            `SELECT DISTINCT lower(trim(pol.email)) AS email_key FROM public_contact_assignments a JOIN public_contacts pol ON pol.id=a.contact_id WHERE pol.area_type IN ('kommun','region') AND pol.area_name IN (SELECT value FROM json_each(?)) AND ${p.sql}`,
-          )
-          .bind(JSON.stringify(areaNames), ...p.params)
-          .all<{ email_key: string }>();
-        const excluded = new Set(results.map((r) => r.email_key));
-        const { results: otherBranches } = await db
-          .prepare(
-            `SELECT DISTINCT lower(trim(email)) AS email_key FROM public_contacts WHERE area_name IN (SELECT value FROM json_each(?)) AND area_type NOT IN ('kommun','region') AND email IS NOT NULL AND TRIM(email) != ''`,
-          )
-          .bind(JSON.stringify(areaNames))
-          .all<{ email_key: string }>();
-        const preserved = new Set(otherBranches.map((r) => r.email_key));
-        for (const key of excluded) if (!preserved.has(key)) byEmail.delete(key);
-      } catch {}
+      const preserved = new Set(otherBranches.map((r) => r.email_key));
+      for (const key of excluded) if (!preserved.has(key)) byEmail.delete(key);
     }
   }
   if (mediaKeys.length && byEmail.size) {
