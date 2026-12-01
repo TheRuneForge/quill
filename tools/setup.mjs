@@ -360,6 +360,39 @@ export async function currentAccess(api, account) {
   }
 }
 
+// Keeps the Workers Builds commands the way this repository needs them: the same
+// build command everywhere and tools/setup.mjs as the deploy command, for the
+// production branch and for previews (which only do a dry run). Only a command
+// that differs is changed; whether previews are on stays the owner's choice.
+export async function ensureBuildSettings(api, account, { create, say }) {
+  try {
+    const scripts = await listAll(api, ["accounts", account, "workers", "scripts"]);
+    const tag = scripts.find((script) => script.id === WORKER)?.tag;
+    if (!HEX32.test(tag ?? "")) {
+      say("Build settings: the Worker has no tag yet (first deploy); they are checked on the next build");
+      return;
+    }
+    const current = await api("GET", ["accounts", account, "builds", "workers", tag]);
+    const wanted = { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND };
+    const patch = {};
+    for (const section of ["production_settings", "previews_base_config"]) {
+      const diff = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => current?.[section]?.[key] !== value));
+      if (Object.keys(diff).length) patch[section] = diff;
+    }
+    if (!Object.keys(patch).length) say("Build commands are as expected");
+    else if (!create) say(`Would update build commands: ${Object.keys(patch).join(", ")}`);
+    else {
+      await api("PATCH", ["accounts", account, "builds", "workers", tag], { body: patch });
+      say(`Updated build commands: ${Object.keys(patch).join(", ")}`);
+    }
+    if (current?.previews_enabled !== true) {
+      say("Preview builds are off. Turn them on in the Cloudflare dashboard for the status check on pull requests.");
+    }
+  } catch (error) {
+    say(`Build settings: skipped (${error.message}). The token needs Workers Builds Configuration: Edit.`);
+  }
+}
+
 // Gives the deployed Worker its encryption key once. An existing key is never
 // replaced or printed: it protects every stored mail password.
 export async function ensureMailKey(api, account, { create, say }) {
@@ -427,6 +460,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
     (settings.values.ACCESS_AUD ? null : await currentAccess(api, found.account));
   if (check) {
     await ensureMailKey(api, found.account, { create: false, say }).catch(() => {});
+    await ensureBuildSettings(api, found.account, { create: false, say });
     return 0;
   }
   const status = await deploy({
@@ -439,7 +473,8 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
     KV_SESSIONS_ID: found.kv.id,
   });
   if (status !== 0) return status;
-  // The Worker exists now, so it can be given its key.
+  // The Worker exists now, so it can be given its key and its build settings.
+  await ensureBuildSettings(api, found.account, { create: true, say });
   try {
     await ensureMailKey(api, found.account, { create: true, say });
   } catch (error) {

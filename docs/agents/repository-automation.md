@@ -41,7 +41,7 @@ Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates th
 
 ## Cloudflare status check
 
-Workers Builds reports a check on every branch it builds. On `main` it deploys; on any other branch (pull requests and the merge queue's `gh-readonly-queue/*` branches) `tools/setup.mjs` does a read-only dry run and the build fails if it fails. Add the check as a required status check in the ruleset, and set Enable Preview Builds and the "Non-production branch deploy command" as the README describes. Without preview builds a required Cloudflare check never reports on a queue branch and nothing merges. That Workers Builds builds the queue branches has to be confirmed once in the dashboard.
+Workers Builds reports a check on every branch it builds. On `main` it deploys; on any other branch (pull requests and the merge queue's `gh-readonly-queue/*` branches) `tools/setup.mjs` does a read-only dry run and the build fails if it fails. Add the check as a required status check in the ruleset (by hand) and turn on Enable Preview Builds (by hand). `tools/setup.mjs` keeps the build and deploy commands of production and previews in line through the Builds API, so they are not set by hand. Without preview builds a required Cloudflare check never reports on a queue branch and nothing merges. That Workers Builds builds the queue branches has to be confirmed once in the dashboard.
 
 ## Setup wizard
 

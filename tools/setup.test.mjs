@@ -14,7 +14,7 @@ const env = (extra = {}) => ({ CLOUDFLARE_API_TOKEN: TOKEN, PUBLIC_HOST: "letter
 
 // A fake account. `state` holds what exists; every call is recorded.
 function cloudflare(state = {}) {
-  const s = { databases: [], namespaces: [], buckets: [], queues: [], secrets: [{ name: MAIL_KEY }], team: null, apps: [], bindings: null, accounts: [{ id: ACCOUNT, name: "x" }], fail: {}, ...state };
+  const s = { scripts: [], builds: { previews_enabled: true, production_settings: {}, previews_base_config: {} }, databases: [], namespaces: [], buckets: [], queues: [], secrets: [{ name: MAIL_KEY }], team: null, apps: [], bindings: null, accounts: [{ id: ACCOUNT, name: "x" }], fail: {}, ...state };
   const calls = [];
   const reply = (result, status = 200, errors = []) =>
     new Response(JSON.stringify({ success: status < 400, result, errors }), { status });
@@ -57,6 +57,15 @@ function cloudflare(state = {}) {
     }
     if (path.endsWith(`/workers/scripts/${WORKER}/settings`)) {
       return s.bindings ? reply({ bindings: s.bindings }) : reply(null, 404, [{ code: 10007, message: "not found" }]);
+    }
+    if (path.endsWith("/workers/scripts")) return reply(paged(s.scripts ?? []));
+    if (path.includes("/builds/workers/")) {
+      if (method === "PATCH") {
+        const patch = JSON.parse(init.body);
+        for (const [section, values] of Object.entries(patch)) s.builds[section] = { ...s.builds[section], ...values };
+        return reply(s.builds);
+      }
+      return reply(s.builds);
     }
     if (path.endsWith(`/workers/scripts/${WORKER}/secrets`)) {
       if (method === "PUT") {
@@ -419,4 +428,39 @@ test("a build that cannot reach Access keeps the Access variables the Worker alr
   assert.equal(r.status, 0);
   assert.equal(r.deployed[0].ACCESS_AUD, "audtag1");
   assert.equal(r.deployed[0].ACCESS_TEAM_DOMAIN, "team.cloudflareaccess.com");
+});
+
+const TAG = "d".repeat(32);
+
+test("keeps the Workers Builds commands in line, changing only what differs", async () => {
+  const account = cloudflare({
+    scripts: [{ id: WORKER, tag: TAG }],
+    builds: {
+      previews_enabled: true,
+      production_settings: { build_command: BUILD_COMMAND, deploy_command: "npx wrangler deploy" },
+      previews_base_config: { build_command: "npm run build", deploy_command: "npx wrangler preview" },
+    },
+  });
+  const r = await run(account);
+  const patch = r.writes.find((w) => w.method === "PATCH");
+  assert.deepEqual(JSON.parse(patch.body), {
+    production_settings: { deploy_command: DEPLOY_COMMAND },
+    previews_base_config: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND },
+  });
+  assert.match(patch.path, new RegExp(`/builds/workers/${TAG}$`));
+  assert.doesNotMatch(patch.body, /previews_enabled/);
+  const again = await run(account);
+  assert.equal(again.writes.some((w) => w.method === "PATCH"), false);
+  assert.match(again.out, /as expected/);
+});
+
+test("says so when previews are off, and a missing permission never stops the deploy", async () => {
+  const off = await run(cloudflare({ scripts: [{ id: WORKER, tag: TAG }], builds: { previews_enabled: false, production_settings: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND }, previews_base_config: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND } } }));
+  assert.match(off.out, /Preview builds are off/);
+  const denied = await run(cloudflare({ scripts: [{ id: WORKER, tag: TAG }], fail: { "/builds/": 403 } }));
+  assert.equal(denied.status, 0);
+  assert.match(denied.out, /Workers Builds Configuration: Edit/);
+  const check = await run(cloudflare({ scripts: [{ id: WORKER, tag: TAG }] }), env(), ["--check"]);
+  assert.equal(check.writes.length, 0);
+  assert.match(check.out, /Would update build commands/);
 });
