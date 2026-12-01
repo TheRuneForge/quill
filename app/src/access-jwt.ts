@@ -39,10 +39,16 @@ function decodePart(part: string): Record<string, unknown> {
 async function signingKeys(team: string, refresh = false): Promise<Jwk[]> {
   if (!refresh && cachedKeys?.team === team && Date.now() - cachedKeys.fetchedAt < KEYS_TTL_MS)
     return cachedKeys.keys;
-  const response = await fetch(`https://${team}/cdn-cgi/access/certs`);
-  if (!response.ok) throw new Error("Access keys unavailable");
-  const body = await response.json<{ keys?: Jwk[] }>();
-  cachedKeys = { team, keys: body.keys ?? [], fetchedAt: Date.now() };
+  try {
+    const response = await fetch(`https://${team}/cdn-cgi/access/certs`);
+    if (!response.ok) throw new Error("Access keys unavailable");
+    const body = await response.json<{ keys?: Jwk[] }>();
+    cachedKeys = { team, keys: body.keys ?? [], fetchedAt: Date.now() };
+  } catch (error) {
+    // A short outage must not lock the administrator out: keep using the old keys.
+    if (cachedKeys?.team !== team) throw error;
+    cachedKeys = { ...cachedKeys, fetchedAt: Date.now() - KEYS_TTL_MS + 30 * 1000 };
+  }
   return cachedKeys.keys;
 }
 

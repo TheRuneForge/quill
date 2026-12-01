@@ -383,3 +383,16 @@ test("an existing Access application with a broader policy is not trusted", asyn
   assert.ok(!r.deployed[0].ACCESS_AUD);
   assert.match(r.out, /not an allowlist/);
 });
+
+test("a build that cannot reach Access keeps the Access variables the Worker already has", async () => {
+  const account = cloudflare({
+    bindings: [
+      { name: "ACCESS_TEAM_DOMAIN", type: "plain_text", text: "team.cloudflareaccess.com" },
+      { name: "ACCESS_AUD", type: "plain_text", text: "audtag1" },
+    ],
+  });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(r.status, 0);
+  assert.equal(r.deployed[0].ACCESS_AUD, "audtag1");
+  assert.equal(r.deployed[0].ACCESS_TEAM_DOMAIN, "team.cloudflareaccess.com");
+});

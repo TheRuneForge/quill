@@ -70,6 +70,7 @@ import {
 } from "./oauth";
 import { getMicrosoftMailAuthorizeUrl } from "../../shared/graph-mail";
 import { randomId } from "../../shared/crypto";
+import { publicMessage } from "./public-error";
 import { verifyTurnstile } from "./turnstile";
 import type { Env } from "./db";
 import { handleSendQueue } from "./send-queue";
@@ -88,13 +89,6 @@ export { CredentialRateLimiter } from "./rate-limiter";
 
 const ALLOWED_RETENTION_MS = new Set([300000, 86400000, 259200000, 604800000]);
 
-// Messages are written for the user, but database and upstream errors are not.
-function publicMessage(err: unknown, fallback: string): string {
-  const message = err instanceof Error ? err.message : fallback;
-  if (/^(?:D1_|\s*[{<])|SQLITE_|constraint failed|AADSTS/i.test(message))
-    return "Något gick fel. Försök igen senare.";
-  return message.slice(0, 300);
-}
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,

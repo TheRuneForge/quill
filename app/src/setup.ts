@@ -15,6 +15,7 @@ import { accessConfigured, verifyAccessJwt } from "./access-jwt";
 import { getSessionContext, writeSession } from "./auth";
 import { getAccountByEmail, type Env } from "./db";
 import { validateGenericSmtpEndpoint } from "./mail-credentials";
+import { publicMessage } from "./public-error";
 import { enforceAttemptLimit } from "./rate-limit";
 
 const SETTINGS_KEY = "system_mail";
@@ -22,10 +23,17 @@ const PAGES = new Set(["/setup", "/setup.html", "/setup.js"]);
 const CONFIGURED_HOST = "__PUBLIC_HOST__";
 const ADMIN_TTL_MS = 10 * 60 * 1000;
 const NO_ADMIN_TTL_MS = 10 * 1000;
-const OVERRIDES_TTL_MS = 60 * 1000;
+// Short, because another Worker instance does not see a save until its copy expires.
+const OVERRIDES_TTL_MS = 10 * 1000;
 
 let adminCache: { value: boolean; at: number } | null = null;
 let overridesCache: { value: Record<string, string>; at: number } | null = null;
+
+/** Test hook: forget what this instance cached. */
+export function resetSetupCaches(): void {
+  adminCache = null;
+  overridesCache = null;
+}
 
 interface StoredMail {
   kind: "smtp" | "resend";
@@ -249,8 +257,6 @@ export async function handleSetup(req: Request, env: Env, url: URL): Promise<Res
     }
     return json({ error: "Not found" }, 404);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Okänt fel";
-    const internal = message.startsWith("D1_") || message.includes("SQLITE_");
-    return json({ error: internal ? "Något gick fel" : message.slice(0, 300) }, 400);
+    return json({ error: publicMessage(error, "Okänt fel") }, 400);
   }
 }

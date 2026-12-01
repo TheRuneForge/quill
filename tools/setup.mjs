@@ -347,6 +347,22 @@ export async function ensureAccess(api, account, settings, { create, say }) {
   }
 }
 
+// The Access variables the live Worker already has, so a build that cannot reach
+// the Access API does not blank them and lock the administrator out of the wizard.
+export async function currentAccess(api, account) {
+  try {
+    const settings = await api("GET", ["accounts", account, "workers", "scripts", WORKER, "settings"]);
+    const value = (name) => (settings?.bindings ?? []).find((b) => b.name === name && b.type === "plain_text")?.text;
+    const team = value("ACCESS_TEAM_DOMAIN");
+    const aud = value("ACCESS_AUD");
+    return team && aud && TEAM_DOMAIN.test(team) && /^[A-Za-z0-9]+$/.test(aud)
+      ? { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 // Gives the deployed Worker its encryption key once. An existing key is never
 // replaced or printed: it protects every stored mail password.
 export async function ensureMailKey(api, account, { create, say }) {
@@ -387,7 +403,9 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
   const settings = readSettings(env);
   const api = createClient({ token: settings.token, fetchImpl, readOnly: check });
   const found = await resolveResources(api, settings, { create: !check, say });
-  const access = await ensureAccess(api, found.account, settings, { create: !check, say });
+  const access =
+    (await ensureAccess(api, found.account, settings, { create: !check, say })) ??
+    (settings.values.ACCESS_AUD ? null : await currentAccess(api, found.account));
   if (check) {
     await ensureMailKey(api, found.account, { create: false, say }).catch(() => {});
     return 0;
