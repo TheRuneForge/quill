@@ -1,4 +1,4 @@
-import { randomId } from "../../shared/crypto";
+import { randomId, timingSafeEqual } from "../../shared/crypto";
 import { canonicalRole } from "./roles";
 import { isIrrelevantRecipientRole } from "./recipient-roles";
 import { parseIncludedRecipient } from "./recipient-address";
@@ -143,7 +143,13 @@ export async function verifyAccountEmail(
     .prepare("SELECT verification_code, verification_expires_at FROM accounts WHERE id = ?")
     .bind(accountId)
     .first<{ verification_code: string; verification_expires_at: number }>();
-  if (!a || a.verification_code !== code || Date.now() > a.verification_expires_at) return false;
+  if (
+    !a ||
+    typeof code !== "string" ||
+    !timingSafeEqual(String(a.verification_code ?? ""), code) ||
+    Date.now() > a.verification_expires_at
+  )
+    return false;
   await db.prepare("UPDATE accounts SET email_verified = 1 WHERE id = ?").bind(accountId).run();
   return true;
 }
