@@ -12,7 +12,10 @@
       "/",
       "/api/*",
       "/admin",
-      "/admin/*"
+      "/admin/*",
+      "/setup",
+      "/setup.html",
+      "/setup.js"
     ]
   },
   "d1_databases": [

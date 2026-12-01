@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, QUEUE, WORKER, createClient, main } from "./setup.mjs";
+import { ACCESS_APP, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, MAIL_KEY, QUEUE, WORKER, createClient, main } from "./setup.mjs";
 
 const root = join(import.meta.dirname, "..");
 const TOKEN = "tok_" + "a1B2c3D4".repeat(5);
@@ -14,7 +14,7 @@ const env = (extra = {}) => ({ CLOUDFLARE_API_TOKEN: TOKEN, PUBLIC_HOST: "letter
 
 // A fake account. `state` holds what exists; every call is recorded.
 function cloudflare(state = {}) {
-  const s = { databases: [], namespaces: [], buckets: [], queues: [], bindings: null, accounts: [{ id: ACCOUNT, name: "x" }], fail: {}, ...state };
+  const s = { databases: [], namespaces: [], buckets: [], queues: [], secrets: [{ name: MAIL_KEY }], team: null, apps: [], bindings: null, accounts: [{ id: ACCOUNT, name: "x" }], fail: {}, ...state };
   const calls = [];
   const reply = (result, status = 200, errors = []) =>
     new Response(JSON.stringify({ success: status < 400, result, errors }), { status });
@@ -57,6 +57,23 @@ function cloudflare(state = {}) {
     }
     if (path.endsWith(`/workers/scripts/${WORKER}/settings`)) {
       return s.bindings ? reply({ bindings: s.bindings }) : reply(null, 404, [{ code: 10007, message: "not found" }]);
+    }
+    if (path.endsWith(`/workers/scripts/${WORKER}/secrets`)) {
+      if (method === "PUT") {
+        s.secrets.push({ name: JSON.parse(init.body).name });
+        return reply({});
+      }
+      return reply(s.secrets);
+    }
+    if (path.endsWith("/access/organizations")) return s.team ? reply({ auth_domain: s.team }) : reply(null, 404);
+    if (path.includes("/access/apps/") && path.endsWith("/policies")) return reply(s.apps.find((a) => path.includes(`/${a.id}/`))?.policies ?? []);
+    if (path.endsWith("/access/apps")) {
+      if (method === "POST") {
+        const app = { ...JSON.parse(init.body), id: "app1", aud: "audtag1" };
+        s.apps.push(app);
+        return reply(app);
+      }
+      return reply(paged(s.apps));
     }
     return reply(null, 404);
   };
@@ -305,4 +322,64 @@ test("forwards trimmed values and rejects ones that would break the rendered JSO
       assert.equal(account.calls.length, 0);
     }
   }
+});
+
+test("creates the Access application for the setup wizard and hands its values to the deploy", async () => {
+  const account = cloudflare({ team: "team.cloudflareaccess.com" });
+  const r = await run(account, env({ ADMIN_EMAIL: "Admin@Example.com" }));
+  assert.equal(r.error, undefined);
+  const post = r.writes.find((w) => w.path.endsWith("/access/apps"));
+  const app = JSON.parse(post.body);
+  assert.equal(app.name, ACCESS_APP);
+  assert.deepEqual(app.policies[0].include, [{ email: { email: "admin@example.com" } }]);
+  assert.ok(app.destinations.every((d) => d.uri.startsWith("letters.example.com/")));
+  assert.equal(r.deployed[0].ACCESS_AUD, "audtag1");
+  assert.equal(r.deployed[0].ACCESS_TEAM_DOMAIN, "team.cloudflareaccess.com");
+  // A second run reuses the application.
+  const again = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(again.writes.length, 0);
+  assert.equal(again.deployed[0].ACCESS_AUD, "audtag1");
+});
+
+test("without Access or an e-mail address the wizard stays off and the deploy goes on", async () => {
+  const none = await run(cloudflare());
+  assert.equal(none.status, 0);
+  assert.ok(!none.deployed[0].ACCESS_AUD);
+  assert.match(none.out, /Access: skipped|stays off/);
+  const noEmail = await run(cloudflare({ team: "team.cloudflareaccess.com" }));
+  assert.equal(noEmail.writes.some((w) => w.path.endsWith("/access/apps")), false);
+  assert.match(noEmail.out, /ADMIN_EMAIL/);
+  assert.equal(noEmail.status, 0);
+});
+
+test("creates MAIL_CRED_KEY once after the deploy and never replaces it", async () => {
+  const account = cloudflare({ secrets: [] });
+  const r = await run(account);
+  const put = r.writes.find((w) => w.method === "PUT");
+  const body = JSON.parse(put.body);
+  assert.equal(body.name, MAIL_KEY);
+  assert.equal(body.type, "secret_text");
+  assert.equal(Buffer.from(body.text, "base64").length, 32);
+  assert.doesNotMatch(r.out, new RegExp(body.text.replace(/[+/=]/g, ".")));
+  const again = await run(account);
+  assert.equal(again.writes.some((w) => w.method === "PUT"), false);
+});
+
+test("--check creates no Access application and no secret", async () => {
+  const account = cloudflare({ team: "team.cloudflareaccess.com", secrets: [] });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }), ["--check"]);
+  assert.deepEqual(r.writes, []);
+  assert.match(r.out, /Would create Access application/);
+  assert.match(r.out, /Would create secret MAIL_CRED_KEY/);
+});
+
+test("an existing Access application with a broader policy is not trusted", async () => {
+  const account = cloudflare({
+    team: "team.cloudflareaccess.com",
+    apps: [{ name: ACCESS_APP, id: "app9", aud: "audtag9", policies: [{ decision: "allow", include: [{ everyone: {} }] }] }],
+  });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(r.status, 0);
+  assert.ok(!r.deployed[0].ACCESS_AUD);
+  assert.match(r.out, /not an allowlist/);
 });

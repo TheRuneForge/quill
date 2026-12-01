@@ -12,6 +12,7 @@
 // tools/render.mjs fills them into the temporary copy that is migrated and
 // deployed. Secrets are not handled here, and no token or value is printed.
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,11 @@ export const QUEUE = "quill-send-jobs";
 export const KV_TITLE = "quill-SESSIONS";
 export const DEFAULT_DATABASE = "quill";
 export const PRODUCTION_BRANCH = "main";
+// The Cloudflare Access application that protects the setup wizard.
+export const ACCESS_APP = "quill-setup";
+export const MAIL_KEY = "MAIL_CRED_KEY";
+const EMAIL = /^[^\s@"\\]+@[^\s@"\\]+\.[^\s@"\\]+$/;
+const TEAM_DOMAIN = /^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/i;
 // The Workers Builds commands (Settings -> Builds); the docs must show these.
 export const BUILD_COMMAND = "npm ci --prefix app && npm test --prefix app";
 export const DEPLOY_COMMAND = "node tools/setup.mjs";
@@ -115,7 +121,7 @@ export function readSettings(env) {
   if (branch && branch !== PRODUCTION_BRANCH) {
     fail(`Refusing to deploy branch "${branch}". Turn off preview builds: this script deploys the production Worker.`);
   }
-  return { token, account, dbName, dbId, kvId, values: renderedValues(env) };
+  return { token, account, dbName, dbId, kvId, values: renderedValues(env), accessEmails: accessEmails(env) };
 }
 
 async function holdsWorker(api, candidate) {
@@ -254,6 +260,117 @@ export async function resolveResources(api, settings, { create, say }) {
   return { account, ...(await createMissing(api, account, found, settings, say)) };
 }
 
+// Who may open the wizard: ACCESS_ALLOWED_EMAILS, else ADMIN_EMAIL (comma separated).
+export function accessEmails(env) {
+  const raw = clean(env, "ACCESS_ALLOWED_EMAILS") || clean(env, "ADMIN_EMAIL");
+  const emails = raw.split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
+  return emails.every((email) => EMAIL.test(email)) ? emails : [];
+}
+
+// Finds or creates the Access application that guards /setup, and returns the
+// two values the Worker needs to check Access tokens. Failing here never stops a
+// deploy: without the values the wizard simply stays switched off.
+export async function ensureAccess(api, account, settings, { create, say }) {
+  if (settings.values.ACCESS_AUD && settings.values.ACCESS_TEAM_DOMAIN) {
+    say("Access settings were given as build variables (used as they are)");
+    return null;
+  }
+  try {
+    const org = await api("GET", ["accounts", account, "access", "organizations"]);
+    const team = String(org?.auth_domain ?? "");
+    if (!TEAM_DOMAIN.test(team)) {
+      say("Access: Zero Trust has no team domain yet, so the setup wizard stays off");
+      return null;
+    }
+    const apps = await listAll(api, ["accounts", account, "access", "apps"]);
+    let app = apps.find((candidate) => candidate.name === ACCESS_APP);
+    if (app) {
+      // Whoever the existing application admits can claim the first administrator, so
+      // it is used only when its policies are an allowlist of the expected addresses.
+      const policies = await listAll(api, ["accounts", account, "access", "apps", app.id, "policies"]);
+      const allowed = new Set(settings.accessEmails);
+      const safe =
+        allowed.size > 0 &&
+        policies.length > 0 &&
+        policies.every(
+          (policy) =>
+            policy.decision === "allow" &&
+            (policy.include ?? []).length > 0 &&
+            (policy.include ?? []).every((rule) => allowed.has(String(rule?.email?.email ?? "").toLowerCase())) &&
+            (policy.exclude ?? []).length === 0 &&
+            (policy.require ?? []).length === 0,
+        );
+      if (!safe) {
+        say(`Access: application "${ACCESS_APP}" exists but its policy is not an allowlist of ADMIN_EMAIL, so the setup wizard stays off`);
+        return null;
+      }
+      say(`Access application "${ACCESS_APP}" exists (reused)`);
+    } else if (!create) {
+      say(`Would create Access application "${ACCESS_APP}"`);
+      return null;
+    } else {
+      if (!settings.accessEmails.length) {
+        say("Access: set ADMIN_EMAIL (or ACCESS_ALLOWED_EMAILS) to protect the setup wizard; it stays off");
+        return null;
+      }
+      const host = settings.values.PUBLIC_HOST ?? "";
+      app = await api("POST", ["accounts", account, "access", "apps"], {
+        body: {
+          name: ACCESS_APP,
+          type: "self_hosted",
+          session_duration: "24h",
+          destinations: [
+            `${host}/setup`,
+            `${host}/setup.html`,
+            `${host}/setup.js`,
+            `${host}/api/setup/*`,
+          ].map((uri) => ({ type: "public", uri })),
+          policies: [
+            {
+              name: `${ACCESS_APP}-admins`,
+              decision: "allow",
+              include: settings.accessEmails.map((email) => ({ email: { email } })),
+            },
+          ],
+        },
+      });
+      say(`Created Access application "${ACCESS_APP}"`);
+    }
+    if (!app?.aud || !/^[A-Za-z0-9]+$/.test(app.aud)) {
+      say("Access: the application has no audience tag, so the setup wizard stays off");
+      return null;
+    }
+    return { ACCESS_TEAM_DOMAIN: team.toLowerCase(), ACCESS_AUD: app.aud };
+  } catch (error) {
+    say(`Access: skipped (${error.message}). The setup wizard stays off.`);
+    return null;
+  }
+}
+
+// Gives the deployed Worker its encryption key once. An existing key is never
+// replaced or printed: it protects every stored mail password.
+export async function ensureMailKey(api, account, { create, say }) {
+  let names = [];
+  try {
+    const secrets = await api("GET", ["accounts", account, "workers", "scripts", WORKER, "secrets"]);
+    names = (secrets ?? []).map((secret) => secret.name);
+  } catch (error) {
+    if (!/HTTP 404/.test(error.message)) throw error;
+  }
+  if (names.includes(MAIL_KEY)) {
+    say(`Secret ${MAIL_KEY} exists (kept)`);
+    return;
+  }
+  if (!create) {
+    say(`Would create secret ${MAIL_KEY}`);
+    return;
+  }
+  await api("PUT", ["accounts", account, "workers", "scripts", WORKER, "secrets"], {
+    body: { name: MAIL_KEY, text: randomBytes(32).toString("base64"), type: "secret_text" },
+  });
+  say(`Created secret ${MAIL_KEY}`);
+}
+
 // Runs tools/deploy.sh with the resolved IDs. Values come from the environment
 // (the Workers Builds build variables); render.mjs does the filling in.
 function runDeploy(env) {
@@ -270,15 +387,28 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
   const settings = readSettings(env);
   const api = createClient({ token: settings.token, fetchImpl, readOnly: check });
   const found = await resolveResources(api, settings, { create: !check, say });
-  if (check) return 0;
-  return deploy({
+  const access = await ensureAccess(api, found.account, settings, { create: !check, say });
+  if (check) {
+    await ensureMailKey(api, found.account, { create: false, say }).catch(() => {});
+    return 0;
+  }
+  const status = await deploy({
     ...env,
     ...settings.values,
+    ...(access ?? {}),
     CLOUDFLARE_ACCOUNT_ID: found.account,
     D1_DATABASE_NAME: found.database.name ?? settings.dbName,
     D1_DATABASE_ID: found.database.uuid,
     KV_SESSIONS_ID: found.kv.id,
   });
+  if (status !== 0) return status;
+  // The Worker exists now, so it can be given its key.
+  try {
+    await ensureMailKey(api, found.account, { create: true, say });
+  } catch (error) {
+    say(`Warning: could not create ${MAIL_KEY} (${error.message}). Set it with wrangler secret put.`);
+  }
+  return 0;
 }
 
 if (import.meta.main) {

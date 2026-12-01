@@ -6,6 +6,7 @@ import { pruneVisits } from "./visits";
 import { getAccountById, type Env } from "./db";
 import type { SendJobMessage } from "../../shared/types";
 import { enforceLetterRetention, protectStoredLetterData } from "./letter-privacy";
+import { handleSetup, setupPending, storedEnvOverrides } from "./setup";
 
 export { CredentialRateLimiter } from "./rate-limiter";
 
@@ -325,6 +326,14 @@ async function secureFetch(req: Request, env: Env, ctx: ExecutionContext): Promi
         url.pathname,
       );
   }
+  const setupResponse = await handleSetup(req, primaryEnv, url);
+  if (setupResponse) return withSecurityHeaders(setupResponse, url.pathname);
+  // Until the first administrator exists, the front page leads to the setup wizard.
+  if (req.method === "GET" && url.pathname === "/" && (await setupPending(primaryEnv)))
+    return withSecurityHeaders(
+      new Response(null, { status: 302, headers: { Location: "/setup", "Cache-Control": "no-store" } }),
+      url.pathname,
+    );
   // Without a client address (self-hosted, no edge) all callers would share one bucket.
   const clientIp = req.headers.get("CF-Connecting-IP");
   if (clientIp && isAnonymousAuthRoute(req.method, url.pathname)) {
@@ -334,7 +343,12 @@ async function secureFetch(req: Request, env: Env, ctx: ExecutionContext): Promi
         url.pathname,
       );
   }
-  const appEnv = await baseAppEnvForRequest(req, primaryEnv, bearer);
+  let appEnv = await baseAppEnvForRequest(req, primaryEnv, bearer);
+  // Mail settings saved in the setup wizard fill in what the build left empty.
+  if (url.pathname.startsWith("/api/")) {
+    const overrides = await storedEnvOverrides(primaryEnv);
+    if (Object.keys(overrides).length) appEnv = Object.assign(Object.create(appEnv), overrides);
+  }
   const response = await baseApp.fetch(req, appEnv, ctx);
   try {
     await upgradeOAuthSession(req, primaryEnv, response);
