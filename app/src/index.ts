@@ -91,7 +91,7 @@ const ALLOWED_RETENTION_MS = new Set([300000, 86400000, 259200000, 604800000]);
 // Messages are written for the user, but database and upstream errors are not.
 function publicMessage(err: unknown, fallback: string): string {
   const message = err instanceof Error ? err.message : fallback;
-  if (/^D1_|SQLITE_|constraint failed|AADSTS|^\s*[{<]/i.test(message))
+  if (/^(?:D1_|\s*[{<])|SQLITE_|constraint failed|AADSTS/i.test(message))
     return "Något gick fel. Försök igen senare.";
   return message.slice(0, 300);
 }

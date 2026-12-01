@@ -250,6 +250,7 @@ export async function handleSetup(req: Request, env: Env, url: URL): Promise<Res
     return json({ error: "Not found" }, 404);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Okänt fel";
-    return json({ error: /^D1_|SQLITE_/.test(message) ? "Något gick fel" : message.slice(0, 300) }, 400);
+    const internal = message.startsWith("D1_") || message.includes("SQLITE_");
+    return json({ error: internal ? "Något gick fel" : message.slice(0, 300) }, 400);
   }
 }
