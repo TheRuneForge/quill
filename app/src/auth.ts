@@ -326,6 +326,13 @@ export async function reauthenticateAccount(
 
 export async function requestPasswordReset(env: Env, email: string): Promise<void> {
   email = normalizeAccountEmail(email);
+  // Counted for known and unknown addresses alike, and a refusal is silent, so
+  // neither mail-bombing nor the response reveals which addresses exist.
+  try {
+    await enforceAttemptLimit(env, "reset-request", email, { max: 3, windowSeconds: 3600 });
+  } catch {
+    return;
+  }
   const account = await getAccountByEmail(env.DB, email);
   if (!account) return; // avslöja inte om e-posten finns eller inte
 

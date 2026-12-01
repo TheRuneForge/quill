@@ -540,7 +540,9 @@ function loadMammoth() {
   if (mammothPromise) return mammothPromise;
   mammothPromise = new Promise((resolve, reject) => {
     const s = document.createElement("script");
-    s.src = "https://cdn.jsdelivr.net/npm/mammoth/mammoth.browser.min.js";
+    s.src = "https://cdn.jsdelivr.net/npm/mammoth@1.13.0/mammoth.browser.min.js";
+      s.integrity = "sha384-8NWE3bZDrmRI4IePMoQaEoLhAQ1MmRMJkdNgnGiHRFanTqsFKr0TmK6aSZvFJ/PO";
+      s.crossOrigin = "anonymous";
     s.async = true;
     s.onload = () => resolve(window.mammoth);
     s.onerror = reject;

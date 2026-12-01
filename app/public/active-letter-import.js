@@ -8,7 +8,9 @@
     if (mammothPromise) return mammothPromise;
     mammothPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = "https://cdn.jsdelivr.net/npm/mammoth/mammoth.browser.min.js";
+      script.src = "https://cdn.jsdelivr.net/npm/mammoth@1.13.0/mammoth.browser.min.js";
+      script.integrity = "sha384-8NWE3bZDrmRI4IePMoQaEoLhAQ1MmRMJkdNgnGiHRFanTqsFKr0TmK6aSZvFJ/PO";
+      script.crossOrigin = "anonymous";
       script.async = true;
       script.onload = () => resolve(window.mammoth);
       script.onerror = () => reject(new Error("Word-importen kunde inte laddas."));

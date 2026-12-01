@@ -23,6 +23,7 @@ export function isMailCredentialFailure(error: unknown): boolean {
   const message = errorMessage(error);
   return (
     isSmtpAuthenticationFailure(error) ||
+    /^Microsoft Graph nekade sändning \((?:401|403)\)/.test(message) ||
     /^Det sparade SMTP-lösenordet kan inte dekrypteras\b/.test(message)
   );
 }

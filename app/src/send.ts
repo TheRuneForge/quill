@@ -698,7 +698,9 @@ async function handleSendJobAction(
   sendJobId: string,
   input: SendRateInput,
 ): Promise<Record<string, unknown>> {
-  const action = input.action!;
+  const action = input.action;
+  if (action !== "cancel" && action !== "retry" && action !== "delete")
+    throw new Error("Okänd åtgärd för utskicket");
   const job = await env.DB.prepare(
     "SELECT id, letter_id, mail_credential_id, status, bounce_count FROM send_jobs WHERE id = ? AND account_id = ? AND deleted_at IS NULL",
   )
@@ -789,6 +791,17 @@ async function handleSendJobAction(
     return { ok: true, deleted: true };
   }
 
+  // Retention redaction finds letters through their job, so a hard-deleted job
+  // must take its letter and attachments with it or they would stay forever.
+  const { results: attachmentRows } = await env.DB.prepare(
+    "SELECT r2_key FROM letter_attachments WHERE letter_id = ?",
+  )
+    .bind(job.letter_id)
+    .all<{ r2_key: string }>();
+  for (let offset = 0; offset < attachmentRows.length; offset += 1000)
+    await env.ATTACHMENTS.delete(
+      attachmentRows.slice(offset, offset + 1000).map((row) => row.r2_key),
+    );
   await env.DB.batch([
     env.DB.prepare("DELETE FROM send_log WHERE send_job_id = ? AND account_id = ?").bind(
       sendJobId,
@@ -798,6 +811,12 @@ async function handleSendJobAction(
       sendJobId,
       accountId,
     ),
+    env.DB.prepare(
+      "DELETE FROM letter_attachments WHERE letter_id = ? AND NOT EXISTS (SELECT 1 FROM send_jobs WHERE letter_id = ?)",
+    ).bind(job.letter_id, job.letter_id),
+    env.DB.prepare(
+      "DELETE FROM letters WHERE id = ? AND account_id = ? AND NOT EXISTS (SELECT 1 FROM send_jobs WHERE letter_id = ?)",
+    ).bind(job.letter_id, accountId, job.letter_id),
   ]);
   return { ok: true, deleted: true };
 }
