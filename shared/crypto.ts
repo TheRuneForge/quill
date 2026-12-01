@@ -79,6 +79,20 @@ async function importAesKey(base64Key: string): Promise<CryptoKey> {
   ]);
 }
 
+// Derives a separate AES key for one purpose from the master key, so a secret
+// stored for that purpose is not encrypted under the key used for everything.
+export async function deriveKey(base64Key: string, purpose: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    fromBase64(base64Key),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`quill:${purpose}:v1`));
+  return toBase64(mac);
+}
+
 export function toBase64(bytes: ArrayBuffer | Uint8Array): string {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let binary = "";

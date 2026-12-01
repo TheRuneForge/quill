@@ -4,6 +4,9 @@ import {
   randomId,
   randomVerificationCode,
   sha256Hex,
+  encryptSecret,
+  decryptSecret,
+  deriveKey,
 } from "../../shared/crypto";
 import { sendSmtpMail } from "../../shared/smtp";
 import { sendResendMail } from "../../shared/resend";
@@ -26,6 +29,36 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 dagar
 const RESET_TTL_MS = 30 * 60 * 1000; // 30 min
 const TOTP_SETUP_TTL_SECONDS = 10 * 60;
 const SESSION_BINDING_PREFIX = "sessionbind:";
+const TOTP_SECRET_PREFIX = "enc:v1:";
+// A TOTP code stays valid for a few time steps; remember used ones so a code
+// seen once cannot be replayed within that window.
+const TOTP_USED_TTL_SECONDS = 120;
+
+// TOTP secrets are stored encrypted under a key derived for that purpose. Rows
+// written before this have the plain base32 secret and are still read as is.
+async function sealTotpSecret(env: Env, secret: string): Promise<string> {
+  return TOTP_SECRET_PREFIX + (await encryptSecret(secret, await deriveKey(env.MAIL_CRED_KEY, "totp-secret")));
+}
+async function openTotpSecret(env: Env, stored: string): Promise<string> {
+  if (!stored.startsWith(TOTP_SECRET_PREFIX)) return stored;
+  return decryptSecret(
+    stored.slice(TOTP_SECRET_PREFIX.length),
+    await deriveKey(env.MAIL_CRED_KEY, "totp-secret"),
+  );
+}
+async function verifyAccountTotp(
+  env: Env,
+  account: Record<string, unknown>,
+  code: string,
+): Promise<boolean> {
+  if (typeof code !== "string") return false;
+  const secret = await openTotpSecret(env, account.totp_secret as string);
+  if (!(await verifyTotpCode(secret, code))) return false;
+  const key = `totp-used:${account.id as string}:${code}`;
+  if (await env.SESSIONS.get(key)) return false;
+  await env.SESSIONS.put(key, "1", { expirationTtl: TOTP_USED_TTL_SECONDS });
+  return true;
+}
 
 // Resend kräver att avsändaren ligger på en verifierad domän.
 // Return-Path och dess DNS-poster hanteras separat i Resend.
@@ -232,14 +265,22 @@ export async function login(
   email: string,
   password: string,
   totpCode?: string,
+  clientIp?: string | null,
 ): Promise<{ sessionToken: string }> {
   // Spärren gäller per e-post och räknar även försök mot icke-existerande
   // konton — annars skulle ett uteblivet lockout avslöja vilka adresser som
   // saknas. Misslyckade inloggningar (fel konto/lösenord/TOTP) räknas upp,
   // ett lyckat login nollställer.
   email = normalizeAccountEmail(email);
+  // Per address and client first, so one client cannot lock the owner out; a
+  // higher per-address cap still stops a guess spread over many clients.
+  if (clientIp)
+    await enforceAttemptLimit(env, "login-client", `${email}|${clientIp}`, {
+      max: LOGIN_MAX_ATTEMPTS,
+      windowSeconds: LOGIN_WINDOW_SECONDS,
+    });
   await enforceAttemptLimit(env, "login", email, {
-    max: LOGIN_MAX_ATTEMPTS,
+    max: clientIp ? LOGIN_MAX_ATTEMPTS * 5 : LOGIN_MAX_ATTEMPTS,
     windowSeconds: LOGIN_WINDOW_SECONDS,
   });
 
@@ -267,13 +308,14 @@ export async function login(
 
   if (account.totp_enabled) {
     if (!totpCode) throw new Error("TOTP_REQUIRED");
-    const validTotp = await verifyTotpCode(account.totp_secret as string, totpCode);
+    const validTotp = await verifyAccountTotp(env, account, totpCode);
     if (!validTotp) {
       throw new Error("Fel TOTP-kod");
     }
   }
 
   await clearAttempts(env, "login", email);
+  if (clientIp) await clearAttempts(env, "login-client", `${email}|${clientIp}`);
   const sessionToken = randomId() + randomId();
   await writeSession(env, sessionToken, account);
   return { sessionToken };
@@ -312,7 +354,7 @@ export async function reauthenticateAccount(
 
   if (account.totp_enabled) {
     if (!totpCode) throw new Error("TOTP_REQUIRED");
-    const validTotp = await verifyTotpCode(account.totp_secret as string, totpCode);
+    const validTotp = await verifyAccountTotp(env, account, totpCode);
     if (!validTotp) {
       throw new Error("Fel TOTP-kod");
     }
@@ -324,7 +366,11 @@ export async function reauthenticateAccount(
   return account;
 }
 
-export async function requestPasswordReset(env: Env, email: string): Promise<void> {
+export async function requestPasswordReset(
+  env: Env,
+  email: string,
+  defer?: (work: Promise<unknown>) => void,
+): Promise<void> {
   email = normalizeAccountEmail(email);
   // Counted for known and unknown addresses alike, and a refusal is silent, so
   // neither mail-bombing nor the response reveals which addresses exist.
@@ -334,20 +380,30 @@ export async function requestPasswordReset(env: Env, email: string): Promise<voi
     return;
   }
   const account = await getAccountByEmail(env.DB, email);
-  if (!account) return; // avslöja inte om e-posten finns eller inte
+  if (!account) {
+    // Same database work as for a known address, so timing does not tell them apart.
+    await env.DB.prepare("UPDATE accounts SET reset_token = reset_token WHERE id = ?")
+      .bind(crypto.randomUUID())
+      .run();
+    return; // avslöja inte om e-posten finns eller inte
+  }
 
   const token = randomId() + randomId();
   await env.DB.prepare("UPDATE accounts SET reset_token = ?, reset_expires_at = ? WHERE id = ?")
-    .bind(token, Date.now() + RESET_TTL_MS, account.id)
+    .bind(await sha256Hex(token), Date.now() + RESET_TTL_MS, account.id)
     .run();
 
   const resetUrl = `https://__PUBLIC_HOST__/?reset=${token}`;
-  await sendSystemMail(
+  const send = sendSystemMail(
     env,
     email,
     "Återställ ditt lösenord — __PUBLIC_HOST__",
     `<p>Klicka för att återställa ditt lösenord: <a href="${resetUrl}">${resetUrl}</a></p><p>Länken gäller i 30 minuter. Om du inte begärt detta kan du ignorera mejlet.</p>`,
   );
+  // The mail goes out in the background so the response time is the same for
+  // every address; a failed send is swallowed like an unknown address.
+  if (defer) defer(send.catch(() => {}));
+  else await send;
 }
 
 export async function resetPassword(env: Env, token: string, newPassword: string): Promise<void> {
@@ -356,7 +412,7 @@ export async function resetPassword(env: Env, token: string, newPassword: string
   const account = await env.DB.prepare(
     "SELECT id, email, reset_expires_at, email_verified FROM accounts WHERE reset_token = ?",
   )
-    .bind(token)
+    .bind(await sha256Hex(String(token)))
     .first<{ id: string; email: string; reset_expires_at: number; email_verified: number }>();
   if (!account || Date.now() > account.reset_expires_at) {
     throw new Error("Återställningslänken är ogiltig eller har gått ut");
@@ -402,7 +458,7 @@ export async function startTotpSetup(
 
   // Byt inte ut en aktiv TOTP-hemlighet förrän den nya koden verifierats.
   // Pending-hemligheten ligger kortlivat i KV; befintlig 2FA fortsätter gälla.
-  await env.SESSIONS.put(`totp-pending:${accountId}`, secret, {
+  await env.SESSIONS.put(`totp-pending:${accountId}`, await sealTotpSecret(env, secret), {
     expirationTtl: TOTP_SETUP_TTL_SECONDS,
   });
   return { secret, authUri: totpAuthUri(secret, account.email as string) };
@@ -413,15 +469,16 @@ export async function confirmTotpSetup(env: Env, accountId: string, code: string
     max: CODE_MAX_ATTEMPTS,
     windowSeconds: CODE_WINDOW_SECONDS,
   });
-  const secret = await env.SESSIONS.get(`totp-pending:${accountId}`);
-  if (!secret) throw new Error("Ingen TOTP-uppsättning pågår eller så har den gått ut");
+  const sealed = await env.SESSIONS.get(`totp-pending:${accountId}`);
+  if (!sealed) throw new Error("Ingen TOTP-uppsättning pågår eller så har den gått ut");
+  const secret = await openTotpSecret(env, sealed);
   const valid = await verifyTotpCode(secret, code);
   if (!valid) {
     throw new Error("Fel kod — kontrollera att klockan på din enhet är rätt");
   }
   await clearAttempts(env, "totp-setup", accountId);
   await env.DB.prepare("UPDATE accounts SET totp_secret = ?, totp_enabled = 1 WHERE id = ?")
-    .bind(secret, accountId)
+    .bind(await sealTotpSecret(env, secret), accountId)
     .run();
   await env.SESSIONS.delete(`totp-pending:${accountId}`);
 }
@@ -452,7 +509,7 @@ export async function adminResetPassword(env: Env, targetAccountId: string): Pro
 
   const token = randomId() + randomId();
   await env.DB.prepare("UPDATE accounts SET reset_token = ?, reset_expires_at = ? WHERE id = ?")
-    .bind(token, Date.now() + RESET_TTL_MS, targetAccountId)
+    .bind(await sha256Hex(token), Date.now() + RESET_TTL_MS, targetAccountId)
     .run();
 
   const resetUrl = `https://__PUBLIC_HOST__/?reset=${token}`;

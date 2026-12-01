@@ -13,7 +13,7 @@ test("reauthentication verifies account factors before refreshing the same sessi
   assertSourceMatch(authSource, /enforceAttemptLimit\(env, "reauth", accountId/);
   assertSourceMatch(authSource, /verifyPassword\(password \?\? "", account\.password_hash/);
   assertSourceMatch(authSource, /if \(account\.totp_enabled\)/);
-  assertSourceMatch(authSource, /verifyTotpCode\(account\.totp_secret as string, totpCode\)/);
+  assertSourceMatch(authSource, /verifyAccountTotp\(env, account, totpCode\)/);
   assertSourceMatch(
     authSource,
     /if \(!verifiedFactor\) throw new Error\("Bekräfta kontot med ditt externa inloggningssätt"\)/,

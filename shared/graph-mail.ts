@@ -49,7 +49,7 @@ export async function exchangeMicrosoftMailCode(
     }),
   });
   if (!tokenResp.ok)
-    throw new Error(`Kunde inte hämta token från Microsoft: ${await tokenResp.text()}`);
+    throw new Error(`Kunde inte hämta token från Microsoft (${tokenResp.status})`);
   const data = await tokenResp.json<{
     access_token: string;
     refresh_token: string;
@@ -88,7 +88,7 @@ export async function refreshMicrosoftToken(
       scope: MAIL_SEND_SCOPE,
     }),
   });
-  if (!resp.ok) throw new Error(`Kunde inte förnya Microsoft-token: ${await resp.text()}`);
+  if (!resp.ok) throw new Error(`Kunde inte förnya Microsoft-token (${resp.status})`);
   const data = await resp.json<{
     access_token: string;
     refresh_token: string;
@@ -130,7 +130,7 @@ export async function sendGraphMail(
     }),
   });
   if (!resp.ok) {
-    throw new Error(`Microsoft Graph nekade sändning (${resp.status}): ${await resp.text()}`);
+    throw new Error(`Microsoft Graph nekade sändning (${resp.status})`);
   }
 }
 

@@ -151,6 +151,12 @@ export async function handleOAuthCallback(
     existingAccount = null;
   }
   if (existingAccount) {
+    // An account with its own password or 2FA is not taken over by a matching
+    // e-mail address alone; the owner links Google from Settings while signed in.
+    if (existingAccount.password_set_by_user || existingAccount.totp_enabled)
+      throw new Error(
+        "Det finns redan ett konto med den e-postadressen. Logga in med lösenord och koppla Google under Inställningar.",
+      );
     const accountId = existingAccount.id as string;
     const providerAlreadyLinked = await env.DB.prepare(
       "SELECT provider_user_id FROM oauth_identities WHERE account_id = ? AND provider = ?",

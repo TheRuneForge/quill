@@ -153,6 +153,18 @@ async function allowPublicWrite(req: Request, env: Env, pathname: string): Promi
     (await takeRateLimit(env, "client-error:global", 300, 120))
   );
 }
+// Unauthenticated entry points that write to D1, KV or Durable Objects.
+function isAnonymousAuthRoute(method: string, pathname: string): boolean {
+  if (method === "POST")
+    return [
+      "/api/login",
+      "/api/signup",
+      "/api/verify",
+      "/api/reset-password",
+      "/api/request-password-reset",
+    ].includes(pathname);
+  return method === "GET" && /^\/api\/oauth\/[a-z]+\/start$/.test(pathname);
+}
 async function upgradeOAuthSession(req: Request, env: Env, response: Response): Promise<void> {
   const pathname = new URL(req.url).pathname;
   if (
@@ -313,6 +325,15 @@ async function secureFetch(req: Request, env: Env, ctx: ExecutionContext): Promi
         url.pathname,
       );
   }
+  // Without a client address (self-hosted, no edge) all callers would share one bucket.
+  const clientIp = req.headers.get("CF-Connecting-IP");
+  if (clientIp && isAnonymousAuthRoute(req.method, url.pathname)) {
+    if (!(await takeRateLimit(primaryEnv, `auth:${clientIp}`, 30, 12)))
+      return withSecurityHeaders(
+        json({ error: "För många anrop — försök igen senare" }, 429),
+        url.pathname,
+      );
+  }
   const appEnv = await baseAppEnvForRequest(req, primaryEnv, bearer);
   const response = await baseApp.fetch(req, appEnv, ctx);
   try {
@@ -332,6 +353,12 @@ export default {
   scheduled: async (event: ScheduledController, env: Env, ctx: ExecutionContext) => {
     env = withD1Session(env, "first-primary");
     ctx.waitUntil(pruneVisits(env));
+    ctx.waitUntil(
+      env.DB.prepare("DELETE FROM worker_errors WHERE created_at < ?")
+        .bind(Date.now() - 48 * 60 * 60 * 1000)
+        .run()
+        .catch(() => {}),
+    );
     await baseApp.scheduled(event, env, ctx);
     await protectStoredLetterData(env);
     await enforceLetterRetention(env);

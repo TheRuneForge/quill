@@ -37,6 +37,7 @@ import {
   searchPublicContactsInAreas,
   getRecipientsForAreas,
   deleteAccount,
+  getAccountById,
   resumePendingAccountDeletions,
 } from "./db";
 import {
@@ -87,6 +88,13 @@ export { CredentialRateLimiter } from "./rate-limiter";
 
 const ALLOWED_RETENTION_MS = new Set([300000, 86400000, 259200000, 604800000]);
 
+// Messages are written for the user, but database and upstream errors are not.
+function publicMessage(err: unknown, fallback: string): string {
+  const message = err instanceof Error ? err.message : fallback;
+  if (/^D1_|SQLITE_|constraint failed|AADSTS|^\s*[{<]/i.test(message))
+    return "Något gick fel. Försök igen senare.";
+  return message.slice(0, 300);
+}
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -138,7 +146,7 @@ export default {
   async fetch(req: Request, env: Env, execCtx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (req.method === "GET" && url.pathname === "/") execCtx.waitUntil(recordVisit(env, req));
-    const resp = await handleRequest(req, env, url);
+    const resp = await handleRequest(req, env, url, execCtx);
     const headers = new Headers(resp.headers);
     headers.delete("Speculation-Rules");
     headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -233,6 +241,8 @@ const AUTHED_ROUTES: RouteDef[] = [
     method: "POST",
     rx: /^\/api\/totp\/disable$/,
     h: async (c) => {
+      const { password, totpCode } = await c.req.json<{ password?: string; totpCode?: string }>();
+      await reauthenticateAccount(c.env, c.accountId, password, totpCode);
       await disableTotp(c.env, c.accountId);
       return json({ ok: true });
     },
@@ -241,7 +251,15 @@ const AUTHED_ROUTES: RouteDef[] = [
     method: "POST",
     rx: /^\/api\/set-password$/,
     h: async (c) => {
-      const { newPassword } = await c.req.json<{ newPassword: string }>();
+      const { newPassword, currentPassword, totpCode } = await c.req.json<{
+        newPassword: string;
+        currentPassword?: string;
+        totpCode?: string;
+      }>();
+      const account = await getAccountById(c.env.DB, c.accountId);
+      // An account with its own password or 2FA must prove it before changing it.
+      if (account?.password_set_by_user || account?.totp_enabled)
+        await reauthenticateAccount(c.env, c.accountId, currentPassword, totpCode);
       await setPassword(c.env, c.accountId, newPassword);
       return json({ ok: true });
     },
@@ -717,7 +735,12 @@ const ADMIN_ROUTES: RouteDef[] = [
   },
 ];
 
-async function handleRequest(req: Request, env: Env, url: URL): Promise<Response> {
+async function handleRequest(
+  req: Request,
+  env: Env,
+  url: URL,
+  execCtx: ExecutionContext,
+): Promise<Response> {
   const oauthMatch = url.pathname.match(/^\/api\/oauth\/([a-z]+)\/(start|callback)$/);
   if (oauthMatch) {
     const [, provider, step] = oauthMatch;
@@ -764,7 +787,7 @@ async function handleRequest(req: Request, env: Env, url: URL): Promise<Response
       );
       return new Response(null, { status: 302, headers });
     } catch (err) {
-      return json({ error: err instanceof Error ? err.message : "OAuth-fel" }, 400);
+      return json({ error: publicMessage(err, "OAuth-fel") }, 400);
     }
   }
 
@@ -805,7 +828,7 @@ async function handleRequest(req: Request, env: Env, url: URL): Promise<Response
         headers: { Location: "https://__PUBLIC_HOST__/" },
       });
     } catch (err) {
-      return json({ error: err instanceof Error ? err.message : "OAuth-fel" }, 400);
+      return json({ error: publicMessage(err, "OAuth-fel") }, 400);
     }
   }
 
@@ -847,7 +870,7 @@ async function handleRequest(req: Request, env: Env, url: URL): Promise<Response
         headers: { Location: "https://__PUBLIC_HOST__/" },
       });
     } catch (err) {
-      return json({ error: err instanceof Error ? err.message : "OAuth-fel" }, 400);
+      return json({ error: publicMessage(err, "OAuth-fel") }, 400);
     }
   }
 
@@ -889,7 +912,7 @@ async function handleRequest(req: Request, env: Env, url: URL): Promise<Response
           password: string;
           totpCode?: string;
         }>(),
-        { sessionToken: token } = await login(env, email, password, totpCode),
+        { sessionToken: token } = await login(env, email, password, totpCode, req.headers.get("CF-Connecting-IP")),
         resp = json({ ok: true });
       resp.headers.set("Set-Cookie", setSessionCookie(token));
       return resp;
@@ -915,7 +938,7 @@ async function handleRequest(req: Request, env: Env, url: URL): Promise<Response
         ))
       )
         return json({ error: "Bekräfta att du inte är en robot och försök igen." }, 400);
-      await requestPasswordReset(env, email);
+      await requestPasswordReset(env, email, (work) => execCtx.waitUntil(work));
       return json({ ok: true });
     }
     if (url.pathname === "/api/reset-password" && req.method === "POST") {
@@ -977,6 +1000,6 @@ async function handleRequest(req: Request, env: Env, url: URL): Promise<Response
     }
     return json({ error: "Not found" }, 404);
   } catch (err) {
-    return json({ error: err instanceof Error ? err.message : "Okänt fel" }, 400);
+    return json({ error: publicMessage(err, "Okänt fel") }, 400);
   }
 }

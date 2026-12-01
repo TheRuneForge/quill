@@ -132,14 +132,14 @@ function renderAccountSettings() {
   $("#change-pw").onclick = () => {
     showModal(
       "Byt lösenord",
-      `<form id="pw-form" class="stack"><div class="field"><label>Nytt lösenord</label><input class="input" name="newPassword" type="password" minlength="10" autocomplete="new-password" required></div><button class="button button--primary" type="submit">Spara</button></form>`,
+      `<form id="pw-form" class="stack">${state.me.passwordSetByUser ? '<div class="field"><label>Nuvarande lösenord</label><input class="input" name="currentPassword" type="password" autocomplete="current-password" required></div>' : ""}${state.me.totpEnabled ? '<div class="field"><label>2FA-kod</label><input class="input" name="totpCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div>' : ""}<div class="field"><label>Nytt lösenord</label><input class="input" name="newPassword" type="password" minlength="10" autocomplete="new-password" required></div><button class="button button--primary" type="submit">Spara</button></form>`,
     );
     $("#pw-form").onsubmit = async (e) => {
       e.preventDefault();
       try {
         await api("/api/set-password", {
           method: "POST",
-          body: JSON.stringify({ newPassword: new FormData(e.currentTarget).get("newPassword") }),
+          body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
         });
         closeModal();
         notice("Lösenordet är uppdaterat.", "success");
@@ -178,14 +178,24 @@ async function renderSecuritySettings() {
   p.innerHTML = `<div class="stack"><section class="card"><div class="card__eyebrow">2FA</div><h2>${state.me.totpEnabled ? "Aktiverad" : "Avstängd"}</h2><button class="button ${state.me.totpEnabled ? "button--danger" : "button--primary"}" id="totp-action">${state.me.totpEnabled ? "Inaktivera 2FA" : "Aktivera 2FA"}</button></section><section class="card"><h3>Länkade inloggningssätt</h3><div id="oauth-list" class="list section"><div class="empty">Laddar…</div></div></section></div>`;
   $("#totp-action").onclick = state.me.totpEnabled
     ? async () => {
-        if (!confirm("Inaktivera 2FA?")) return;
-        try {
-          await api("/api/totp/disable", { method: "POST" });
-          state.me.totpEnabled = false;
-          renderSecuritySettings();
-        } catch (err) {
-          notice(err.message, "error");
-        }
+        showModal(
+          "Inaktivera 2FA",
+          `<form id="totp-off-form" class="stack">${state.me.passwordSetByUser ? '<div class="field"><label>Lösenord</label><input class="input" name="password" type="password" autocomplete="current-password" required></div>' : ""}<div class="field"><label>2FA-kod</label><input class="input" name="totpCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div><button class="button button--danger" type="submit">Inaktivera 2FA</button></form>`,
+        );
+        $("#totp-off-form").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            await api("/api/totp/disable", {
+              method: "POST",
+              body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
+            });
+            state.me.totpEnabled = false;
+            closeModal();
+            renderSecuritySettings();
+          } catch (err) {
+            notice(err.message, "error");
+          }
+        };
       }
     : startTotp;
   try {
