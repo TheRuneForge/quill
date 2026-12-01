@@ -186,8 +186,8 @@ test("OAuth session upgrade preserves account checks and credential revocation",
   assert.equal([...f.values.keys()].filter((key) => key.startsWith("session:")).length, 1);
 });
 
-async function totpCode() {
-  const counter = Math.floor(Date.now() / 30_000);
+async function totpCode(stepOffset = 0) {
+  const counter = Math.floor(Date.now() / 30_000) + stepOffset;
   const bytes = new Uint8Array(8);
   new DataView(bytes.buffer).setBigUint64(0, BigInt(counter));
   const key = await crypto.subtle.importKey(
@@ -223,7 +223,7 @@ test("verified TOTP replacement invalidates a concurrently refreshed session", a
   f.onClear(f.changeTotp);
   const refreshed = await f.request(
     "/api/reauth",
-    { password: f.oldPassword, totpCode: code },
+    { password: f.oldPassword, totpCode: await totpCode(-1) },
     totpToken,
   );
   assert.equal(refreshed.status, 200);
@@ -393,4 +393,14 @@ test("signup over an unverified address replaces the pending account", async (t)
   assert.equal(batches, 1);
   assert.ok(statements.some((sql) => sql.includes("DELETE FROM accounts WHERE id = ?")));
   assert.ok(result.accountId && result.accountId !== "pending-a");
+});
+
+test("a TOTP code cannot be used twice", async () => {
+  const f = await fixture();
+  f.enableTotp();
+  const code = await totpCode();
+  const login = () =>
+    f.request("/api/login", { email: f.account.email, password: f.oldPassword, totpCode: code });
+  assert.equal((await login()).status, 200);
+  assert.equal((await login()).status, 400);
 });

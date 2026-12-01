@@ -1,4 +1,4 @@
-import { randomId, timingSafeEqual } from "../../shared/crypto";
+import { randomId, sha256Hex, timingSafeEqual } from "../../shared/crypto";
 import { canonicalRole } from "./roles";
 import { isIrrelevantRecipientRole } from "./recipient-roles";
 import { parseIncludedRecipient } from "./recipient-address";
@@ -127,7 +127,7 @@ export async function createAccount(
       fields.email,
       fields.passwordHash,
       fields.passwordSalt,
-      fields.verificationCode,
+      await sha256Hex(fields.verificationCode),
       expires,
       now,
     )
@@ -146,7 +146,7 @@ export async function verifyAccountEmail(
   if (
     !a ||
     typeof code !== "string" ||
-    !timingSafeEqual(String(a.verification_code ?? ""), code) ||
+    !timingSafeEqual(String(a.verification_code ?? ""), await sha256Hex(code)) ||
     Date.now() > a.verification_expires_at
   )
     return false;
