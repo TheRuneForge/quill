@@ -339,8 +339,8 @@ export async function ensureAccess(api, account, settings, { create, say }) {
     }
     return { ACCESS_TEAM_DOMAIN: team.toLowerCase(), ACCESS_AUD: app.aud };
   } catch (error) {
-    say(`Access: skipped (${error.message}). The setup wizard stays off.`);
-    return null;
+    say(`Access: skipped (${error.message}). The Access API could not be used.`);
+    return { unavailable: true };
   }
 }
 
@@ -436,15 +436,23 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
   const preview = Boolean(settings.branch) && settings.branch !== PRODUCTION_BRANCH;
   if (preview) {
     say(`Branch "${settings.branch}": dry run only. Nothing is created, migrated or deployed.`);
-    const found = await resolveResources(createClient({ token: settings.token, fetchImpl, readOnly: true }), settings, {
-      create: false,
-      say,
-    });
+    let found = {};
+    try {
+      found = await resolveResources(createClient({ token: settings.token, fetchImpl, readOnly: true }), settings, {
+        create: false,
+        say,
+      });
+    } catch (error) {
+      // The check is about the build; a lookup problem is reported, not failed on.
+      say(`Resource lookup skipped (${error.message}). The dry run uses stand-in IDs.`);
+    }
     return deploy(
       {
         ...env,
         ...settings.values,
-        CLOUDFLARE_ACCOUNT_ID: found.account,
+        // The dry run needs no credentials, so the code it runs never sees the token.
+        CLOUDFLARE_API_TOKEN: "",
+        CLOUDFLARE_ACCOUNT_ID: found.account ?? "",
         D1_DATABASE_NAME: found.database?.name ?? settings.dbName,
         // The dry run does not touch the database; a missing resource needs a stand-in ID.
         D1_DATABASE_ID: found.database?.uuid ?? "00000000-0000-0000-0000-000000000000",
@@ -455,9 +463,14 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
   }
   const api = createClient({ token: settings.token, fetchImpl, readOnly: check });
   const found = await resolveResources(api, settings, { create: !check, say });
-  const access =
-    (await ensureAccess(api, found.account, settings, { create: !check, say })) ??
-    (settings.values.ACCESS_AUD ? null : await currentAccess(api, found.account));
+  const ensured = await ensureAccess(api, found.account, settings, { create: !check, say });
+  // Only an unreachable Access API keeps what the Worker has. A deliberate refusal
+  // (unsafe policy, no ADMIN_EMAIL) leaves the variables empty and the wizard off.
+  const access = ensured?.unavailable
+    ? settings.values.ACCESS_AUD
+      ? null
+      : await currentAccess(api, found.account)
+    : ensured;
   if (check) {
     await ensureMailKey(api, found.account, { create: false, say }).catch(() => {});
     await ensureBuildSettings(api, found.account, { create: false, say });

@@ -272,6 +272,20 @@ test("another branch is built as a dry run and changes nothing", async () => {
     assert.ok(account.calls.every((c) => c.method === "GET"), "only reads");
     assert.match(out.join("\n"), /dry run only/);
   }
+  // The code of a preview build never gets the token, and a failing lookup does not fail it.
+  const failing = cloudflare({ fail: { "/d1/": 500 } });
+  const seen = [];
+  const out = [];
+  const status = await main({
+    argv: [],
+    env: env({ WORKERS_CI_BRANCH: "feature" }),
+    fetchImpl: failing.fetchImpl,
+    deploy: async (e) => (seen.push(e), 0),
+    say: (m) => out.push(m),
+  });
+  assert.equal(status, 0);
+  assert.equal(seen[0].CLOUDFLARE_API_TOKEN, "");
+  assert.match(out.join("\n"), /lookup skipped/);
   const prod = await run(cloudflare(), env({ WORKERS_CI_BRANCH: "main" }));
   assert.equal(prod.deployed.length, 1);
 });
@@ -463,4 +477,17 @@ test("says so when previews are off, and a missing permission never stops the de
   const check = await run(cloudflare({ scripts: [{ id: WORKER, tag: TAG }] }), env(), ["--check"]);
   assert.equal(check.writes.length, 0);
   assert.match(check.out, /Would update build commands/);
+});
+
+test("a deliberate Access refusal is not undone by the variables the Worker already has", async () => {
+  const account = cloudflare({
+    team: "team.cloudflareaccess.com",
+    apps: [{ name: ACCESS_APP, id: "app9", aud: "audtag9", policies: [{ decision: "allow", include: [{ everyone: {} }] }] }],
+    bindings: [
+      { name: "ACCESS_TEAM_DOMAIN", type: "plain_text", text: "team.cloudflareaccess.com" },
+      { name: "ACCESS_AUD", type: "plain_text", text: "oldaud" },
+    ],
+  });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.ok(!r.deployed[0].ACCESS_AUD);
 });

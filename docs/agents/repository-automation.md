@@ -41,7 +41,9 @@ Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates th
 
 ## Cloudflare status check
 
-Workers Builds reports a check on every branch it builds. On `main` it deploys; on any other branch (pull requests and the merge queue's `gh-readonly-queue/*` branches) `tools/setup.mjs` does a read-only dry run and the build fails if it fails. Add the check as a required status check in the ruleset (by hand) and turn on Enable Preview Builds (by hand). `tools/setup.mjs` keeps the build and deploy commands of production and previews in line through the Builds API, so they are not set by hand. Without preview builds a required Cloudflare check never reports on a queue branch and nothing merges. That Workers Builds builds the queue branches has to be confirmed once in the dashboard.
+Workers Builds reports a check on every branch it builds. On `main` it deploys; on any other branch (pull requests and the merge queue's `gh-readonly-queue/*` branches) `tools/setup.mjs` does a read-only dry run and the build fails if it fails. Add the check as a required status check in the ruleset (by hand) and turn on Enable Preview Builds (by hand). `tools/setup.mjs` keeps the build and deploy commands of production and previews in line through the Builds API, so they are not set by hand. Without preview builds a required Cloudflare check never reports on a queue branch and nothing merges. That Workers Builds builds the queue branches has to be confirmed once, with a test pull request, before the check is made required.
+
+A preview build runs the repository's own code (`npm ci`, the tests, the script) from the pushed branch. Give previews their own build token (Settings → Builds → API token for previews) with read permissions only; the preview step reads and dry-runs, and the script hides the token from the dry-run itself. Never reuse the production token there, and keep branch pushes to people you trust.
 
 ## Setup wizard
 

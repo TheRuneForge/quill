@@ -6,6 +6,8 @@ import { fromBase64 } from "../../shared/crypto";
 
 const TEAM_DOMAIN = /^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/i;
 const KEYS_TTL_MS = 10 * 60 * 1000;
+const STALE_LIMIT_MS = 6 * 60 * 60 * 1000;
+const RETRY_MS = 30 * 1000;
 const CLOCK_SKEW_S = 60;
 
 interface Jwk {
@@ -14,7 +16,7 @@ interface Jwk {
   n: string;
   e: string;
 }
-let cachedKeys: { team: string; keys: Jwk[]; fetchedAt: number } | null = null;
+let cachedKeys: { team: string; keys: Jwk[]; fetchedAt: number; nextCheckAt: number } | null = null;
 let lastForcedRefresh = 0;
 const FORCED_REFRESH_GAP_MS = 60 * 1000;
 
@@ -37,19 +39,22 @@ function decodePart(part: string): Record<string, unknown> {
 }
 
 async function signingKeys(team: string, refresh = false): Promise<Jwk[]> {
-  if (!refresh && cachedKeys?.team === team && Date.now() - cachedKeys.fetchedAt < KEYS_TTL_MS)
-    return cachedKeys.keys;
+  const cached = cachedKeys?.team === team ? cachedKeys : null;
+  if (cached && !refresh && Date.now() < cached.nextCheckAt) return cached.keys;
   try {
     const response = await fetch(`https://${team}/cdn-cgi/access/certs`);
     if (!response.ok) throw new Error("Access keys unavailable");
     const body = await response.json<{ keys?: Jwk[] }>();
-    cachedKeys = { team, keys: body.keys ?? [], fetchedAt: Date.now() };
+    const now = Date.now();
+    cachedKeys = { team, keys: body.keys ?? [], fetchedAt: now, nextCheckAt: now + KEYS_TTL_MS };
   } catch (error) {
-    // A short outage must not lock the administrator out: keep using the old keys.
-    if (cachedKeys?.team !== team) throw error;
-    cachedKeys = { ...cachedKeys, fetchedAt: Date.now() - KEYS_TTL_MS + 30 * 1000 };
+    // A short outage must not lock the administrator out, but rotated-out keys are
+    // not trusted for long: after STALE_LIMIT_MS the failure is final.
+    if (!cached || Date.now() - cached.fetchedAt > STALE_LIMIT_MS) throw error;
+    console.warn("access-jwt: using cached signing keys, the certs endpoint is unavailable");
+    cachedKeys = { ...cached, nextCheckAt: Date.now() + RETRY_MS };
   }
-  return cachedKeys.keys;
+  return cachedKeys!.keys;
 }
 
 /** Returns the e-mail of the signed-in Access user, or null when the token is not valid. */
