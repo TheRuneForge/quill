@@ -118,10 +118,7 @@ export function readSettings(env) {
   const kvId = clean(env, "KV_SESSIONS_ID");
   if (kvId && !HEX32.test(kvId)) fail("KV_SESSIONS_ID must be 32 hex characters.");
   const branch = clean(env, "WORKERS_CI_BRANCH");
-  if (branch && branch !== PRODUCTION_BRANCH) {
-    fail(`Refusing to deploy branch "${branch}". Turn off preview builds: this script deploys the production Worker.`);
-  }
-  return { token, account, dbName, dbId, kvId, values: renderedValues(env), accessEmails: accessEmails(env) };
+  return { branch, token, account, dbName, dbId, kvId, values: renderedValues(env), accessEmails: accessEmails(env) };
 }
 
 async function holdsWorker(api, candidate) {
@@ -389,10 +386,10 @@ export async function ensureMailKey(api, account, { create, say }) {
 
 // Runs tools/deploy.sh with the resolved IDs. Values come from the environment
 // (the Workers Builds build variables); render.mjs does the filling in.
-function runDeploy(env) {
+function runDeploy(env, args = []) {
   const root = resolve(fileURLToPath(import.meta.url), "../..");
   return new Promise((done) => {
-    const child = spawn("/bin/sh", ["tools/deploy.sh", "-"], { cwd: root, env, stdio: "inherit" });
+    const child = spawn("/bin/sh", ["tools/deploy.sh", "-", ...args], { cwd: root, env, stdio: "inherit" });
     child.on("error", () => done(1));
     child.on("close", (status) => done(status ?? 1));
   });
@@ -401,6 +398,28 @@ function runDeploy(env) {
 export async function main({ argv = process.argv.slice(2), env = process.env, fetchImpl = fetch, deploy = runDeploy, say = console.log } = {}) {
   const check = argv.includes("--check");
   const settings = readSettings(env);
+  // Any branch but production (a pull request, the merge queue) is built and
+  // checked but never deployed: the build must pass, and nothing changes.
+  const preview = Boolean(settings.branch) && settings.branch !== PRODUCTION_BRANCH;
+  if (preview) {
+    say(`Branch "${settings.branch}": dry run only. Nothing is created, migrated or deployed.`);
+    const found = await resolveResources(createClient({ token: settings.token, fetchImpl, readOnly: true }), settings, {
+      create: false,
+      say,
+    });
+    return deploy(
+      {
+        ...env,
+        ...settings.values,
+        CLOUDFLARE_ACCOUNT_ID: found.account,
+        D1_DATABASE_NAME: found.database?.name ?? settings.dbName,
+        // The dry run does not touch the database; a missing resource needs a stand-in ID.
+        D1_DATABASE_ID: found.database?.uuid ?? "00000000-0000-0000-0000-000000000000",
+        KV_SESSIONS_ID: found.kv?.id ?? "0".repeat(32),
+      },
+      ["--dry-run"],
+    );
+  }
   const api = createClient({ token: settings.token, fetchImpl, readOnly: check });
   const found = await resolveResources(api, settings, { create: !check, say });
   const access =

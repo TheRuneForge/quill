@@ -246,12 +246,36 @@ test("pins reuse an installation whose resources have other names", async () => 
   assert.deepEqual(missing.writes, []);
 });
 
-test("refuses to deploy a preview branch", async () => {
-  const account = cloudflare();
-  const r = await run(account, env({ WORKERS_CI_BRANCH: "feature" }));
-  assert.match(r.error.message, /preview builds/);
-  assert.equal(account.calls.length, 0);
-  assert.equal((await run(cloudflare(), env({ WORKERS_CI_BRANCH: "main" }))).deployed.length, 1);
+test("another branch is built as a dry run and changes nothing", async () => {
+  for (const branch of ["feature", "gh-readonly-queue/main/pr-5-abc"]) {
+    const account = cloudflare();
+    const args = [];
+    const out = [];
+    const status = await main({
+      argv: [],
+      env: env({ WORKERS_CI_BRANCH: branch }),
+      fetchImpl: account.fetchImpl,
+      deploy: async (e, extra) => (args.push(extra), 0),
+      say: (m) => out.push(m),
+    });
+    assert.equal(status, 0);
+    assert.deepEqual(args, [["--dry-run"]]);
+    assert.ok(account.calls.every((c) => c.method === "GET"), "only reads");
+    assert.match(out.join("\n"), /dry run only/);
+  }
+  const prod = await run(cloudflare(), env({ WORKERS_CI_BRANCH: "main" }));
+  assert.equal(prod.deployed.length, 1);
+});
+
+test("a dry run on a branch passes the failure of the build on", async () => {
+  const status = await main({
+    argv: [],
+    env: env({ WORKERS_CI_BRANCH: "feature" }),
+    fetchImpl: cloudflare().fetchImpl,
+    deploy: async () => 1,
+    say: () => {},
+  });
+  assert.equal(status, 1);
 });
 
 test("the fixed names match app/wrangler.jsonc and nothing else is hard-coded there", () => {
