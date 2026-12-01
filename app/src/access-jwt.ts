@@ -42,7 +42,9 @@ async function signingKeys(team: string, refresh = false): Promise<Jwk[]> {
   const cached = cachedKeys?.team === team ? cachedKeys : null;
   if (cached && !refresh && Date.now() < cached.nextCheckAt) return cached.keys;
   try {
-    const response = await fetch(`https://${team}/cdn-cgi/access/certs`);
+    const response = await fetch(`https://${team}/cdn-cgi/access/certs`, {
+      signal: AbortSignal.timeout(5000),
+    });
     if (!response.ok) throw new Error("Access keys unavailable");
     const body = await response.json<{ keys?: Jwk[] }>();
     const now = Date.now();
