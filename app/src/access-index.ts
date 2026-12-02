@@ -1,6 +1,6 @@
 import secureApp from "./secure-index";
 import { accessRoute, requestWithPath, robotsPolicy } from "./access-routing";
-import { handleFirstAdmin } from "./first-admin";
+import { handleFirstAdmin, setupOpen } from "./first-admin";
 import { ACCESS_SESSION_SECONDS, signInAccessAdmin } from "./access-admin";
 import type { Env } from "./db";
 import type { SendJobMessage } from "../../shared/types";
@@ -70,6 +70,19 @@ export default {
           externalUrl.pathname,
         );
       }
+    }
+
+    // Until the administrator exists, the front page and the admin page lead to
+    // the setup page, so the owner never has to know its address.
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      ["/", "/admin", "/admin/"].includes(externalUrl.pathname) &&
+      (await setupOpen(env))
+    ) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://__PUBLIC_HOST__/setup", "Cache-Control": "no-store" },
+      });
     }
 
     const upstreamRequest =

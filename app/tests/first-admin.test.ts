@@ -21,7 +21,8 @@ registerHooks({
 
 const { handleFirstAdmin } = await import("../src/first-admin.ts");
 const { default: entry } = await import("../src/access-index.ts");
-const { getSessionContext } = await import("../src/auth.ts");
+const { getSessionContext, signup } = await import("../src/auth.ts");
+const { reservedForFirstAdmin } = await import("../src/db.ts");
 const { verifyPassword } = await import("../../shared/crypto.ts");
 type Env = import("../src/db.ts").Env;
 
@@ -207,4 +208,32 @@ test("the Worker entry serves /setup before anything else", async () => {
   const response = await entry.fetch(new Request(`${ORIGIN}/setup`), env, context);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("X-Robots-Tag"), "noindex, nofollow");
+});
+
+test("until the administrator exists, the front page and /admin lead to the setup page", async () => {
+  const { env } = setup();
+  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  for (const path of ["/", "/admin", "/admin/"]) {
+    const response = await entry.fetch(new Request(`${ORIGIN}${path}`), env, context);
+    assert.equal(response.status, 302, path);
+    assert.equal(response.headers.get("Location"), `${ORIGIN}/setup`, path);
+  }
+  await handleFirstAdmin(claim(), env);
+  const after = await entry.fetch(new Request(`${ORIGIN}/`), env, context).catch(() => null);
+  assert.notEqual(after?.headers.get("Location") ?? null, `${ORIGIN}/setup`);
+});
+
+test("nobody can register the owner's address before the administrator exists", async () => {
+  const { sqlite, env } = setup({ ADMIN_EMAIL: "Owner@Example.com, second@example.com" });
+  assert.equal(await reservedForFirstAdmin(env, " owner@example.com "), true);
+  assert.equal(await reservedForFirstAdmin(env, "second@example.com"), true);
+  assert.equal(await reservedForFirstAdmin(env, "someone@example.com"), false);
+  await assert.rejects(signup(env, "owner@example.com", "a-long-enough-password"), /reserverad/);
+  assert.equal(count(sqlite), 0);
+});
+
+test("once the administrator exists the address is no longer reserved", async () => {
+  const { env } = setup();
+  await handleFirstAdmin(claim(), env);
+  assert.equal(await reservedForFirstAdmin(env, OWNER), false);
 });

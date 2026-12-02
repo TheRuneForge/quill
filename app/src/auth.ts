@@ -15,6 +15,7 @@ import { validateMailboxAddress } from "../../shared/input-safety";
 import { generateTotpSecret, totpAuthUri, verifyTotpCode } from "../../shared/totp";
 import {
   createAccount,
+  reservedForFirstAdmin,
   getAccountByEmail,
   getAccountById,
   verifyAccountEmail,
@@ -178,6 +179,8 @@ export async function signup(
 ): Promise<{ accountId: string; verified?: true }> {
   email = normalizeAccountEmail(email);
   if (password.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
+  if (await reservedForFirstAdmin(env, email))
+    throw new Error("Den här adressen är reserverad för installationens ägare. Öppna /setup för att skapa administratören.");
   let existing = await getAccountByEmail(env.DB, email);
   if (
     existing &&

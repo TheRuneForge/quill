@@ -1,6 +1,6 @@
 import { randomId, hashPassword } from "../../shared/crypto";
 import { validateMailboxAddress } from "../../shared/input-safety";
-import { purgeAccountData, type Env } from "./db";
+import { purgeAccountData, reservedForFirstAdmin, type Env } from "./db";
 
 interface ProviderConfig {
   authorizeUrl: string;
@@ -134,6 +134,9 @@ export async function handleOAuthCallback(
       "Microsofts e-postuppgift kan inte verifiera ett Quill-konto. Skapa först ett konto med e-post/lösenord eller Google, logga in och koppla sedan Microsoft under Inställningar.",
     );
   }
+
+  if (await reservedForFirstAdmin(env, email))
+    throw new Error("Den här adressen är reserverad för installationens ägare. Öppna /setup för att skapa administratören.");
 
   // Google email_verified=true is required before email-based account reuse.
   let existingAccount = await env.DB.prepare(

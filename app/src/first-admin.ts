@@ -38,6 +38,11 @@ const closed = () => respond(null, 302, { Location: "https://__PUBLIC_HOST__/" }
 const page = (body: string, status = 200) =>
   respond(body, status, { "Content-Type": "text/html; charset=utf-8" });
 
+/** True while the setup page can still create the administrator. */
+export async function setupOpen(env: Env): Promise<boolean> {
+  return adminEmails(env).length > 0 && !(await adminExists(env));
+}
+
 /** Answers /setup, or returns null for any other request. */
 export async function handleFirstAdmin(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url);
