@@ -24,7 +24,8 @@
       "/",
       "/api/*",
       "/admin",
-      "/admin/*"
+      "/admin/*",
+      "/setup"
     ]
   },
   "d1_databases": [

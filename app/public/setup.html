@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="sv">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>Ställ in administratör – Quill</title>
+    <link rel="stylesheet" href="/nocturne.css" />
+    <link rel="stylesheet" href="/quill.css" />
+  </head>
+  <body>
+    <main class="setup">
+      <h1>Välkommen. Skapa administratören</h1>
+      <p>
+        Kontot skapas för adressen som hör till ditt Cloudflare-konto. Lösenordet nedan visas bara nu.
+        Låt webbläsaren eller lösenordshanteraren spara det när du fortsätter.
+      </p>
+      <form id="setup-form" method="post" action="/setup" autocomplete="on">
+        <label for="setup-email">E-post</label>
+        <input id="setup-email" name="email" type="email" value="{{admin_email}}" autocomplete="username" readonly />
+        <label for="setup-password">Lösenord</label>
+        <input id="setup-password" name="password" type="password" autocomplete="new-password" minlength="12" readonly required />
+        <p>Lösenordet: <code id="setup-shown"></code></p>
+        <label><input id="setup-saved" type="checkbox" required /> Jag har sparat lösenordet</label>
+        <button type="submit">Skapa administratör och fortsätt</button>
+      </form>
+      <noscript>Sidan behöver JavaScript för att skapa ett lösenord åt dig.</noscript>
+    </main>
+    <script src="/setup.js"></script>
+  </body>
+</html>

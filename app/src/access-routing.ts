@@ -11,6 +11,7 @@ export type AccessRoute =
 export function robotsPolicy(pathname: string): string | null {
   if (pathname === "/") return "index, follow, max-image-preview:large";
   if (
+    pathname === "/setup" ||
     pathname === "/admin" ||
     pathname === "/admin/" ||
     pathname.startsWith("/admin/") ||

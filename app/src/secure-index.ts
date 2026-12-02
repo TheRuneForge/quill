@@ -12,7 +12,7 @@ export { CredentialRateLimiter } from "./rate-limiter";
 const FRESH_AUTH_MS = 15 * 60 * 1000;
 const MAX_SEND_REQUEST_BYTES = 30 * 1024 * 1024;
 
-const SECURITY_HEADERS: Record<string, string> = {
+export const SECURITY_HEADERS: Record<string, string> = {
   "Content-Security-Policy": [
     "default-src 'self'",
     "script-src 'self' https://challenges.cloudflare.com https://cdn.jsdelivr.net/npm/mammoth@1.13.0/mammoth.browser.min.js",

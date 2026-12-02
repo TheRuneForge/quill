@@ -1,5 +1,6 @@
 import secureApp from "./secure-index";
 import { accessRoute, requestWithPath, robotsPolicy } from "./access-routing";
+import { handleFirstAdmin } from "./first-admin";
 import { ACCESS_SESSION_SECONDS, signInAccessAdmin } from "./access-admin";
 import type { Env } from "./db";
 import type { SendJobMessage } from "../../shared/types";
@@ -25,6 +26,9 @@ function withRobotsPolicy(response: Response, pathname: string): Response {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const externalUrl = new URL(request.url);
+    const setup = await handleFirstAdmin(request, env);
+    if (setup) return withRobotsPolicy(setup, externalUrl.pathname);
+
     const route = accessRoute(externalUrl.pathname, request.method);
 
     if (route.type === "redirect") {
