@@ -23,7 +23,7 @@ registerHooks({
 const { signInAccessAdmin, resetAccessCertCacheForTests } = await import("../src/access-admin.ts");
 const { default: entry } = await import("../src/access-index.ts");
 const { getSessionContext, writeSession } = await import("../src/auth.ts");
-const { hashPassword, verifyPassword } = await import("../../shared/crypto.ts");
+const { hashPassword } = await import("../../shared/crypto.ts");
 type Env = import("../src/db.ts").Env;
 
 const TEAM = "team-name.cloudflareaccess.com";
