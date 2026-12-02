@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, QUEUE, WORKER, createClient, main } from "./setup.mjs";
+import { ACCESS_APP, ADMIN_PATHS, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, QUEUE, WORKER, createClient, main } from "./setup.mjs";
 
 const root = join(import.meta.dirname, "..");
 const TOKEN = "tok_" + "a1B2c3D4".repeat(5);
@@ -14,7 +14,7 @@ const env = (extra = {}) => ({ CLOUDFLARE_API_TOKEN: TOKEN, PUBLIC_HOST: "letter
 
 // A fake account. `state` holds what exists; every call is recorded.
 function cloudflare(state = {}) {
-  const s = { databases: [], namespaces: [], buckets: [], queues: [], bindings: null, accounts: [{ id: ACCOUNT, name: "x" }], fail: {}, ...state };
+  const s = { databases: [], namespaces: [], buckets: [], queues: [], bindings: null, accounts: [{ id: ACCOUNT, name: "x" }], members: null, organization: null, apps: [], fail: {}, ...state };
   const calls = [];
   const reply = (result, status = 200, errors = []) =>
     new Response(JSON.stringify({ success: status < 400, result, errors }), { status });
@@ -57,6 +57,17 @@ function cloudflare(state = {}) {
     }
     if (path.endsWith(`/workers/scripts/${WORKER}/settings`)) {
       return s.bindings ? reply({ bindings: s.bindings }) : reply(null, 404, [{ code: 10007, message: "not found" }]);
+    }
+    if (path.endsWith("/members")) return s.members ? reply(paged(s.members)) : reply(null, 404);
+    if (path.endsWith("/access/organizations")) return s.organization ? reply(s.organization) : reply(null, 404);
+    if (path.endsWith("/access/apps")) {
+      if (method === "POST") {
+        const app = { ...JSON.parse(init.body), aud: "d".repeat(64) };
+        // The API reports the destinations back, not the old self_hosted_domains.
+        s.apps.push(app);
+        return reply(app);
+      }
+      return reply(paged(s.apps));
     }
     return reply(null, 404);
   };
@@ -305,4 +316,99 @@ test("forwards trimmed values and rejects ones that would break the rendered JSO
       assert.equal(account.calls.length, 0);
     }
   }
+});
+
+// --- first administrator: found in the account, set before the deploy --------
+const OWNER = { status: "accepted", user: { email: "Owner@Example.com" }, roles: [{ name: "Super Administrator - All Privileges" }] };
+const GUEST = { status: "accepted", user: { email: "guest@example.com" }, roles: [{ name: "Workers Platform Admin" }] };
+const INVITED = { status: "pending", user: { email: "invited@example.com" }, roles: [{ name: "Super Administrator - All Privileges" }] };
+const TEAM = "team-name.cloudflareaccess.com";
+const full = (extra = {}) => cloudflare({ databases: [DB], namespaces: [NS], buckets: [{ name: BUCKET }], queues: [{ queue_name: QUEUE }], members: [GUEST, INVITED, OWNER], organization: { auth_domain: TEAM }, ...extra });
+
+test("the admin address is the Super Administrator, not an invited or limited member", async () => {
+  const account = full();
+  const r = await run(account);
+  assert.equal(r.error, undefined);
+  assert.equal(r.deployed[0].ADMIN_EMAIL, "owner@example.com");
+  assert.equal(r.deployed[0].CF_ACCESS_TEAM_DOMAIN, TEAM);
+  assert.equal(r.deployed[0].CF_ACCESS_AUD, "d".repeat(64));
+  const post = JSON.parse(r.writes.find((w) => w.path.endsWith("/access/apps")).body);
+  assert.equal(post.name, ACCESS_APP);
+  assert.deepEqual(post.destinations.map((d) => d.uri), ADMIN_PATHS.map((path) => `letters.example.com${path}`));
+  assert.deepEqual(post.policies[0].include, [{ email: { email: "owner@example.com" } }]);
+});
+
+test("a second deploy finds the Access application and writes nothing", async () => {
+  const account = full();
+  await run(account);
+  const again = await run(account);
+  assert.deepEqual(again.writes, []);
+  assert.equal(again.deployed[0].CF_ACCESS_AUD, "d".repeat(64));
+  assert.equal(again.deployed[0].ADMIN_EMAIL, "owner@example.com");
+  assert.match(again.out, /exists \(reused\)/);
+});
+
+test("values given as build variables are kept and nothing is looked up for them", async () => {
+  const account = full();
+  const r = await run(account, env({ ADMIN_EMAIL: "me@example.com", CF_ACCESS_TEAM_DOMAIN: "mine.cloudflareaccess.com", CF_ACCESS_AUD: "e".repeat(64) }));
+  assert.deepEqual(r.writes, []);
+  assert.equal(r.deployed[0].ADMIN_EMAIL, "me@example.com");
+  assert.equal(r.deployed[0].CF_ACCESS_TEAM_DOMAIN, "mine.cloudflareaccess.com");
+  assert.equal(r.deployed[0].CF_ACCESS_AUD, "e".repeat(64));
+  assert.ok(!account.calls.some((c) => c.path.endsWith("/members") || c.path.includes("/access/")));
+});
+
+test("a token without the Access permissions still deploys, and says what is missing", async () => {
+  const account = full({ fail: { "/members": 403 } });
+  const r = await run(account);
+  assert.equal(r.error, undefined);
+  assert.equal(r.deployed.length, 1);
+  assert.equal(r.deployed[0].CF_ACCESS_AUD, "");
+  assert.match(r.out, /Admin access skipped: the Build token lacks/);
+  assert.deepEqual(r.writes, []);
+});
+
+test("an account without a Super Administrator creates no Access application", async () => {
+  const r = await run(full({ members: [GUEST, INVITED] }));
+  assert.deepEqual(r.writes, []);
+  assert.equal(r.deployed[0].ADMIN_EMAIL, "");
+  assert.match(r.out, /no usable Super Administrator/);
+});
+
+test("an invalid ADMIN_EMAIL creates no Access application", async () => {
+  const r = await run(full(), env({ ADMIN_EMAIL: "not-an-address" }));
+  assert.deepEqual(r.writes, []);
+  assert.equal(r.deployed[0].CF_ACCESS_AUD, "");
+  assert.match(r.out, /ADMIN_EMAIL must be/);
+});
+
+test("--check reports the Access application and writes nothing", async () => {
+  const r = await run(full(), env(), ["--check"]);
+  assert.deepEqual(r.writes, []);
+  assert.match(r.out, /Would create Access application "Quill admin"/);
+});
+
+test("an address that could break the rendered config is never used", async () => {
+  const evil = { status: "accepted", user: { email: 'a"b@example.com' }, roles: [{ name: "Super Administrator - All Privileges" }] };
+  const placeholder = { status: "accepted", user: { email: "__PUBLIC_HOST__@example.com" }, roles: [{ name: "Super Administrator - All Privileges" }] };
+  const r = await run(full({ members: [evil, placeholder] }));
+  assert.deepEqual(r.writes, []);
+  assert.equal(r.deployed[0].ADMIN_EMAIL, "");
+  const given = await run(full(), env({ ADMIN_EMAIL: "@/etc/passwd" }));
+  assert.equal(given.deployed[0].ADMIN_EMAIL, "");
+  assert.deepEqual(given.writes, []);
+});
+
+test("an existing Access application is found by its destinations, in any letter case", async () => {
+  const app = { name: "Mine", type: "self_hosted", aud: "f".repeat(64), destinations: [{ type: "public", uri: "Letters.Example.com/admin" }] };
+  const r = await run(full({ apps: [app] }), env({ PUBLIC_HOST: "Letters.Example.com" }));
+  assert.deepEqual(r.writes, []);
+  assert.equal(r.deployed[0].CF_ACCESS_AUD, "f".repeat(64));
+});
+
+test("an application of another type is not adopted", async () => {
+  const app = { name: "Wide", type: "bookmark", aud: "f".repeat(64), domain: "letters.example.com/admin" };
+  const r = await run(full({ apps: [app] }));
+  assert.equal(r.writes.filter((w) => w.path.endsWith("/access/apps")).length, 1);
+  assert.equal(r.deployed[0].CF_ACCESS_AUD, "d".repeat(64));
 });

@@ -29,6 +29,9 @@ export const PRODUCTION_BRANCH = "main";
 // The Workers Builds commands (Settings -> Builds); the docs must show these.
 export const BUILD_COMMAND = "npm ci --prefix app && npm test --prefix app";
 export const DEPLOY_COMMAND = "node tools/setup.mjs";
+// The Access application that protects the admin pages, and the paths it covers.
+export const ACCESS_APP = "Quill admin";
+export const ADMIN_PATHS = ["/admin", "/admin/*", "/api/admin/*"];
 
 const API = "https://api.cloudflare.com/client/v4";
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -115,7 +118,7 @@ export function readSettings(env) {
   if (branch && branch !== PRODUCTION_BRANCH) {
     fail(`Refusing to deploy branch "${branch}". Turn off preview builds: this script deploys the production Worker.`);
   }
-  return { token, account, dbName, dbId, kvId, values: renderedValues(env) };
+  return { token, host, account, dbName, dbId, kvId, values: renderedValues(env) };
 }
 
 async function holdsWorker(api, candidate) {
@@ -254,6 +257,104 @@ export async function resolveResources(api, settings, { create, say }) {
   return { account, ...(await createMissing(api, account, found, settings, say)) };
 }
 
+// A plain ASCII address. The value is written into wrangler.jsonc as text, so
+// anything that could end a JSON string or look like a __PLACEHOLDER__ is out.
+const EMAIL = /^(?!.*__)[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+const denied = (error) => /HTTP 40[13]/.test(String(error?.message));
+
+// The e-mail addresses of the account's Super Administrators: the people the
+// account belongs to, not invited members with limited roles.
+async function superAdministrators(api, account) {
+  const emails = [];
+  for (let page = 1; page <= 100; page++) {
+    const members = (await api("GET", ["accounts", account, "members"], { query: { per_page: "50", page: String(page) } })) ?? [];
+    for (const member of members) {
+      const roles = (member.roles ?? []).map((role) => String(role.name ?? role));
+      const email = member.user?.email;
+      if (member.status === "accepted" && roles.some((name) => /^Super Administrator/i.test(name)) && EMAIL.test(email ?? "") && email.length <= 254) {
+        emails.push(email.toLowerCase());
+      }
+    }
+    if (members.length < 50) break;
+  }
+  return [...new Set(emails)];
+}
+
+// Finds or creates what the first administrator needs, before anything is
+// deployed: the address that may claim the admin account, the team domain and
+// the Access application for the admin paths. A value that is already set (as a
+// build variable) is kept as it is, an application that already exists is reused
+// untouched, and a step that cannot be done is reported and skipped; the
+// deploy itself never depends on it.
+export async function resolveAdminAccess(api, settings, account, { create, say }) {
+  const given = { ADMIN_EMAIL: settings.values.ADMIN_EMAIL ?? "", CF_ACCESS_TEAM_DOMAIN: settings.values.CF_ACCESS_TEAM_DOMAIN ?? "", CF_ACCESS_AUD: settings.values.CF_ACCESS_AUD ?? "" };
+  const result = { ...given };
+  const host = settings.host;
+  try {
+    if (!result.ADMIN_EMAIL) {
+      const emails = await superAdministrators(api, account);
+      if (emails.length === 0) {
+        say("Admin access skipped: no usable Super Administrator address found. Set ADMIN_EMAIL as a build variable.");
+        return result;
+      }
+      result.ADMIN_EMAIL = emails.join(",");
+      say("Admin address taken from the account's Super Administrator");
+    } else {
+      say("ADMIN_EMAIL is set (kept)");
+    }
+    for (const address of result.ADMIN_EMAIL.split(",")) {
+      if (!EMAIL.test(address.trim())) {
+        say("Admin access skipped: ADMIN_EMAIL must be one address or a comma-separated list.");
+        return { ADMIN_EMAIL: "", CF_ACCESS_TEAM_DOMAIN: given.CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD: given.CF_ACCESS_AUD };
+      }
+    }
+    if (!result.CF_ACCESS_TEAM_DOMAIN) {
+      const organization = await api("GET", ["accounts", account, "access", "organizations"]);
+      const team = organization?.auth_domain ?? "";
+      if (!/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(team)) {
+        say("Admin access skipped: the account has no Zero Trust team domain yet. Open Zero Trust once and choose a team name.");
+        return { ...given, ADMIN_EMAIL: result.ADMIN_EMAIL };
+      }
+      result.CF_ACCESS_TEAM_DOMAIN = team;
+    }
+    if (!result.CF_ACCESS_AUD) {
+      const apps = await listAll(api, ["accounts", account, "access", "apps"]);
+      const wanted = `${host.toLowerCase()}/admin`;
+      const covers = (app) =>
+        [app.domain, ...(app.self_hosted_domains ?? []), ...(app.destinations ?? []).map((d) => d.uri)]
+          .some((value) => String(value ?? "").toLowerCase() === wanted);
+      const found = apps.find((app) => app.type === "self_hosted" && /^[a-f0-9]{64}$/.test(app.aud ?? "") && covers(app));
+      if (found) {
+        result.CF_ACCESS_AUD = found.aud;
+        say(`Access application "${found.name}" exists (reused)`);
+      } else if (!create) {
+        say(`Would create Access application "${ACCESS_APP}" for ${ADMIN_PATHS.map((path) => host + path).join(", ")}`);
+      } else {
+        const created = await api("POST", ["accounts", account, "access", "apps"], {
+          body: {
+            name: ACCESS_APP,
+            type: "self_hosted",
+            session_duration: "24h",
+            destinations: ADMIN_PATHS.map((path) => ({ type: "public", uri: host + path })),
+            policies: [{ name: "Quill administrators", decision: "allow", include: result.ADMIN_EMAIL.split(",").map((email) => ({ email: { email: email.trim() } })) }],
+          },
+        });
+        if (!/^[a-f0-9]{64}$/.test(created?.aud ?? "")) {
+          say("Admin access skipped: Cloudflare returned an unexpected Access application.");
+          return result;
+        }
+        result.CF_ACCESS_AUD = created.aud;
+        say(`Created Access application "${ACCESS_APP}"`);
+      }
+    }
+  } catch (error) {
+    say(denied(error)
+      ? "Admin access skipped: the Build token lacks Account Settings: Read or Access: Apps and Policies: Edit."
+      : `Admin access skipped: ${String(error.message).split("\n")[0]}`);
+  }
+  return result;
+}
+
 // Runs tools/deploy.sh with the resolved IDs. Values come from the environment
 // (the Workers Builds build variables); render.mjs does the filling in.
 function runDeploy(env) {
@@ -270,10 +371,12 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
   const settings = readSettings(env);
   const api = createClient({ token: settings.token, fetchImpl, readOnly: check });
   const found = await resolveResources(api, settings, { create: !check, say });
+  const admin = await resolveAdminAccess(api, settings, found.account, { create: !check, say });
   if (check) return 0;
   return deploy({
     ...env,
     ...settings.values,
+    ...admin,
     CLOUDFLARE_ACCOUNT_ID: found.account,
     D1_DATABASE_NAME: found.database.name ?? settings.dbName,
     D1_DATABASE_ID: found.database.uuid,

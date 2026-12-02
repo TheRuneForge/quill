@@ -28,6 +28,9 @@ export interface Env {
   EMAIL?: EmailSendBinding;
   RESEND_API_KEY?: string;
   RATE_LIMITER: DurableObjectNamespace;
+  ADMIN_EMAIL?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
 }
 
 export async function getAccountByEmail(db: D1Database, email: string) {

@@ -1,5 +1,6 @@
 import secureApp from "./secure-index";
 import { accessRoute, requestWithPath, robotsPolicy } from "./access-routing";
+import { ACCESS_SESSION_SECONDS, signInAccessAdmin } from "./access-admin";
 import type { Env } from "./db";
 import type { SendJobMessage } from "../../shared/types";
 
@@ -41,6 +42,30 @@ export default {
         }),
         externalUrl.pathname,
       );
+    }
+
+    // Opening the admin page with a verified Cloudflare Access assertion for a
+    // listed administrator address signs that administrator in.
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      (externalUrl.pathname === "/admin" || externalUrl.pathname === "/admin/")
+    ) {
+      const sessionToken = await signInAccessAdmin(request, env);
+      if (sessionToken) {
+        return withRobotsPolicy(
+          new Response(null, {
+            status: 302,
+            headers: {
+              Location: "https://__PUBLIC_HOST__/admin",
+              "Set-Cookie": `session=${sessionToken}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${ACCESS_SESSION_SECONDS}`,
+              "Cache-Control": "no-store",
+              "Referrer-Policy": "no-referrer",
+              "X-Content-Type-Options": "nosniff",
+            },
+          }),
+          externalUrl.pathname,
+        );
+      }
     }
 
     const upstreamRequest =

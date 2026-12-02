@@ -35,6 +35,7 @@ De två Cloudflare-sätten använder samma värden. De står i `cloudflare.examp
 | `PUBLIC_HOST` | Värdnamnet som appen körs på, till exempel `letters.example.com`. Domänen måste finnas i ditt Cloudflare-konto. |
 | `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Namn och ID för din D1-databas. Med Workers Builds används bara namnet (standard `quill`); ID:t hittas av `tools/setup.mjs`. |
 | `KV_SESSIONS_ID` | ID för KV-namnrymden som håller sessionerna. Med Workers Builds hittas den på titeln `quill-SESSIONS`. |
+| `ADMIN_EMAIL`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Valfritt. Hittas och sätts av `tools/setup.mjs` när de är tomma: adressen som får ta det första administratörskontot (kontots Super Administrator; flera adresser åtskilda med komma), Zero Trust-teamets domän och Access-applikationens AUD. Ett värde du själv anger behålls. |
 | `TURNSTILE_SITE_KEY` | Webbplatsnyckeln för en Turnstile-widget. |
 | `TURNSTILE_HOSTNAMES` | Värdnamnen som widgeten får användas på, åtskilda med komma; normalt samma som `PUBLIC_HOST`. |
 | `SYSTEM_FROM_ADDRESS` | Avsändaren för bekräftelse- och lösenordsmejl. |
@@ -127,6 +128,10 @@ Det Deploy command gör (`tools/setup.mjs`; Workers Builds ger token som `CLOUDF
 2. Slår upp varje resurs på namn och återanvänder den: D1-databasen `D1_DATABASE_NAME` (standard `quill`), KV-namnrymden med titeln `quill-SESSIONS` (titeln som `wrangler kv namespace create SESSIONS` ger), R2-bucketen `quill-attachments` och kön `quill-send-jobs`. De två sista namnen är fasta med avsikt: de är konventioner i appen, skrivna i `app/wrangler.jsonc`, inte värden som hör till ett konto, och ett test kontrollerar att skriptet och konfigurationen stämmer överens. Bara det som saknas skapas. Inget raderas, byter namn, töms eller skapas om.
 3. Lämnar de ID:n den hittade till `tools/deploy.sh`, som fyller i alla platshållare `__NAMN__` (via `tools/render.mjs`) i en tillfällig kopia, bygger `/docs`, kör väntande D1-migreringar med `wrangler d1 migrations apply DB --remote` mot kopians databas, driftsätter den och tar bort den. Saknas python3 med venv i bygg-avbildningen driftsätts sajten utan `/docs`.
 
+4. Förbereder första administratören innan något driftsätts: tar adressen från kontots Super Administrator (inte från inbjudna medlemmar med begränsade roller), hämtar Zero Trust-teamets domän och återanvänder Access-applikationen "Quill admin" för `PUBLIC_HOST/admin`, `/admin/*` och `/api/admin/*`, eller skapar den om den saknas. Värdena går som `ADMIN_EMAIL`, `CF_ACCESS_TEAM_DOMAIN` och `CF_ACCESS_AUD` med till steg 3. Saknar token behörighet (Account Settings: Read, Access: Apps and Policies: Edit) eller finns ingen Super Administrator hoppas steget över med ett meddelande, och driftsättningen fortsätter.
+
+Första administratören: öppna `https://PUBLIC_HOST/admin`. Access ber dig logga in med ditt Cloudflare-konto. Workern kontrollerar själv Access-intygets signatur, utfärdare, mottagare och giltighetstid, och loggar bara in en adress som står i `ADMIN_EMAIL`; administratörskontot skapas vid första besöket, utan lösenord. Sessionen gäller i 24 timmar, som Access-sessionen. Finns redan ett vanligt konto med adressen och ingen administratör finns än, tas det bort med all sin data, eftersom den som registrerade det kanske aldrig ägde adressen och kan ha kopplat egna inloggningar, API-nycklar eller e-postuppgifter till det; därefter skapas administratörskontot. Finns redan en administratör rörs kontot inte, och du får granska det själv. Ett befintligt administratörskonto behåller sitt lösenord.
+
 Om Workern redan är driftsatt jämför skriptet databasen och namnrymden det hittade med dem Workern är bunden till, och stannar utan att skapa något om de skiljer sig. En installation vars resurser har andra namn sätter byggvariablerna `D1_DATABASE_ID` och `KV_SESSIONS_ID` en gång; de slås då upp på ID och måste finnas.
 
 Kontrollera vad som skulle hända utan att ändra något, från din dator:
@@ -137,7 +142,7 @@ CLOUDFLARE_API_TOKEN=... PUBLIC_HOST=letters.example.com node tools/setup.mjs --
 
 Val som är bra att känna till:
 
-- Inga inställningar sparas i KV. Byggvariablerna ligger kvar i Workers Builds mellan byggen, och de enda upptäckta värdena (ID:na) slås upp på nytt varje gång, så ett bygge är aldrig beroende av sparat tillstånd.
+- Inga inställningar sparas i KV. Byggvariablerna ligger kvar i Workers Builds mellan byggen, och de upptäckta värdena (ID:na, administratörsadressen och Access-applikationen) slås upp på nytt varje gång; en befintlig Access-applikation återanvänds och ändras aldrig, så ett bygge är aldrig beroende av sparat tillstånd.
 - Cron-triggern `* * * * *` ligger kvar i `app/wrangler.jsonc` och tillämpas av `wrangler deploy`. Workerns `scheduled`-hanterare körs varje minut för att köa väntande utskick, återuppta kontoborttagningar, rensa besök och tillämpa gallring av brev; utan den skickas inga brev. Durable Object-migreringen (`v1`, `CredentialRateLimiter`) ligger också kvar i den filen.
 - Hemligheter hanteras inte av skriptet. Sätt `MAIL_CRED_KEY`, `TURNSTILE_SECRET`, `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD` och OAuth-klienthemligheterna med `wrangler secret put`, som ovan, eller under Workerns Settings → Variables and Secrets. Driftsättningar behåller dem. Skriptet skriver aldrig ut någon token, hemlighet eller värde och skriver inget till en spårad fil.
 
