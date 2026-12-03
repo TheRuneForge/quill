@@ -305,7 +305,7 @@ export async function ensureAccess(api, account, settings, { create, say }) {
         return null;
       }
       const host = settings.values.PUBLIC_HOST ?? "";
-      const destinations = (app.destinations ?? []).map((destination) => String(destination?.uri ?? "").toLowerCase());
+      const destinations = (app.destinations ?? []).map((destination) => destination?.uri).filter((uri) => typeof uri === "string" && uri.trim() !== "");
       const missing = wizardDestinations(host).filter((uri) => !destinations.some((destination) => destinationCovers(destination, uri, host)));
       if (missing.length) {
         say(`Access: application "${ACCESS_APP}" does not cover ${missing.join(", ")}; add them in Zero Trust (Access, Applications) and build again. The setup wizard stays off`);
@@ -365,19 +365,25 @@ export async function currentAccess(api, account) {
   }
 }
 
+// A destination covers a wizard address when it is the address, the bare host, or
+// a wildcard pattern ("host/*", "host/api/*", "*.example.com/*") matching it whole.
+// Matching ignores case and a trailing slash; a bare "*" and an empty host never count.
+export function destinationCovers(destination, uri, host) {
+  const clean = (value) => String(value ?? "").trim().toLowerCase().replace(/\/+$/, "");
+  const pattern = clean(destination);
+  const wanted = clean(uri);
+  const bare = clean(host);
+  if (!pattern || !bare || pattern === "*") return false;
+  if (pattern === wanted || pattern === bare) return true;
+  if (!pattern.includes("*")) return false;
+  const source = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+  return new RegExp(`^${source}$`).test(wanted);
+}
+
 // Keeps the Workers Builds commands the way this repository needs them: the same
 // build command everywhere and tools/setup.mjs as the deploy command, for the
 // production branch and for previews (which only do a dry run). Only a command
 // that differs is changed; whether previews are on stays the owner's choice.
-// A destination covers a wizard address when it is the address, the bare host, or
-// a trailing wildcard whose prefix the address starts with ("host/*", "host/api/*").
-export function destinationCovers(destination, uri, host) {
-  const wanted = uri.toLowerCase();
-  const bare = host.toLowerCase();
-  if (destination === wanted || destination === bare) return true;
-  return destination.endsWith("*") && wanted.startsWith(destination.slice(0, -1));
-}
-
 export async function ensureBuildSettings(api, account, { create, say }) {
   try {
     const scripts = await listAll(api, ["accounts", account, "workers", "scripts"]);
@@ -407,14 +413,22 @@ export async function ensureBuildSettings(api, account, { create, say }) {
     const previews = await listAll(api, ["accounts", account, "builds", "workers", tag, "previews"]).catch(() => []);
     for (const preview of previews) {
       if (!preview?.preview_id || !SEGMENT.test(preview.preview_id)) continue;
-      // The list has no build settings; they come from the single-preview endpoint.
-      const detail = await api("GET", ["accounts", account, "builds", "workers", tag, "previews", preview.preview_id]).catch(() => null);
-      const diff = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => detail?.settings?.[key] !== undefined && detail.settings[key] !== value));
-      if (!Object.keys(diff).length) continue;
-      if (!create) say(`Would update the build commands of preview ${preview.preview_id}`);
-      else {
-        await api("PATCH", ["accounts", account, "builds", "workers", tag, "previews", preview.preview_id], { body: { settings: diff } });
-        say(`Updated the build commands of preview ${preview.preview_id}`);
+      try {
+        // The list has no build settings; they come from the single-preview endpoint.
+        const detail = await api("GET", ["accounts", account, "builds", "workers", tag, "previews", preview.preview_id]);
+        if (!detail?.settings) {
+          say(`Build settings: could not read the build commands of preview ${preview.preview_id}`);
+          continue;
+        }
+        const diff = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => detail.settings[key] !== undefined && detail.settings[key] !== value));
+        if (!Object.keys(diff).length) continue;
+        if (!create) say(`Would update the build commands of preview ${preview.preview_id}`);
+        else {
+          await api("PATCH", ["accounts", account, "builds", "workers", tag, "previews", preview.preview_id], { body: { settings: diff } });
+          say(`Updated the build commands of preview ${preview.preview_id}`);
+        }
+      } catch (error) {
+        say(`Build settings: preview ${preview.preview_id} skipped (${error.message})`);
       }
     }
     if (current?.previews_enabled !== true) {
