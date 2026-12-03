@@ -28,6 +28,8 @@ export interface Env {
   EMAIL?: EmailSendBinding;
   RESEND_API_KEY?: string;
   RATE_LIMITER: DurableObjectNamespace;
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
 }
 
 export async function getAccountByEmail(db: D1Database, email: string) {

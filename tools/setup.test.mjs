@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, QUEUE, WORKER, createClient, main } from "./setup.mjs";
+import { ACCESS_APP, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, MAIL_KEY, QUEUE, WORKER, createClient, main } from "./setup.mjs";
 
 const root = join(import.meta.dirname, "..");
 const TOKEN = "tok_" + "a1B2c3D4".repeat(5);
@@ -14,14 +14,14 @@ const env = (extra = {}) => ({ CLOUDFLARE_API_TOKEN: TOKEN, PUBLIC_HOST: "letter
 
 // A fake account. `state` holds what exists; every call is recorded.
 function cloudflare(state = {}) {
-  const s = { databases: [], namespaces: [], buckets: [], queues: [], bindings: null, accounts: [{ id: ACCOUNT, name: "x" }], fail: {}, ...state };
+  const s = { scripts: [], builds: { previews_enabled: true, production_settings: {}, previews_base_config: {} }, databases: [], namespaces: [], buckets: [], queues: [], secrets: [{ name: MAIL_KEY }], team: null, apps: [], bindings: null, accounts: [{ id: ACCOUNT, name: "x" }], fail: {}, ...state };
   const calls = [];
   const reply = (result, status = 200, errors = []) =>
     new Response(JSON.stringify({ success: status < 400, result, errors }), { status });
   const fetchImpl = async (url, init = {}) => {
     const method = init.method ?? "GET";
     const path = new URL(url).pathname.replace("/client/v4", "");
-    calls.push({ method, path, body: init.body, auth: init.headers?.Authorization });
+    calls.push({ method, path, search: new URL(url).search, body: init.body, auth: init.headers?.Authorization });
     for (const [needle, status] of Object.entries(s.fail)) if (path.includes(needle)) return reply(null, status, [{ code: 9109, message: "denied" }]);
     const page = Number(new URL(url).searchParams.get("page") ?? 1);
     const paged = (items) => items.slice((page - 1) * 100, page * 100);
@@ -57,6 +57,38 @@ function cloudflare(state = {}) {
     }
     if (path.endsWith(`/workers/scripts/${WORKER}/settings`)) {
       return s.bindings ? reply({ bindings: s.bindings }) : reply(null, 404, [{ code: 10007, message: "not found" }]);
+    }
+    if (path.endsWith("/workers/scripts")) return reply(paged(s.scripts ?? []));
+    if (path.endsWith("/previews")) return reply(s.previews ?? []);
+    if (path.includes("/previews/") && method === "PATCH") {
+      const preview = (s.previews ?? []).find((p) => path.endsWith(`/${p.preview_id}`));
+      preview.settings = { ...preview.settings, ...JSON.parse(init.body).settings };
+      return reply(preview);
+    }
+    if (path.includes("/builds/workers/")) {
+      if (method === "PATCH") {
+        const patch = JSON.parse(init.body);
+        for (const [section, values] of Object.entries(patch)) s.builds[section] = { ...s.builds[section], ...values };
+        return reply(s.builds);
+      }
+      return reply(s.builds);
+    }
+    if (path.endsWith(`/workers/scripts/${WORKER}/secrets`)) {
+      if (method === "PUT") {
+        s.secrets.push({ name: JSON.parse(init.body).name });
+        return reply({});
+      }
+      return reply(s.secrets);
+    }
+    if (path.endsWith("/access/organizations")) return s.team ? reply({ auth_domain: s.team }) : reply(null, 404);
+    if (path.includes("/access/apps/") && path.endsWith("/policies")) return reply(s.apps.find((a) => path.includes(`/${a.id}/`))?.policies ?? []);
+    if (path.endsWith("/access/apps")) {
+      if (method === "POST") {
+        const app = { ...JSON.parse(init.body), id: "app1", aud: "audtag1" };
+        s.apps.push(app);
+        return reply(app);
+      }
+      return reply(paged(s.apps));
     }
     return reply(null, 404);
   };
@@ -229,12 +261,50 @@ test("pins reuse an installation whose resources have other names", async () => 
   assert.deepEqual(missing.writes, []);
 });
 
-test("refuses to deploy a preview branch", async () => {
-  const account = cloudflare();
-  const r = await run(account, env({ WORKERS_CI_BRANCH: "feature" }));
-  assert.match(r.error.message, /preview builds/);
-  assert.equal(account.calls.length, 0);
-  assert.equal((await run(cloudflare(), env({ WORKERS_CI_BRANCH: "main" }))).deployed.length, 1);
+test("another branch is built as a dry run and changes nothing", async () => {
+  for (const branch of ["feature", "gh-readonly-queue/main/pr-5-abc"]) {
+    const account = cloudflare();
+    const args = [];
+    const out = [];
+    const status = await main({
+      argv: [],
+      env: env({ WORKERS_CI_BRANCH: branch }),
+      fetchImpl: account.fetchImpl,
+      deploy: async (e, extra) => (args.push(extra), 0),
+      say: (m) => out.push(m),
+    });
+    assert.equal(status, 0);
+    assert.deepEqual(args, [["--dry-run"]]);
+    assert.ok(account.calls.every((c) => c.method === "GET"), "only reads");
+    assert.match(out.join("\n"), /dry run only/);
+  }
+  // The code of a preview build never gets the token, and a failing lookup does not fail it.
+  const failing = cloudflare({ fail: { "/d1/": 500 } });
+  const seen = [];
+  const out = [];
+  const status = await main({
+    argv: [],
+    env: env({ WORKERS_CI_BRANCH: "feature" }),
+    fetchImpl: failing.fetchImpl,
+    deploy: async (e) => (seen.push(e), 0),
+    say: (m) => out.push(m),
+  });
+  assert.equal(status, 0);
+  assert.equal(seen[0].CLOUDFLARE_API_TOKEN, "");
+  assert.match(out.join("\n"), /lookup skipped/);
+  const prod = await run(cloudflare(), env({ WORKERS_CI_BRANCH: "main" }));
+  assert.equal(prod.deployed.length, 1);
+});
+
+test("a dry run on a branch passes the failure of the build on", async () => {
+  const status = await main({
+    argv: [],
+    env: env({ WORKERS_CI_BRANCH: "feature" }),
+    fetchImpl: cloudflare().fetchImpl,
+    deploy: async () => 1,
+    say: () => {},
+  });
+  assert.equal(status, 1);
 });
 
 test("the fixed names match app/wrangler.jsonc and nothing else is hard-coded there", () => {
@@ -305,4 +375,149 @@ test("forwards trimmed values and rejects ones that would break the rendered JSO
       assert.equal(account.calls.length, 0);
     }
   }
+});
+
+test("creates the Access application for the setup wizard and hands its values to the deploy", async () => {
+  const account = cloudflare({ team: "team.cloudflareaccess.com" });
+  const r = await run(account, env({ ADMIN_EMAIL: "Admin@Example.com" }));
+  assert.equal(r.error, undefined);
+  const post = r.writes.find((w) => w.path.endsWith("/access/apps"));
+  const app = JSON.parse(post.body);
+  assert.equal(app.name, ACCESS_APP);
+  assert.deepEqual(app.policies[0].include, [{ email: { email: "admin@example.com" } }]);
+  assert.ok(app.destinations.every((d) => d.uri.startsWith("letters.example.com/")));
+  assert.equal(r.deployed[0].ACCESS_AUD, "audtag1");
+  assert.equal(r.deployed[0].ACCESS_TEAM_DOMAIN, "team.cloudflareaccess.com");
+  // A second run reuses the application.
+  const again = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(again.writes.length, 0);
+  assert.equal(again.deployed[0].ACCESS_AUD, "audtag1");
+});
+
+test("without Access or an e-mail address the wizard stays off and the deploy goes on", async () => {
+  const none = await run(cloudflare());
+  assert.equal(none.status, 0);
+  assert.ok(!none.deployed[0].ACCESS_AUD);
+  assert.match(none.out, /Access: skipped|stays off/);
+  const noEmail = await run(cloudflare({ team: "team.cloudflareaccess.com" }));
+  assert.equal(noEmail.writes.some((w) => w.path.endsWith("/access/apps")), false);
+  assert.match(noEmail.out, /ADMIN_EMAIL/);
+  assert.equal(noEmail.status, 0);
+});
+
+test("creates MAIL_CRED_KEY once after the deploy and never replaces it", async () => {
+  const account = cloudflare({ secrets: [] });
+  const r = await run(account);
+  const put = r.writes.find((w) => w.method === "PUT");
+  const body = JSON.parse(put.body);
+  assert.equal(body.name, MAIL_KEY);
+  assert.equal(body.type, "secret_text");
+  assert.equal(Buffer.from(body.text, "base64").length, 32);
+  assert.doesNotMatch(r.out, new RegExp(body.text.replace(/[+/=]/g, ".")));
+  const again = await run(account);
+  assert.equal(again.writes.some((w) => w.method === "PUT"), false);
+});
+
+test("--check creates no Access application and no secret", async () => {
+  const account = cloudflare({ team: "team.cloudflareaccess.com", secrets: [] });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }), ["--check"]);
+  assert.deepEqual(r.writes, []);
+  assert.match(r.out, /Would create Access application/);
+  assert.match(r.out, /Would create secret MAIL_CRED_KEY/);
+});
+
+test("an existing Access application with a broader policy is not trusted", async () => {
+  const account = cloudflare({
+    team: "team.cloudflareaccess.com",
+    apps: [{ name: ACCESS_APP, id: "app9", aud: "audtag9", policies: [{ decision: "allow", include: [{ everyone: {} }] }] }],
+  });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(r.status, 0);
+  assert.ok(!r.deployed[0].ACCESS_AUD);
+  assert.match(r.out, /not an allowlist/);
+});
+
+test("a build that cannot reach Access keeps the Access variables the Worker already has", async () => {
+  const account = cloudflare({
+    bindings: [
+      { name: "ACCESS_TEAM_DOMAIN", type: "plain_text", text: "team.cloudflareaccess.com" },
+      { name: "ACCESS_AUD", type: "plain_text", text: "audtag1" },
+    ],
+  });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(r.status, 0);
+  assert.equal(r.deployed[0].ACCESS_AUD, "audtag1");
+  assert.equal(r.deployed[0].ACCESS_TEAM_DOMAIN, "team.cloudflareaccess.com");
+});
+
+const TAG = "d".repeat(32);
+
+test("keeps the Workers Builds commands in line, changing only what differs", async () => {
+  const account = cloudflare({
+    scripts: [{ id: WORKER, tag: TAG }],
+    builds: {
+      previews_enabled: true,
+      production_settings: { build_command: BUILD_COMMAND, deploy_command: "npx wrangler deploy" },
+      previews_base_config: { build_command: "npm run build", deploy_command: "npx wrangler preview" },
+    },
+  });
+  const r = await run(account);
+  const patch = r.writes.find((w) => w.method === "PATCH");
+  assert.deepEqual(JSON.parse(patch.body), {
+    production_settings: { deploy_command: DEPLOY_COMMAND },
+    previews_base_config: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND },
+  });
+  assert.match(patch.path, new RegExp(`/builds/workers/${TAG}$`));
+  assert.doesNotMatch(patch.body, /previews_enabled/);
+  const again = await run(account);
+  assert.equal(again.writes.some((w) => w.method === "PATCH"), false);
+  assert.match(again.out, /as expected/);
+});
+
+test("says so when previews are off, and a missing permission never stops the deploy", async () => {
+  const off = await run(cloudflare({ scripts: [{ id: WORKER, tag: TAG }], builds: { previews_enabled: false, production_settings: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND }, previews_base_config: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND } } }));
+  assert.match(off.out, /Preview builds are off/);
+  const denied = await run(cloudflare({ scripts: [{ id: WORKER, tag: TAG }], fail: { "/builds/": 403 } }));
+  assert.equal(denied.status, 0);
+  assert.match(denied.out, /Workers Builds Configuration: Edit/);
+  const check = await run(cloudflare({ scripts: [{ id: WORKER, tag: TAG }] }), env(), ["--check"]);
+  assert.equal(check.writes.length, 0);
+  assert.match(check.out, /Would update build commands/);
+});
+
+test("a deliberate Access refusal is not undone by the variables the Worker already has", async () => {
+  const account = cloudflare({
+    team: "team.cloudflareaccess.com",
+    apps: [{ name: ACCESS_APP, id: "app9", aud: "audtag9", policies: [{ decision: "allow", include: [{ everyone: {} }] }] }],
+    bindings: [
+      { name: "ACCESS_TEAM_DOMAIN", type: "plain_text", text: "team.cloudflareaccess.com" },
+      { name: "ACCESS_AUD", type: "plain_text", text: "oldaud" },
+    ],
+  });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.ok(!r.deployed[0].ACCESS_AUD);
+});
+
+test("existing previews are brought in line too", async () => {
+  const account = cloudflare({
+    scripts: [{ id: WORKER, tag: TAG }],
+    previews: [{ preview_id: "pv1", settings: { build_command: "npm run build", deploy_command: "npx wrangler preview" } }],
+    builds: { previews_enabled: true, production_settings: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND }, previews_base_config: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND } },
+  });
+  const r = await run(account);
+  const patch = r.writes.find((w) => w.path.endsWith("/previews/pv1"));
+  assert.deepEqual(JSON.parse(patch.body), { settings: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND } });
+  // A changed base is sent with patch_existing_previews.
+  const base = cloudflare({ scripts: [{ id: WORKER, tag: TAG }] });
+  const changed = await run(base);
+  assert.match(base.calls.find((c) => c.method === "PATCH").search, /patch_existing_previews=true/);
+  assert.equal(changed.status, 0);
+});
+
+test("an existing Access application that does not cover the current host is not reused", async () => {
+  const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  const old = { name: ACCESS_APP, id: "app2", aud: "audtag2", policies, destinations: [{ type: "public", uri: "old.example.com/setup" }] };
+  const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [old] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.ok(!r.deployed[0].ACCESS_AUD);
+  assert.match(r.out, /does not cover letters\.example\.com\/setup/);
 });

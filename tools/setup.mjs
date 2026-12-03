@@ -12,6 +12,7 @@
 // tools/render.mjs fills them into the temporary copy that is migrated and
 // deployed. Secrets are not handled here, and no token or value is printed.
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,11 @@ export const QUEUE = "quill-send-jobs";
 export const KV_TITLE = "quill-SESSIONS";
 export const DEFAULT_DATABASE = "quill";
 export const PRODUCTION_BRANCH = "main";
+// The Cloudflare Access application that protects the setup wizard.
+export const ACCESS_APP = "quill-setup";
+export const MAIL_KEY = "MAIL_CRED_KEY";
+const EMAIL = /^[^\s@"\\]+@[^\s@"\\]+\.[^\s@"\\]+$/;
+const TEAM_DOMAIN = /^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/i;
 // The Workers Builds commands (Settings -> Builds); the docs must show these.
 export const BUILD_COMMAND = "npm ci --prefix app && npm test --prefix app";
 export const DEPLOY_COMMAND = "node tools/setup.mjs";
@@ -112,10 +118,7 @@ export function readSettings(env) {
   const kvId = clean(env, "KV_SESSIONS_ID");
   if (kvId && !HEX32.test(kvId)) fail("KV_SESSIONS_ID must be 32 hex characters.");
   const branch = clean(env, "WORKERS_CI_BRANCH");
-  if (branch && branch !== PRODUCTION_BRANCH) {
-    fail(`Refusing to deploy branch "${branch}". Turn off preview builds: this script deploys the production Worker.`);
-  }
-  return { token, account, dbName, dbId, kvId, values: renderedValues(env) };
+  return { branch, token, account, dbName, dbId, kvId, values: renderedValues(env), accessEmails: accessEmails(env) };
 }
 
 async function holdsWorker(api, candidate) {
@@ -254,12 +257,192 @@ export async function resolveResources(api, settings, { create, say }) {
   return { account, ...(await createMissing(api, account, found, settings, say)) };
 }
 
+// Who may open the wizard: ACCESS_ALLOWED_EMAILS, else ADMIN_EMAIL (comma separated).
+export function accessEmails(env) {
+  const raw = clean(env, "ACCESS_ALLOWED_EMAILS") || clean(env, "ADMIN_EMAIL");
+  const emails = raw.split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
+  return emails.every((email) => EMAIL.test(email)) ? emails : [];
+}
+
+// The paths of the wizard that Access has to protect.
+export const wizardDestinations = (host) => [`${host}/setup`, `${host}/setup.html`, `${host}/setup.js`, `${host}/api/setup/*`];
+
+// Finds or creates the Access application that guards /setup, and returns the
+// two values the Worker needs to check Access tokens. Failing here never stops a
+// deploy: without the values the wizard simply stays switched off.
+export async function ensureAccess(api, account, settings, { create, say }) {
+  if (settings.values.ACCESS_AUD && settings.values.ACCESS_TEAM_DOMAIN) {
+    say("Access settings were given as build variables (used as they are)");
+    return null;
+  }
+  try {
+    const org = await api("GET", ["accounts", account, "access", "organizations"]);
+    const team = String(org?.auth_domain ?? "");
+    if (!TEAM_DOMAIN.test(team)) {
+      say("Access: Zero Trust has no team domain yet, so the setup wizard stays off");
+      return null;
+    }
+    const apps = await listAll(api, ["accounts", account, "access", "apps"]);
+    let app = apps.find((candidate) => candidate.name === ACCESS_APP);
+    if (app) {
+      // Whoever the existing application admits can claim the first administrator, so
+      // it is used only when its policies are an allowlist of the expected addresses.
+      const policies = await listAll(api, ["accounts", account, "access", "apps", app.id, "policies"]);
+      const allowed = new Set(settings.accessEmails);
+      const safe =
+        allowed.size > 0 &&
+        policies.length > 0 &&
+        policies.every(
+          (policy) =>
+            policy.decision === "allow" &&
+            (policy.include ?? []).length > 0 &&
+            (policy.include ?? []).every((rule) => allowed.has(String(rule?.email?.email ?? "").toLowerCase())) &&
+            (policy.exclude ?? []).length === 0 &&
+            (policy.require ?? []).length === 0,
+        );
+      if (!safe) {
+        say(`Access: application "${ACCESS_APP}" exists but its policy is not an allowlist of ADMIN_EMAIL, so the setup wizard stays off`);
+        return null;
+      }
+      const host = settings.values.PUBLIC_HOST ?? "";
+      const covered = new Set((app.destinations ?? []).map((destination) => destination?.uri));
+      const missing = wizardDestinations(host).filter((uri) => !covered.has(uri));
+      if (missing.length) {
+        say(`Access: application "${ACCESS_APP}" does not cover ${missing.join(", ")}; add them in Zero Trust (Access, Applications) and build again. The setup wizard stays off`);
+        return null;
+      }
+      say(`Access application "${ACCESS_APP}" exists (reused)`);
+    } else if (!create) {
+      say(`Would create Access application "${ACCESS_APP}"`);
+      return null;
+    } else {
+      if (!settings.accessEmails.length) {
+        say("Access: set ADMIN_EMAIL (or ACCESS_ALLOWED_EMAILS) to protect the setup wizard; it stays off");
+        return null;
+      }
+      const host = settings.values.PUBLIC_HOST ?? "";
+      app = await api("POST", ["accounts", account, "access", "apps"], {
+        body: {
+          name: ACCESS_APP,
+          type: "self_hosted",
+          session_duration: "24h",
+          destinations: wizardDestinations(host).map((uri) => ({ type: "public", uri })),
+          policies: [
+            {
+              name: `${ACCESS_APP}-admins`,
+              decision: "allow",
+              include: settings.accessEmails.map((email) => ({ email: { email } })),
+            },
+          ],
+        },
+      });
+      say(`Created Access application "${ACCESS_APP}"`);
+    }
+    if (!app?.aud || !/^[A-Za-z0-9]+$/.test(app.aud)) {
+      say("Access: the application has no audience tag, so the setup wizard stays off");
+      return null;
+    }
+    return { ACCESS_TEAM_DOMAIN: team.toLowerCase(), ACCESS_AUD: app.aud };
+  } catch (error) {
+    say(`Access: skipped (${error.message}). The Access API could not be used.`);
+    return { unavailable: true };
+  }
+}
+
+// The Access variables the live Worker already has, so a build that cannot reach
+// the Access API does not blank them and lock the administrator out of the wizard.
+export async function currentAccess(api, account) {
+  try {
+    const settings = await api("GET", ["accounts", account, "workers", "scripts", WORKER, "settings"]);
+    const value = (name) => (settings?.bindings ?? []).find((b) => b.name === name && b.type === "plain_text")?.text;
+    const team = value("ACCESS_TEAM_DOMAIN");
+    const aud = value("ACCESS_AUD");
+    return team && aud && TEAM_DOMAIN.test(team) && /^[A-Za-z0-9]+$/.test(aud)
+      ? { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+// Keeps the Workers Builds commands the way this repository needs them: the same
+// build command everywhere and tools/setup.mjs as the deploy command, for the
+// production branch and for previews (which only do a dry run). Only a command
+// that differs is changed; whether previews are on stays the owner's choice.
+export async function ensureBuildSettings(api, account, { create, say }) {
+  try {
+    const scripts = await listAll(api, ["accounts", account, "workers", "scripts"]);
+    const tag = scripts.find((script) => script.id === WORKER)?.tag;
+    if (!HEX32.test(tag ?? "")) {
+      say("Build settings: the Worker has no tag yet (first deploy); they are checked on the next build");
+      return;
+    }
+    const current = await api("GET", ["accounts", account, "builds", "workers", tag]);
+    const wanted = { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND };
+    const patch = {};
+    for (const section of ["production_settings", "previews_base_config"]) {
+      const diff = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => current?.[section]?.[key] !== value));
+      if (Object.keys(diff).length) patch[section] = diff;
+    }
+    if (!Object.keys(patch).length) say("Build commands are as expected");
+    else if (!create) say(`Would update build commands: ${Object.keys(patch).join(", ")}`);
+    else {
+      // A changed preview base also goes to the previews that already exist.
+      await api("PATCH", ["accounts", account, "builds", "workers", tag], {
+        body: patch,
+        query: patch.previews_base_config ? { patch_existing_previews: "true" } : {},
+      });
+      say(`Updated build commands: ${Object.keys(patch).join(", ")}`);
+    }
+    // A preview made earlier keeps its own copy of the base: bring those in line too.
+    const previews = await listAll(api, ["accounts", account, "builds", "workers", tag, "previews"]).catch(() => []);
+    for (const preview of previews) {
+      const diff = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => preview?.settings?.[key] !== undefined && preview.settings[key] !== value));
+      if (!Object.keys(diff).length || !preview.preview_id || !SEGMENT.test(preview.preview_id)) continue;
+      if (!create) say(`Would update the build commands of preview ${preview.preview_id}`);
+      else {
+        await api("PATCH", ["accounts", account, "builds", "workers", tag, "previews", preview.preview_id], { body: { settings: diff } });
+        say(`Updated the build commands of preview ${preview.preview_id}`);
+      }
+    }
+    if (current?.previews_enabled !== true) {
+      say("Preview builds are off. Turn them on in the Cloudflare dashboard for the status check on pull requests.");
+    }
+  } catch (error) {
+    say(`Build settings: skipped (${error.message}). The token needs Workers Builds Configuration: Edit.`);
+  }
+}
+
+// Gives the deployed Worker its encryption key once. An existing key is never
+// replaced or printed: it protects every stored mail password.
+export async function ensureMailKey(api, account, { create, say }) {
+  let names = [];
+  try {
+    const secrets = await api("GET", ["accounts", account, "workers", "scripts", WORKER, "secrets"]);
+    names = (secrets ?? []).map((secret) => secret.name);
+  } catch (error) {
+    if (!/HTTP 404/.test(error.message)) throw error;
+  }
+  if (names.includes(MAIL_KEY)) {
+    say(`Secret ${MAIL_KEY} exists (kept)`);
+    return;
+  }
+  if (!create) {
+    say(`Would create secret ${MAIL_KEY}`);
+    return;
+  }
+  await api("PUT", ["accounts", account, "workers", "scripts", WORKER, "secrets"], {
+    body: { name: MAIL_KEY, text: randomBytes(32).toString("base64"), type: "secret_text" },
+  });
+  say(`Created secret ${MAIL_KEY}`);
+}
+
 // Runs tools/deploy.sh with the resolved IDs. Values come from the environment
 // (the Workers Builds build variables); render.mjs does the filling in.
-function runDeploy(env) {
+function runDeploy(env, args = []) {
   const root = resolve(fileURLToPath(import.meta.url), "../..");
   return new Promise((done) => {
-    const child = spawn("/bin/sh", ["tools/deploy.sh", "-"], { cwd: root, env, stdio: "inherit" });
+    const child = spawn("/bin/sh", ["tools/deploy.sh", "-", ...args], { cwd: root, env, stdio: "inherit" });
     child.on("error", () => done(1));
     child.on("close", (status) => done(status ?? 1));
   });
@@ -268,17 +451,69 @@ function runDeploy(env) {
 export async function main({ argv = process.argv.slice(2), env = process.env, fetchImpl = fetch, deploy = runDeploy, say = console.log } = {}) {
   const check = argv.includes("--check");
   const settings = readSettings(env);
+  // Any branch but production (a pull request, the merge queue) is built and
+  // checked but never deployed: the build must pass, and nothing changes.
+  const preview = Boolean(settings.branch) && settings.branch !== PRODUCTION_BRANCH;
+  if (preview) {
+    say(`Branch "${settings.branch}": dry run only. Nothing is created, migrated or deployed.`);
+    let found = {};
+    try {
+      found = await resolveResources(createClient({ token: settings.token, fetchImpl, readOnly: true }), settings, {
+        create: false,
+        say,
+      });
+    } catch (error) {
+      // The check is about the build; a lookup problem is reported, not failed on.
+      say(`Resource lookup skipped (${error.message}). The dry run uses stand-in IDs.`);
+    }
+    return deploy(
+      {
+        ...env,
+        ...settings.values,
+        // The dry run needs no credentials, so the code it runs never sees the token.
+        CLOUDFLARE_API_TOKEN: "",
+        CLOUDFLARE_ACCOUNT_ID: found.account ?? "",
+        D1_DATABASE_NAME: found.database?.name ?? settings.dbName,
+        // The dry run does not touch the database; a missing resource needs a stand-in ID.
+        D1_DATABASE_ID: found.database?.uuid ?? "00000000-0000-0000-0000-000000000000",
+        KV_SESSIONS_ID: found.kv?.id ?? "0".repeat(32),
+      },
+      ["--dry-run"],
+    );
+  }
   const api = createClient({ token: settings.token, fetchImpl, readOnly: check });
   const found = await resolveResources(api, settings, { create: !check, say });
-  if (check) return 0;
-  return deploy({
+  const ensured = await ensureAccess(api, found.account, settings, { create: !check, say });
+  // Only an unreachable Access API keeps what the Worker has. A deliberate refusal
+  // (unsafe policy, no ADMIN_EMAIL) leaves the variables empty and the wizard off.
+  const access = ensured?.unavailable
+    ? settings.values.ACCESS_AUD
+      ? null
+      : await currentAccess(api, found.account)
+    : ensured;
+  if (check) {
+    await ensureMailKey(api, found.account, { create: false, say }).catch(() => {});
+    await ensureBuildSettings(api, found.account, { create: false, say });
+    return 0;
+  }
+  const status = await deploy({
     ...env,
     ...settings.values,
+    ...(access ?? {}),
     CLOUDFLARE_ACCOUNT_ID: found.account,
     D1_DATABASE_NAME: found.database.name ?? settings.dbName,
     D1_DATABASE_ID: found.database.uuid,
     KV_SESSIONS_ID: found.kv.id,
   });
+  if (status !== 0) return status;
+  // The Worker exists now, so it can be given its key and its build settings.
+  await ensureBuildSettings(api, found.account, { create: true, say });
+  try {
+    await ensureMailKey(api, found.account, { create: true, say });
+  } catch (error) {
+    say(`Warning: could not create ${MAIL_KEY} (${error.message}). Set it with wrangler secret put.`);
+  }
+  return 0;
 }
 
 if (import.meta.main) {

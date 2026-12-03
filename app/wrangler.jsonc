@@ -24,7 +24,10 @@
       "/",
       "/api/*",
       "/admin",
-      "/admin/*"
+      "/admin/*",
+      "/setup",
+      "/setup.html",
+      "/setup.js"
     ]
   },
   "d1_databases": [
@@ -92,7 +95,9 @@
     "SYSTEM_SMTP_USER": "__SYSTEM_SMTP_USER__",
     "FEEDBACK_NOTIFY_EMAIL": "__FEEDBACK_NOTIFY_EMAIL__",
     "OAUTH_GOOGLE_CLIENT_ID": "__OAUTH_GOOGLE_CLIENT_ID__",
-    "OAUTH_MICROSOFT_CLIENT_ID": "__OAUTH_MICROSOFT_CLIENT_ID__"
+    "OAUTH_MICROSOFT_CLIENT_ID": "__OAUTH_MICROSOFT_CLIENT_ID__",
+    "ACCESS_TEAM_DOMAIN": "__ACCESS_TEAM_DOMAIN__",
+    "ACCESS_AUD": "__ACCESS_AUD__"
   },
   "send_email": [
     {

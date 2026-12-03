@@ -45,6 +45,8 @@ De två Cloudflare-sätten använder samma värden. De står i `cloudflare.examp
 | `THEME_COOKIE_DOMAIN` | Valfritt. En överordnad domän att dela temainställningen med dina andra sajter på. |
 | `SITE_FAMILY` | Namnet som visas för standardtemat. |
 | `DONATION_HTML` | Valfritt. HTML som visas där appen ber om stöd. |
+| `ADMIN_EMAIL` | Bara Workers Builds. Adressen som släpps in via Cloudflare Access till installationsguiden (kommaseparerat för flera). Skrivs inte in i appen. |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Skrivs av `tools/setup.mjs` när den skapar Access-applikationen. Lämna tomma; utan dem är installationsguiden avstängd. |
 
 Kommandona nedan gäller bara när du driftsätter från din dator; Workers Builds skapar det som saknas själv (se [nedan](#cloudflare-workers-builds)). De kräver Node.js, och varje steg går också att göra i Cloudflares kontrollpanel.
 
@@ -84,7 +86,7 @@ npx wrangler secret put RESEND_API_KEY --name quill
 
 `MAIL_CRED_KEY` krypterar de sparade e-postinloggningarna; skapa den med `openssl rand -base64 32`, spara en kopia och byt den aldrig. `TURNSTILE_SECRET` är widgetens hemliga nyckel. För e-post sätter du antingen `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD`. `OAUTH_GOOGLE_CLIENT_SECRET` och `OAUTH_MICROSOFT_CLIENT_SECRET` sätts på samma sätt om du använder dem.
 
-Registrera dig till sist i appen och gör ditt konto till administratör:
+Att driftsätta från din dator skapar ingen Access-applikation, så installationsguiden är avstängd. Registrera dig i appen och gör ditt konto till administratör:
 
 ```sh
 npx wrangler d1 execute quill --remote --command "UPDATE accounts SET is_admin = 1 WHERE email = 'du@example.com'"
@@ -116,16 +118,19 @@ Cloudflare driftsätter själv vid varje push till `main`; det finns inget deplo
 
 - Build command: `npm ci --prefix app && npm test --prefix app`
 - Deploy command: `node tools/setup.mjs`
-- Build variables: `PUBLIC_HOST` (krävs) och de andra namnen från tabellen ovan som du använder: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. Lägg till `NODE_VERSION` = `26` så att testerna körs på samma Node-version som CI. Inget av värdena är hemligt.
-- API token: välj en egen **användartoken** (My Profile → API Tokens; kontoägda tokens fungerar inte med Workers Builds) under Settings → Builds → API token, med Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit och, för den egna domänen, Workers Routes: Edit (zon). Den token som Cloudflare skapar själv saknar D1 och Queues, så bygget stannar vid första resursen.
-- Settings → Build → Branch control: stäng av Enable Preview Builds. Skriptet vägrar dessutom köra på andra grenar än `main`.
+- Build variables: `PUBLIC_HOST` och `ADMIN_EMAIL` (båda krävs för installationsguiden) och de andra namnen från tabellen ovan som du använder: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. Lägg till `NODE_VERSION` = `26` så att testerna körs på samma Node-version som CI. Inget av värdena är hemligt.
+- API token: välj en egen **användartoken** (My Profile → API Tokens; kontoägda tokens fungerar inte med Workers Builds) under Settings → Builds → API token, med Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit och, för den egna domänen, Workers Routes: Edit (zon). Den token som Cloudflare skapar själv saknar D1 och Queues, så bygget stannar vid första resursen.
+- Settings → Build → Branch control: slå på Enable Preview Builds och ge previews en egen build-token med bara läsbehörighet (koden i ett preview-bygge kommer från den pushade grenen). Det är den enda inställningen du gör för hand förutom första Build- och Deploy-kommandot: vid varje bygge sätter skriptet build- och deploy-kommandot för produktion och för previews via Builds-API:t (se nedan). På andra grenar än `main` (pull requests och merge-kön) gör skriptet bara en torrkörning: det läser, bygger med `wrangler deploy --dry-run` och skapar, migrerar och driftsätter ingenting. Bygget blir rött om torrkörningen misslyckas, så Cloudflare kan vara en obligatorisk statuskontroll (se `docs/agents/repository-automation.md`).
 - R2 måste ha aktiverats en gång i kontrollpanelen (R2); det går inte via API.
 
 Det Deploy command gör (`tools/setup.mjs`; Workers Builds ger token som `CLOUDFLARE_API_TOKEN`):
 
 1. Hittar kontot via API:t (sätt `CLOUDFLARE_ACCOUNT_ID` om token ser flera konton och inget av dem ännu har Workern).
 2. Slår upp varje resurs på namn och återanvänder den: D1-databasen `D1_DATABASE_NAME` (standard `quill`), KV-namnrymden med titeln `quill-SESSIONS` (titeln som `wrangler kv namespace create SESSIONS` ger), R2-bucketen `quill-attachments` och kön `quill-send-jobs`. De två sista namnen är fasta med avsikt: de är konventioner i appen, skrivna i `app/wrangler.jsonc`, inte värden som hör till ett konto, och ett test kontrollerar att skriptet och konfigurationen stämmer överens. Bara det som saknas skapas. Inget raderas, byter namn, töms eller skapas om.
-3. Lämnar de ID:n den hittade till `tools/deploy.sh`, som fyller i alla platshållare `__NAMN__` (via `tools/render.mjs`) i en tillfällig kopia, bygger `/docs`, kör väntande D1-migreringar med `wrangler d1 migrations apply DB --remote` mot kopians databas, driftsätter den och tar bort den. Saknas python3 med venv i bygg-avbildningen driftsätts sajten utan `/docs`.
+3. Hittar eller skapar Cloudflare Access-applikationen `quill-setup`, som bara släpper in `ADMIN_EMAIL` till `/setup` och `/api/setup/*`, och skriver dess teamdomän och audience-tagg till Workerns variabler (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`). Saknas Zero Trust eller `ADMIN_EMAIL`, eller har en befintlig `quill-setup` en policy som inte är en tillåtelselista med `ADMIN_EMAIL` eller inte täcker `PUBLIC_HOST`, hoppas steget över med ett meddelande och installationsguiden förblir avstängd. Saknar token Access-behörigheter, eller når inte Access-API:t, hoppas steget över med ett meddelande och Workern behåller sina `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD`; guiden är avstängd bara om den inte har några. Driftsättningen fortsätter i alla fall.
+4. Lämnar de ID:n den hittade till `tools/deploy.sh`, som fyller i alla platshållare `__NAMN__` (via `tools/render.mjs`) i en tillfällig kopia, bygger `/docs`, kör väntande D1-migreringar med `wrangler d1 migrations apply DB --remote` mot kopians databas, driftsätter den och tar bort den. Saknas python3 med venv i bygg-avbildningen driftsätts sajten utan `/docs`.
+5. Gör efter driftsättningen att Workers Builds-kommandona stämmer med den här sidan (build-kommandot, och `node tools/setup.mjs` som deploy-kommando för produktion och för previews) och ändrar bara det som skiljer sig. Saknad behörighet ger bara ett meddelande. Om previews är på förblir ditt val; skriptet säger till när de är av.
+6. Skapar Worker-hemligheten `MAIL_CRED_KEY` (32 slumpbytes) om den saknas. En befintlig nyckel ersätts eller skrivs aldrig ut.
 
 Om Workern redan är driftsatt jämför skriptet databasen och namnrymden det hittade med dem Workern är bunden till, och stannar utan att skapa något om de skiljer sig. En installation vars resurser har andra namn sätter byggvariablerna `D1_DATABASE_ID` och `KV_SESSIONS_ID` en gång; de slås då upp på ID och måste finnas.
 
@@ -139,7 +144,17 @@ Val som är bra att känna till:
 
 - Inga inställningar sparas i KV. Byggvariablerna ligger kvar i Workers Builds mellan byggen, och de enda upptäckta värdena (ID:na) slås upp på nytt varje gång, så ett bygge är aldrig beroende av sparat tillstånd.
 - Cron-triggern `* * * * *` ligger kvar i `app/wrangler.jsonc` och tillämpas av `wrangler deploy`. Workerns `scheduled`-hanterare körs varje minut för att köa väntande utskick, återuppta kontoborttagningar, rensa besök och tillämpa gallring av brev; utan den skickas inga brev. Durable Object-migreringen (`v1`, `CredentialRateLimiter`) ligger också kvar i den filen.
-- Hemligheter hanteras inte av skriptet. Sätt `MAIL_CRED_KEY`, `TURNSTILE_SECRET`, `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD` och OAuth-klienthemligheterna med `wrangler secret put`, som ovan, eller under Workerns Settings → Variables and Secrets. Driftsättningar behåller dem. Skriptet skriver aldrig ut någon token, hemlighet eller värde och skriver inget till en spårad fil.
+- Skriptet hanterar en hemlighet, `MAIL_CRED_KEY`, som beskrivet. Sätt `TURNSTILE_SECRET` och OAuth-klienthemligheterna med `wrangler secret put`, som ovan, eller under Workerns Settings → Variables and Secrets; e-postinställningar kan sparas i installationsguiden i stället för `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD`. Driftsättningar behåller alla. Skriptet skriver aldrig ut någon token, hemlighet eller värde och skriver inget till en spårad fil.
+
+### Installationsguiden
+
+Med Workers Builds leder startsidan till `/setup` vid varje bygge tills en administratör finns, så en ny installation kräver ingen kommandorad. Guiden ligger bakom Cloudflare Access och kontrollerar själv Access-token, så den förblir stängd även om Access-applikationen saknas. Den:
+
+1. Skapar den första administratören och loggar in den. Adressen måste vara den som loggade in via Access, och ett konto som redan finns befordras aldrig. E-postinställningar kan bara sparas av en inloggad administratör.
+2. Visar adressen appen byggdes för (`PUBLIC_HOST`) bredvid den du nådde den på, och varnar om de skiljer sig. Värden är fast vid bygget och ändras i byggvariablerna.
+3. Sparar e-postinställningarna för verifierings- och lösenordsmejl (SMTP, som testas innan det sparas, eller en Resend-nyckel) och en valfri feedbackadress. De sparas krypterade i databasen, gäller inom en minut och går aldrig före ett värde som satts i bygget.
+
+När den första administratören finns svarar guiden bara en inloggad administratör som också passerar Access. Kör den igen på `/setup` för att ändra e-postinställningarna. Docker och en driftsättning från din dator har ingen Access-applikation, så guiden är avstängd där; använd `ADMIN_EMAIL` i Docker som beskrivet ovan.
 
 Det gamla Deploy-arbetsflödet använde dessa hemligheter i repot, som nu är oanvända och kan raderas när du vill: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` och `DONATION_HTML`. Kopiera först de icke-hemliga till byggvariablerna.
 
