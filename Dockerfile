@@ -1,12 +1,13 @@
 # Self-hosted copy: the Worker runs in wrangler's local runtime and keeps its
 # data in /data. No Cloudflare account is needed.
-# The latest Ubuntu LTS by digest; Dependabot moves the digest. Node comes from the
-# Ubuntu archive as the unversioned package, so the image gets the series the
-# release ships (22 on 26.04) and the next release's series on its own.
+# The latest Ubuntu LTS by digest; Dependabot moves the digest. Node and npm come from
+# the Ubuntu archive, pinned to major.minor as in the workflows: the patch part and
+# the Ubuntu revision float. A new release with other versions fails the build, which
+# is the signal to change the pins (see docs/agents/ubuntu-baseline.md).
 FROM ubuntu:latest@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
 # apt-get upgrade applies the maintenance and security fixes Ubuntu has published
 # since the base image digest was built.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates nodejs npm && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates 'nodejs=22.22.*' 'npm=9.2.*' && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/app/app
 COPY app/package.json app/package-lock.json ./
 RUN npm ci --no-audit --no-fund

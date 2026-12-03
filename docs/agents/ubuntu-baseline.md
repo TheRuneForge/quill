@@ -5,12 +5,12 @@ This page is for coding agents and maintainers. Read it before you change a runn
 ## The rule
 
 - Every job on Linux runs on `ubuntu-latest`, which is Ubuntu 26.04 LTS (Resolute Raccoon, released April 2026). Do not write a fixed label such as `ubuntu-26.04`.
-- A package a workflow installs comes from the Ubuntu archive at the exact version Ubuntu 26.04 shipped with. The version is written in the `apt-get install` command of the workflow (`package=version`) and listed in the table below. Nothing else installs, checks or updates these packages: no script, no test, no bot.
-- Only the named packages are frozen. What they depend on is resolved by apt from the archive as it is when the job runs, including the archive's security updates. `--allow-downgrades` is in the command because the runner image can already hold a newer version of a pinned package, and the pin has to win.
+- Only APT packages from the Ubuntu archive are used as toolchains. A package a workflow or the Dockerfile installs is pinned to its major and minor version with a wildcard: `package=22.22.*`. The pin is written in the `apt-get install` command and listed in the table below. The patch part and the Ubuntu revision float, so security fixes in `-updates` and `-security` are taken without a change here. Nothing else installs, checks or updates these packages: no script, no test, no bot. (The npm packages of `app/` and the Python requirements are not toolchains; Dependabot manages those.)
+- Only the named packages are pinned. What they depend on is resolved by apt from the archive as it is when the job runs, including the archive's security updates. `--allow-downgrades` is in the command because the runner image can already hold a newer version of a pinned package, and the pin has to win.
 - `-o Acquire::Retries=3` makes apt retry a download that fails. Without it a single dropped connection to the archive fails the job (it did, on `security.ubuntu.com`).
 - `echo /usr/bin >> "$GITHUB_PATH"` makes the installed programs come before the toolchains the runner image ships itself.
 - Do not use `setup-node`, `setup-python`, `dtolnay/rust-toolchain` or similar actions for a toolchain.
-- Dependabot does not manage these packages: `.github/dependabot.yml` has no ecosystem for them.
+- Dependabot does not manage these packages: `.github/dependabot.yml` has no ecosystem for them. It keeps updating the actions, the npm packages, the Python requirements and the Docker base image digest. The floating part of an apt pin is the part the archive moves, which on an installed machine is also what unattended upgrades take.
 
 ## Reference: what Ubuntu says is new in 26.04
 
@@ -24,27 +24,27 @@ For the exact version of one package, use `https://packages.ubuntu.com/resolute/
 
 ## The packages
 
-Versions were read from the Ubuntu archive indexes (`dists/resolute`, `dists/resolute-updates`, `dists/resolute-security`) on 2026-11-30 and installed together in an `ubuntu:26.04` container to check that they resolve. "Newest in updates" is the newest version in `resolute-updates` or `resolute-security` on that date; "none" means the archive has not changed the package since the release.
+Versions were read from the Ubuntu archive indexes (`dists/resolute`, `dists/resolute-updates`, `dists/resolute-security`) on 2026-11-30. `apt-get install -s 'package=major.minor.*'` shows that a pin still matches. "Newest in updates" is the newest version in `resolute-updates` or `resolute-security` on that date; "none" means the archive has not changed the package since the release.
 
-| Package | Pinned (26.04 release) | During the LTS | Component | Newest in updates | Installed by |
+| Package | Pin | Release version | Component | Newest in updates | Installed by |
 |---|---|---|---|---|---|
-| `nodejs` | `22.22.1+dfsg+~cs22.19.15-1ubuntu1` | `22.22.1+dfsg+~cs22.19.15-xx` | universe | none | `ci.yml`, `pages.yml` |
-| `npm` | `9.2.0~ds3-1` | `9.2.0~ds3-xx` | universe | none | `ci.yml` |
-| `python3` | `3.14.3-0ubuntu2` | `3.14.3-xx` | main | none | `ci.yml`, `pages.yml` |
-| `python3.14` | `3.14.4-1` | `3.14.4-xx` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `python3.14-minimal` | `3.14.4-1` | `3.14.4-xx` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `libpython3.14-minimal` | `3.14.4-1` | `3.14.4-xx` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `libpython3.14-stdlib` | `3.14.4-1` | `3.14.4-xx` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `python3-venv` | `3.14.3-0ubuntu2` | `3.14.3-xx` | universe | none | `ci.yml`, `pages.yml` |
-| `python3.14-venv` | `3.14.4-1` | `3.14.4-xx` | universe | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `nodejs` | `22.22.*` | `22.22.1+dfsg+~cs22.19.15-1ubuntu1` | universe | none | `ci.yml`, `pages.yml`, `Dockerfile` |
+| `npm` | `9.2.*` | `9.2.0~ds3-1` | universe | none | `ci.yml`, `Dockerfile` |
+| `python3` | `3.14.*` | `3.14.3-0ubuntu2` | main | none | `ci.yml`, `pages.yml` |
+| `python3.14` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `python3.14-minimal` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `libpython3.14-minimal` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `libpython3.14-stdlib` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `python3-venv` | `3.14.*` | `3.14.3-0ubuntu2` | universe | none | `ci.yml`, `pages.yml` |
+| `python3.14-venv` | `3.14.*` | `3.14.4-1` | universe | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
 
-In the "During the LTS" column `xx` is the Ubuntu revision, the part after the last hyphen. Updates in `-updates` and `-security` change that part: for these packages in 24.04, over two and a half years, only the revision changed (`python3.12` 3.12.3-1 to 3.12.3-1ubuntu0.17, `rustc` 1.75.0 revision 7 to 7.4), and in 26.04 so far `python3.14` went from 3.14.4-1 to 3.14.4-1ubuntu0.2. The part before the hyphen is the upstream version, and for these packages it has not changed. That is what has been observed, not a promise: other packages do get new upstream versions in updates (OpenJDK 21.0.3 to 21.0.13.1 in 24.04, `golang-1.26-go` 1.26.0 to 1.26.8 in 26.04).
+The pin matches the major and minor version of the "Release version" column; apt picks the newest version that matches. The part after the last hyphen is the Ubuntu revision. Updates in `-updates` and `-security` change that part: for these packages in 24.04, over two and a half years, only the revision changed (`python3.12` 3.12.3-1 to 3.12.3-1ubuntu0.17, `rustc` 1.75.0 revision 7 to 7.4), and in 26.04 so far `python3.14` went from 3.14.4-1 to 3.14.4-1ubuntu0.2. The part before the hyphen is the upstream version, and for these packages it has not changed. That is what has been observed, not a promise: other packages do get new upstream versions in updates (OpenJDK 21.0.3 to 21.0.13.1 in 24.04, `golang-1.26-go` 1.26.0 to 1.26.8 in 26.04).
 
-`python3`, `rustc`, `cargo`, `rustfmt` and `rust-clippy` hold no program themselves: they depend on the package that does (`python3.14`, `rustc-1.93`, `cargo-1.93`, `rustfmt-1.93`, `rust-1.93-clippy`). Those are pinned too, so the pin freezes the program and not only the name. `nodejs` holds its program itself.
+`python3`, `rustc`, `cargo`, `rustfmt` and `rust-clippy` hold no program themselves: they depend on the package that does (`python3.14`, `rustc-1.93`, `cargo-1.93`, `rustfmt-1.93`, `rust-1.93-clippy`). Those are pinned to the same major.minor, so the pin follows the program and not only the name. `nodejs` holds its program itself.
 
 ## The container image
 
-The Dockerfile starts from `ubuntu:latest` pinned by digest (the same image as `ubuntu:26.04`) and Dependabot's `docker` ecosystem moves the digest. It installs its packages without a version and runs `apt-get update && apt-get upgrade -y` first, so an image build takes the updates and security fixes the archive holds at that moment. It is not frozen like the workflows.
+The Dockerfile starts from `ubuntu:latest` pinned by digest (the same image as `ubuntu:26.04`) and Dependabot's `docker` ecosystem moves the digest. It installs Node and npm with the same major.minor pins as the workflows and runs `apt-get update && apt-get upgrade -y` first, so an image build takes the updates and security fixes the archive holds at that moment. Like the workflows, the image takes patch releases and security revisions within the pinned major.minor.
 
 ## How Ubuntu changes a release
 
@@ -69,11 +69,11 @@ So within a release the upstream version of these packages does not change. What
 
 ## What a pin means here
 
-- A pinned package stays at the release version. A fix that Ubuntu publishes later is not taken until the version in the workflow is changed. Today that concerns one package family: `python3.14` is pinned to 3.14.4-1 while the archive holds 3.14.4-1ubuntu0.2 with a security fix. The workflows run the release version.
-- The packages the pinned ones depend on are not frozen (libraries, the C library, OpenSSL). They follow the archive, including its security updates.
+- A pin holds the major and minor version. A newer patch release or Ubuntu revision, such as `python3.14` 3.14.4-1ubuntu0.2, is taken automatically; a new minor version is not, and the install fails if the archive no longer has the pinned one.
+- The packages the pinned ones depend on are not pinned (libraries, the C library, OpenSSL). They follow the archive, including its security updates.
 
 ## Changing a version
 
-- **Within 26.04.** Look up the version, change it in every `apt-get install` command that names the package and in the table above, in the same pull request. Packages that Ubuntu builds together are changed together: the whole `python3.14` family (`python3.14`, `python3.14-minimal`, `libpython3.14-minimal`, `libpython3.14-stdlib`, `python3.14-venv`) takes the same version, and so do `rustc-1.93`, `cargo-1.93`, `rustfmt-1.93` and `rust-1.93-clippy`; a pin on only one of them makes `apt-get install` fail. The version is on `https://packages.ubuntu.com/resolute-updates/<package>` (or `resolute-security`), in `apt-cache policy <package>` on a 26.04 machine, or in `http://archive.ubuntu.com/ubuntu/dists/resolute-updates/<main|universe>/binary-amd64/Packages.gz`.
+- **Within 26.04.** Look up the version, change the pin in every `apt-get install` command that names the package (workflows and Dockerfile) and in the table above, in the same pull request. Packages that Ubuntu builds together are changed together: the whole `python3.14` family (`python3.14`, `python3.14-minimal`, `libpython3.14-minimal`, `libpython3.14-stdlib`, `python3.14-venv`) takes the same pin, and so do `rustc-1.93`, `cargo-1.93`, `rustfmt-1.93` and `rust-1.93-clippy`; a pin on only one of them makes `apt-get install` fail. The version is on `https://packages.ubuntu.com/resolute-updates/<package>` (or `resolute-security`), in `apt-cache policy <package>` on a 26.04 machine, or in `http://archive.ubuntu.com/ubuntu/dists/resolute-updates/<main|universe>/binary-amd64/Packages.gz`.
 - **A new release.** When GitHub moves `ubuntu-latest` to the next LTS, the pinned versions do not exist there and `apt-get install` fails. That failure is the signal. Look up the versions in the new release the same way, change the pins and this page.
-- Nothing checks the pins automatically.
+- Nothing checks the pins automatically. `apt-get install -s package=22.22.*` shows whether a pin still matches.

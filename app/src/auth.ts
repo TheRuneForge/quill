@@ -61,10 +61,6 @@ async function verifyAccountTotp(
   return true;
 }
 
-// Resend kräver att avsändaren ligger på en verifierad domän.
-// Return-Path och dess DNS-poster hanteras separat i Resend.
-const SYSTEM_RESEND_FROM = "Quill <__SYSTEM_FROM_ADDRESS__>";
-
 function normalizeAccountEmail(value: string): string {
   if (typeof value !== "string") throw new Error("Ogiltig e-postadress");
   const email = validateMailboxAddress(value, "e-postadress").toLocaleLowerCase("sv-SE");
@@ -587,7 +583,9 @@ export async function sendSystemMail(
     try {
       await sendResendMail(env.RESEND_API_KEY, {
         to,
-        from: SYSTEM_RESEND_FROM,
+        // Resend kräver att avsändaren ligger på en verifierad domän; Return-Path och
+        // dess DNS-poster hanteras separat i Resend.
+        from: `Quill <${env.SYSTEM_FROM_ADDRESS}>`,
         subject,
         html,
         text: htmlToText(html),

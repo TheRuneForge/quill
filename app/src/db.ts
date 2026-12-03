@@ -28,21 +28,8 @@ export interface Env {
   EMAIL?: EmailSendBinding;
   RESEND_API_KEY?: string;
   RATE_LIMITER: DurableObjectNamespace;
-  ADMIN_EMAIL?: string;
-  CF_ACCESS_TEAM_DOMAIN?: string;
-  CF_ACCESS_AUD?: string;
-}
-
-/**
- * True while the installation has no administrator and `email` is the owner's
- * address (ADMIN_EMAIL). Nobody may register that address then, or the setup
- * page could no longer create the administrator for it.
- */
-export async function reservedForFirstAdmin(env: Env, email: string): Promise<boolean> {
-  const owners = (env.ADMIN_EMAIL ?? "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
-  if (!owners.includes(email.trim().toLowerCase())) return false;
-  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts WHERE is_admin = 1").first<{ n: number }>();
-  return (row?.n ?? 0) === 0;
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
 }
 
 export async function getAccountByEmail(db: D1Database, email: string) {
