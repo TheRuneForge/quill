@@ -305,8 +305,8 @@ export async function ensureAccess(api, account, settings, { create, say }) {
         return null;
       }
       const host = settings.values.PUBLIC_HOST ?? "";
-      const covered = new Set((app.destinations ?? []).map((destination) => destination?.uri));
-      const missing = wizardDestinations(host).filter((uri) => !covered.has(uri));
+      const destinations = (app.destinations ?? []).map((destination) => String(destination?.uri ?? "").toLowerCase());
+      const missing = wizardDestinations(host).filter((uri) => !destinations.some((destination) => destinationCovers(destination, uri, host)));
       if (missing.length) {
         say(`Access: application "${ACCESS_APP}" does not cover ${missing.join(", ")}; add them in Zero Trust (Access, Applications) and build again. The setup wizard stays off`);
         return null;
@@ -369,6 +369,15 @@ export async function currentAccess(api, account) {
 // build command everywhere and tools/setup.mjs as the deploy command, for the
 // production branch and for previews (which only do a dry run). Only a command
 // that differs is changed; whether previews are on stays the owner's choice.
+// A destination covers a wizard address when it is the address, the bare host, or
+// a trailing wildcard whose prefix the address starts with ("host/*", "host/api/*").
+export function destinationCovers(destination, uri, host) {
+  const wanted = uri.toLowerCase();
+  const bare = host.toLowerCase();
+  if (destination === wanted || destination === bare) return true;
+  return destination.endsWith("*") && wanted.startsWith(destination.slice(0, -1));
+}
+
 export async function ensureBuildSettings(api, account, { create, say }) {
   try {
     const scripts = await listAll(api, ["accounts", account, "workers", "scripts"]);
@@ -397,8 +406,11 @@ export async function ensureBuildSettings(api, account, { create, say }) {
     // A preview made earlier keeps its own copy of the base: bring those in line too.
     const previews = await listAll(api, ["accounts", account, "builds", "workers", tag, "previews"]).catch(() => []);
     for (const preview of previews) {
-      const diff = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => preview?.settings?.[key] !== undefined && preview.settings[key] !== value));
-      if (!Object.keys(diff).length || !preview.preview_id || !SEGMENT.test(preview.preview_id)) continue;
+      if (!preview?.preview_id || !SEGMENT.test(preview.preview_id)) continue;
+      // The list has no build settings; they come from the single-preview endpoint.
+      const detail = await api("GET", ["accounts", account, "builds", "workers", tag, "previews", preview.preview_id]).catch(() => null);
+      const diff = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => detail?.settings?.[key] !== undefined && detail.settings[key] !== value));
+      if (!Object.keys(diff).length) continue;
       if (!create) say(`Would update the build commands of preview ${preview.preview_id}`);
       else {
         await api("PATCH", ["accounts", account, "builds", "workers", tag, "previews", preview.preview_id], { body: { settings: diff } });

@@ -59,7 +59,11 @@ function cloudflare(state = {}) {
       return s.bindings ? reply({ bindings: s.bindings }) : reply(null, 404, [{ code: 10007, message: "not found" }]);
     }
     if (path.endsWith("/workers/scripts")) return reply(paged(s.scripts ?? []));
-    if (path.endsWith("/previews")) return reply(s.previews ?? []);
+    if (path.endsWith("/previews")) return reply((s.previews ?? []).map(({ settings, ...rest }) => rest));
+    if (/\/previews\/[^/]+$/.test(path) && method === "GET") {
+      const preview = (s.previews ?? []).find((p) => path.endsWith(`/${p.preview_id}`));
+      return preview ? reply(preview) : reply(null, 404, [{ code: 1, message: "not found" }]);
+    }
     if (path.includes("/previews/") && method === "PATCH") {
       const preview = (s.previews ?? []).find((p) => path.endsWith(`/${p.preview_id}`));
       preview.settings = { ...preview.settings, ...JSON.parse(init.body).settings };
@@ -512,6 +516,18 @@ test("existing previews are brought in line too", async () => {
   const changed = await run(base);
   assert.match(base.calls.find((c) => c.method === "PATCH").search, /patch_existing_previews=true/);
   assert.equal(changed.status, 0);
+});
+
+test("an Access application whose destinations cover the wizard paths by host or wildcard is reused", async () => {
+  const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  for (const uri of ["letters.example.com", "letters.example.com/*"]) {
+    const app = { name: ACCESS_APP, id: "app3", aud: "audtag3", policies, destinations: [{ type: "public", uri }] };
+    const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [app] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+    assert.equal(r.deployed[0].ACCESS_AUD, "audtag3", uri);
+  }
+  const partial = { name: ACCESS_APP, id: "app4", aud: "audtag4", policies, destinations: [{ type: "public", uri: "letters.example.com/setup*" }] };
+  const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [partial] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.ok(!r.deployed[0].ACCESS_AUD);
 });
 
 test("an existing Access application that does not cover the current host is not reused", async () => {
