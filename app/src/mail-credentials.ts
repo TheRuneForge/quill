@@ -46,7 +46,7 @@ export const PROVIDER_PRESETS: Record<
 const ALLOWED_GENERIC_SMTP_PORTS = new Set([465, 587]);
 const BLOCKED_HOST_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa", ".lan"];
 
-function validateGenericSmtpEndpoint(
+export function validateGenericSmtpEndpoint(
   hostInput: string | undefined,
   portInput: number | undefined,
 ): { host: string; port: number } {
