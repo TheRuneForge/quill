@@ -35,6 +35,7 @@ The two Cloudflare ways use the same values. They are listed in `cloudflare.exam
 | `PUBLIC_HOST` | The host name the app is served on, for example `letters.example.com`. The domain must be in your Cloudflare account. |
 | `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Name and ID of your D1 database. With Workers Builds only the name is used (default `quill`) and the ID is found by `tools/setup.mjs`. |
 | `KV_SESSIONS_ID` | ID of the KV namespace that holds the sessions. With Workers Builds it is found by the title `quill-SESSIONS`. |
+| `ADMIN_EMAIL`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Optional. Found and set by `tools/setup.mjs` when empty: the address allowed to claim the first administrator account (the account's Super Administrator; several addresses separated by commas), the Zero Trust team domain and the Access application's AUD. A value you set yourself is kept. |
 | `TURNSTILE_SITE_KEY` | Site key of a Turnstile widget. |
 | `TURNSTILE_HOSTNAMES` | The host names the widget is allowed on, comma separated; normally the same as `PUBLIC_HOST`. |
 | `SYSTEM_FROM_ADDRESS` | The sender of verification and password mails. |
@@ -132,6 +133,10 @@ What the Deploy command does (`tools/setup.mjs`; Workers Builds supplies the tok
 5. After the deploy, makes the Workers Builds commands match this page (build command, and `node tools/setup.mjs` as deploy command for production and for previews), changing only what differs. A missing permission only prints a message. Whether previews are on stays your choice; the script says when they are off.
 6. Creates the Worker secret `MAIL_CRED_KEY` (32 random bytes) if it does not exist. An existing key is never replaced or printed.
 
+4. Prepares the first administrator before anything is deployed: takes the address from the account's Super Administrator (not from invited members with limited roles), fetches the Zero Trust team domain and reuses the Access application "Quill admin" for `PUBLIC_HOST/admin`, `/admin/*` and `/api/admin/*`, or creates it if it is missing. The values go to step 3 as `ADMIN_EMAIL`, `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`. If the token lacks the permission (Account Settings: Read, Access: Apps and Policies: Edit) or there is no Super Administrator, the step is skipped with a message and the deploy continues.
+
+First administrator: open `https://PUBLIC_HOST/admin`. Access asks you to sign in with your Cloudflare account. The Worker itself verifies the Access assertion's signature, issuer, audience and expiry, and signs in only an address listed in `ADMIN_EMAIL`; the administrator account is created on the first visit, without a password. The session lasts 24 hours, like the Access session. If an ordinary account with that address already exists and there is no administrator yet, it is removed with all its data, because whoever registered it may never have owned the address and may have linked their own sign-in, API keys or mail credentials to it; the administrator account is then created. If an administrator already exists the account is left alone for you to review. An existing administrator account keeps its password.
+
 If the Worker is already deployed, the script compares the database and namespace it found with the ones the Worker is bound to and stops, creating nothing, if they differ. An installation whose resources have other names sets the build variables `D1_DATABASE_ID` and `KV_SESSIONS_ID` once; they are then looked up by ID and must exist.
 
 Check what would happen without changing anything, from your computer:
@@ -142,7 +147,7 @@ CLOUDFLARE_API_TOKEN=... PUBLIC_HOST=letters.example.com node tools/setup.mjs --
 
 Choices worth knowing:
 
-- No settings are saved in KV. The build variables stay in Workers Builds across builds, and the only discovered values (the IDs) are looked up again each time, so a build never depends on stored state.
+- No settings are saved in KV. The build variables stay in Workers Builds across builds, and the discovered values (the IDs, the administrator address and the Access application) are looked up again each time; an existing Access application is reused and never changed, so a build never depends on stored state.
 - The cron trigger `* * * * *` stays in `app/wrangler.jsonc` and is applied by `wrangler deploy`. The Worker's `scheduled` handler runs every minute to queue pending sends, resume account deletions, prune visits and enforce letter retention; without it letters would not be sent. The Durable Object migration (`v1`, `CredentialRateLimiter`) also stays in that file.
 - The script handles one secret, `MAIL_CRED_KEY`, as described. Set `TURNSTILE_SECRET` and the OAuth client secrets with `wrangler secret put`, as above, or under the Worker's Settings → Variables and Secrets; mail settings can be saved in the setup wizard instead of `RESEND_API_KEY` or `SYSTEM_SMTP_PASSWORD`. Deploys keep all of them. No token, secret or value is printed by the script or written to a tracked file.
 

@@ -115,6 +115,7 @@ export async function writeSession(
   sessionToken: string,
   account: Record<string, unknown>,
   authenticatedAt = Date.now(),
+  ttlSeconds = SESSION_TTL_SECONDS,
 ): Promise<void> {
   // For local authentication, this must be the snapshot whose factors were verified.
   if (account.disabled) throw new Error("Konto saknas eller är inaktiverat");
@@ -128,10 +129,10 @@ export async function writeSession(
   // session. The binding is stored separately and written first, so a visible
   // session always has its binding.
   await env.SESSIONS.put(`${SESSION_BINDING_PREFIX}${sessionToken}`, JSON.stringify(envelope), {
-    expirationTtl: SESSION_TTL_SECONDS,
+    expirationTtl: ttlSeconds,
   });
   await env.SESSIONS.put(`session:${sessionToken}`, envelope.accountId, {
-    expirationTtl: SESSION_TTL_SECONDS,
+    expirationTtl: ttlSeconds,
   });
 }
 
