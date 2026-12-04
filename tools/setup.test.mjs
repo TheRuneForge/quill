@@ -307,9 +307,10 @@ test("a dry run on a branch passes the failure of the build on", async () => {
   assert.equal(status, 1);
 });
 
-test("the fixed names match app/wrangler.jsonc and nothing else is hard-coded there", () => {
-  const text = readFileSync(join(root, "app/wrangler.jsonc"), "utf8");
-  const config = JSON.parse(text);
+test("the fixed names match wrangler.jsonc and nothing else is hard-coded there", () => {
+  const text = readFileSync(join(root, "wrangler.jsonc"), "utf8");
+  // Comments sit on lines of their own, so dropping those lines leaves plain JSON.
+  const config = JSON.parse(text.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n"));
   assert.equal(config.name, WORKER);
   assert.equal(config.r2_buckets[0].bucket_name, BUCKET);
   assert.equal(config.queues.producers[0].queue, QUEUE);
