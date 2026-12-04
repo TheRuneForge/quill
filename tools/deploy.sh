@@ -64,7 +64,7 @@ for arg in "$@"; do
   [ "$arg" != --dry-run ] || dry_run=1
 done
 
-[ -d app/node_modules/wrangler ] || (cd app && npm ci --no-audit --no-fund)
+[ -d app/node_modules/wrangler ] || (cd app && npm ci --ignore-scripts --no-audit --no-fund)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 node tools/render.mjs "$values" "$out/app" >/dev/null
