@@ -20,9 +20,10 @@ function deploy(args, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-test-"));
   const log = join(dir, "log");
   writeFileSync(join(dir, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  // deploy.sh runs the wrangler installed in app, unless WRANGLER names another one.
   writeFileSync(
-    join(dir, "npx"),
-    '#!/bin/sh\n{ pwd; echo "$*"; } >>"$DEPLOY_LOG"\ncp wrangler.jsonc "$DEPLOY_LOG.jsonc"\necho "${CLOUDFLARE_ACCOUNT_ID:-}" >"$DEPLOY_LOG.account"\n',
+    join(dir, "wrangler"),
+    '#!/bin/sh\n{ pwd; echo "wrangler $*"; } >>"$DEPLOY_LOG"\ncp wrangler.jsonc "$DEPLOY_LOG.jsonc"\necho "${CLOUDFLARE_ACCOUNT_ID:-}" >"$DEPLOY_LOG.account"\n',
     { mode: 0o755 },
   );
   const clean = Object.fromEntries(
@@ -31,7 +32,7 @@ function deploy(args, env = {}) {
   const result = spawnSync("sh", [join(root, "tools/deploy.sh"), ...args], {
     cwd: root,
     encoding: "utf8",
-    env: { ...clean, ...env, SKIP_DOCS: "1", PATH: `${dir}:${process.env.PATH}`, DEPLOY_LOG: log },
+    env: { ...clean, ...env, SKIP_DOCS: "1", WRANGLER: join(dir, "wrangler"), PATH: `${dir}:${process.env.PATH}`, DEPLOY_LOG: log },
   });
   const called = existsSync(log);
   const lines = called ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
@@ -65,7 +66,7 @@ test("applies migrations and deploys a filled-in temporary copy, then removes it
   assert.deepEqual(run.commands, ["wrangler d1 migrations apply DB --remote", "wrangler deploy"]);
   assert.match(run.config, /"pattern": "letters\.example\.com"/);
   assert.doesNotMatch(run.config, /__[A-Z][A-Z0-9_]*__/);
-  assert.match(run.cwd, /\/app$/, "wrangler must run in the app directory of the copy");
+  assert.ok(run.config.includes("\"name\": \"quill\""), "wrangler runs at the top of the copy, next to wrangler.jsonc");
   assert.ok(!run.cwd.startsWith(root), "the copy must live outside the repo");
   assert.ok(!existsSync(run.cwd), "the copy must be removed afterwards");
 });
