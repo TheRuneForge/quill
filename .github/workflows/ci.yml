@@ -33,7 +33,7 @@ jobs:
             'nodejs=22.22.*' \
             'npm=9.2.*'
           echo /usr/bin >> "$GITHUB_PATH"
-      - run: npm ci
+      - run: npm ci --ignore-scripts
         working-directory: app
       - run: npm run validate
         working-directory: app
