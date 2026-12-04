@@ -15,7 +15,8 @@ type Env = Parameters<typeof worker.fetch>[1] & {
 const ADMIN_BOOTSTRAP_KEY = "bootstrap:admin:complete";
 
 async function ensureAdminBootstrap(env: Env): Promise<void> {
-  const emailValue = env.ADMIN_EMAIL?.trim();
+  // ADMIN_EMAIL may list several addresses; the first one becomes the administrator account.
+  const emailValue = env.ADMIN_EMAIL?.split(",")[0]?.trim();
   const password = env.ADMIN_PASSWORD;
   if (!emailValue || !password || (await env.SESSIONS.get(ADMIN_BOOTSTRAP_KEY))) return;
 
@@ -57,14 +58,26 @@ async function ensureAdminBootstrap(env: Env): Promise<void> {
   }
 }
 
+// A bad ADMIN_EMAIL or ADMIN_PASSWORD must not take the whole site down; it is logged instead.
+let bootstrapErrorLogged = false;
+async function bootstrapAdmin(env: Env): Promise<void> {
+  try {
+    await ensureAdminBootstrap(env);
+  } catch (error) {
+    if (bootstrapErrorLogged) return;
+    bootstrapErrorLogged = true;
+    console.error("Administrator bootstrap failed:", error instanceof Error ? error.message : error);
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    await ensureAdminBootstrap(env);
+    await bootstrapAdmin(env);
     return worker.fetch(request, env, ctx);
   },
   queue: worker.queue,
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    await ensureAdminBootstrap(env);
+    await bootstrapAdmin(env);
     return worker.scheduled(event, env, ctx);
   },
 };

@@ -16,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 
+import d1
+
 DB_NAME = os.environ.get("D1_DATABASE_NAME", "quill")
 SWEDISH_EU_AREA = "Europaparlamentet (Sverige)"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -102,9 +104,11 @@ END
 WHERE party IS NOT NULL;
 
 -- Allt utanför den avsiktliga filterlistan tas bort i stället för att döljas.
+-- The political group of the MEPs (EPP, S&D ...) is kept on purpose.
 UPDATE public_contacts
 SET party = NULL
 WHERE party IS NOT NULL
+  AND area_type <> 'eu'
   AND party NOT IN ({KNOWN_PARTIES_SQL});
 
 UPDATE public_contacts SET role = NULL WHERE area_type NOT IN ('media', 'academia') AND role IS NOT NULL;
@@ -145,7 +149,15 @@ WHERE LOWER(TRIM(body)) LIKE '%nämnd'
 
 def wrangler(*args: str) -> None:
     try:
-        subprocess.run(["npx", "wrangler", *args], cwd=REPO_ROOT, check=True)
+        config = d1.wrangler_config(DB_NAME)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    try:
+        subprocess.run(
+            ["npx", "--no-install", "wrangler", *args, "--config", str(config)],
+            cwd=REPO_ROOT / "app",  # the pinned wrangler lives in app/node_modules
+            check=True,
+        )
     except FileNotFoundError:
         sys.exit("FEL: npx hittades inte. Kör jobbet på servern där Wrangler används.")
     except subprocess.CalledProcessError as exc:
@@ -175,7 +187,7 @@ def dry_run() -> None:
     print("\nPartivärden före normalisering:")
     query("SELECT party, COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL GROUP BY party ORDER BY rows DESC, party LIMIT 200;")
     print("\nPartivärden som skulle tas bort efter normalisering:")
-    query("SELECT party, COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL AND UPPER(TRIM(party)) NOT IN (" + KNOWN_PARTIES_SQL + ") GROUP BY party ORDER BY rows DESC, party LIMIT 200;")
+    query("SELECT party, COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL AND area_type <> 'eu' AND UPPER(TRIM(party)) NOT IN (" + KNOWN_PARTIES_SQL + ") GROUP BY party ORDER BY rows DESC, party LIMIT 200;")
     print("\nDRY-RUN: inga ändringar skrevs. Kör med --apply efter granskning.")
 
 
@@ -202,7 +214,7 @@ def apply() -> None:
     print("\nEfterkontroll: kvarvarande EU-områden:")
     query("SELECT area_name, COUNT(*) AS rows FROM public_contacts WHERE area_type='eu' GROUP BY area_name;")
     print("\nEfterkontroll: okända partivärden (ska vara 0):")
-    query("SELECT COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL AND party NOT IN (" + KNOWN_PARTIES_SQL + ");")
+    query("SELECT COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL AND area_type <> 'eu' AND party NOT IN (" + KNOWN_PARTIES_SQL + ");")
     print("\nEfterkontroll: kvarvarande partivärden:")
     query("SELECT party, COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL GROUP BY party ORDER BY rows DESC, party;")
 

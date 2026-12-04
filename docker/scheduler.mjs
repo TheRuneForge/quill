@@ -1,6 +1,6 @@
 // `wrangler dev` does not fire cron triggers by itself. This calls the
 // Worker's scheduled handler once a minute, like the production cron
-// "* * * * *" (it re-queues pending sends and promotes ADMIN_EMAIL).
+// "* * * * *" (it re-queues pending sends and runs the first-administrator bootstrap).
 // The port only ever selects a loopback port; reject anything but a plain
 // port number so the environment cannot steer the request elsewhere.
 const rawPort = process.env.PORT || "8787";

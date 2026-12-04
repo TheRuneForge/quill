@@ -85,8 +85,9 @@ export async function processAttachments(
     // objects stay discoverable for a later cleanup. Never delete earlier
     // attachments belonging to this letter.
     if (cleanupComplete && storedKeys.length) {
-      for (let offset = 0; offset < storedKeys.length; offset += 100) {
-        const batchKeys = storedKeys.slice(offset, offset + 100);
+      // D1 allows 100 bound parameters per statement: the letter id and up to 99 keys.
+      for (let offset = 0; offset < storedKeys.length; offset += 99) {
+        const batchKeys = storedKeys.slice(offset, offset + 99);
         const placeholders = batchKeys.map(() => "?").join(", ");
         try {
           await env.DB.prepare(

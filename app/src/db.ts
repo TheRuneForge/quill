@@ -30,8 +30,6 @@ export interface Env {
   RATE_LIMITER: DurableObjectNamespace;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
-  CF_ACCESS_TEAM_DOMAIN?: string;
-  CF_ACCESS_AUD?: string;
   ADMIN_EMAIL?: string;
 }
 
@@ -48,9 +46,11 @@ export async function deleteAccount(env: Env, accountId: string): Promise<void> 
     .first<{ is_admin: number }>();
   if (target?.is_admin) {
     const row = await env.DB.prepare(
-      "SELECT COUNT(*) as n FROM accounts WHERE is_admin = 1",
-    ).first<{ n: number }>();
-    if ((row?.n ?? 0) <= 1)
+      "SELECT COUNT(*) as n FROM accounts WHERE is_admin = 1 AND deletion_requested_at IS NULL AND disabled = 0 AND id <> ?",
+    )
+      .bind(accountId)
+      .first<{ n: number }>();
+    if ((row?.n ?? 0) < 1)
       throw new Error("Kan inte radera det sista admin-kontot — utse en annan administratör först");
   }
   // Durable deletion state first: from here the account cannot log in or send,
@@ -216,11 +216,12 @@ export async function searchPublicContactsInAreas(
   areaNames: string[],
   query: string,
 ): Promise<PublicContactSearchHit[]> {
-  let sql = `SELECT email, MAX(name) as name, GROUP_CONCAT(COALESCE(NULLIF(TRIM(role), ''), '') || CHAR(31) || area_name || CHAR(31) || COALESCE(party, ''), CHAR(30)) as affiliations FROM public_contacts WHERE name LIKE ? AND email IS NOT NULL AND email != ''`;
-  const params: unknown[] = [`%${query}%`];
+  let sql = `SELECT email, MAX(name) as name, GROUP_CONCAT(COALESCE(NULLIF(TRIM(role), ''), '') || CHAR(31) || area_name || CHAR(31) || COALESCE(party, ''), CHAR(30)) as affiliations FROM public_contacts WHERE name LIKE ? ESCAPE '\\' AND email IS NOT NULL AND email != ''`;
+  const params: unknown[] = [`%${query.replace(/[\\%_]/g, "\\$&")}%`];
   if (areaNames.length) {
-    sql += ` AND area_name IN (${areaNames.map(() => "?").join(",")})`;
-    params.push(...areaNames);
+    // One JSON parameter, because D1 allows at most 100 bound parameters per statement.
+    sql += ` AND area_name IN (SELECT value FROM json_each(?))`;
+    params.push(JSON.stringify(areaNames));
   }
   sql += ` GROUP BY email ORDER BY name LIMIT 50`;
   const { results } = await db

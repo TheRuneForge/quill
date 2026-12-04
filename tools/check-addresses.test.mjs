@@ -20,6 +20,20 @@ for (const [text, expected] of [
   ["scope@file.mjs", 0],
   ["user@example.com", 0],
   [["owner/repo", "v1.2.com"].join("@"), 1],
+  [["mailto:name", "real-domain.com"].join("@"), 1],
+  [["Email:name", "real-domain.com"].join("@"), 1],
+  [["https://user:secret", "host.example.com/path"].join("@"), 0],
+  [["https://user:pa$wo", "host.example.com/path"].join("@"), 0],
+  [["postgres://user:pa=ss", "db.example.com"].join("@"), 0],
+  [["postgres://user:p?s#w&d", "db.example.com"].join("@"), 0],
+  [["http://localhost:3000,jane", "realcompany.com"].join("@"), 1],
+  [["http://host:8080&mail=jane", "realcompany.com"].join("@"), 1],
+  [["DATABASE_URL=postgres://user:pw", "db.example.com/x"].join("@"), 0],
+  [["[a](https://user:pw", "host.example.com)"].join("@"), 0],
+  [["http://localhost:3000?mail=jane", "realcompany.com"].join("@"), 1],
+  [["//internal:note real.person", "gmail.com"].join("@"), 1],
+  [["{\"u\":\"https://a.example/x\",\"m\":\"person", "real-domain.se\"}"].join("@"), 1],
+  [["redis://:secret", "host.example.com:6379"].join("@"), 0],
 ]) {
   test(`address check: ${text}`, () => {
     const cwd = mkdtempSync(join(tmpdir(), "quill-addresses-"));

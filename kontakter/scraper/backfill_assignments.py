@@ -33,10 +33,10 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
+import d1
 import sources
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WRANGLER_CONFIG = REPO_ROOT / "wrangler.jsonc"
 D1_NAME = os.environ.get("D1_DATABASE_NAME", "quill")
 CACHE_PATH = Path("/tmp/quill-assignments-backfill.json")
 BATCH_PEOPLE = 200
@@ -151,16 +151,20 @@ def bodies(page_html: str) -> list[str]:
 
 
 def wrangler_args() -> list[str]:
+    try:
+        config = d1.wrangler_config(D1_NAME)
+    except ValueError as exc:
+        sys.exit(str(exc))
     return [
-        "npx", "wrangler", "d1", "execute", D1_NAME,
-        "--remote", "--config", str(WRANGLER_CONFIG),
+        "npx", "--no-install", "wrangler", "d1", "execute", D1_NAME,
+        "--remote", "--config", str(config),
     ]
 
 
 def wrangler_json(sql: str) -> object:
     proc = subprocess.run(
         wrangler_args() + ["--command", sql, "--json"],
-        cwd=REPO_ROOT,
+        cwd=REPO_ROOT / "app",  # the pinned wrangler lives in app/node_modules
         text=True,
         capture_output=True,
     )
@@ -285,7 +289,7 @@ def write_batch(batch: list[tuple[str, tuple[str, set[str]]]], now_ms: int, numb
         )
         proc = subprocess.run(
             wrangler_args() + ["--file", str(tmp_path), "--yes"],
-            cwd=REPO_ROOT,
+            cwd=REPO_ROOT / "app",  # the pinned wrangler lives in app/node_modules
         )
         if proc.returncode != 0:
             sys.exit(

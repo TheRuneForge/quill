@@ -1,3 +1,5 @@
+import json
+import pytest
 from pathlib import Path
 import importlib.util
 import sys
@@ -83,3 +85,20 @@ def test_d1_client_rejects_path_and_url_delimiters_in_identifiers(monkeypatch):
     monkeypatch.setenv("D1_DATABASE_UUID", "11111111-1111-1111-1111-111111111111?x=1")
     with pytest.raises(ValueError, match="D1_DATABASE_UUID"):
         d1.D1Client(session=DummySession())
+
+
+def test_wrangler_config_carries_the_real_database_id(monkeypatch):
+    monkeypatch.delenv("D1_DATABASE_UUID", raising=False)
+    monkeypatch.setenv("D1_DATABASE_ID", "12345678-1234-1234-1234-123456789abc")
+    path = d1.wrangler_config("quill")
+    config = json.loads(path.read_text(encoding="utf-8"))
+    assert config["d1_databases"] == [
+        {
+            "binding": "DB",
+            "database_name": "quill",
+            "database_id": "12345678-1234-1234-1234-123456789abc",
+        }
+    ]
+    monkeypatch.setenv("D1_DATABASE_ID", "__D1_DATABASE_ID__")
+    with pytest.raises(ValueError):
+        d1.wrangler_config("quill")
