@@ -35,7 +35,7 @@ The two Cloudflare ways use the same values. They are listed in `cloudflare.exam
 | `PUBLIC_HOST` | The host name the app is served on, for example `letters.example.com`. The domain must be in your Cloudflare account. |
 | `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Name and ID of your D1 database. With Workers Builds only the name is used (default `quill`) and the ID is found by `tools/setup.mjs`. |
 | `KV_SESSIONS_ID` | ID of the KV namespace that holds the sessions. With Workers Builds it is found by the title `quill-SESSIONS`. |
-| `ADMIN_EMAIL`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Optional. Found and set by `tools/setup.mjs` when empty: the address allowed to claim the first administrator account (the account's Super Administrator; several addresses separated by commas), the Zero Trust team domain and the Access application's AUD. A value you set yourself is kept. |
+| `ADMIN_EMAIL` | Optional. Found and set by `tools/setup.mjs` when empty: the address allowed to claim the first administrator account (the account's Super Administrator; several addresses separated by commas). A value you set yourself is kept. |
 | `TURNSTILE_SITE_KEY` | Site key of a Turnstile widget. |
 | `TURNSTILE_HOSTNAMES` | The host names the widget is allowed on, comma separated; normally the same as `PUBLIC_HOST`. |
 | `SYSTEM_FROM_ADDRESS` | The sender of verification and password mails. |

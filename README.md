@@ -35,7 +35,7 @@ De två Cloudflare-sätten använder samma värden. De står i `cloudflare.examp
 | `PUBLIC_HOST` | Värdnamnet som appen körs på, till exempel `letters.example.com`. Domänen måste finnas i ditt Cloudflare-konto. |
 | `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Namn och ID för din D1-databas. Med Workers Builds används bara namnet (standard `quill`); ID:t hittas av `tools/setup.mjs`. |
 | `KV_SESSIONS_ID` | ID för KV-namnrymden som håller sessionerna. Med Workers Builds hittas den på titeln `quill-SESSIONS`. |
-| `ADMIN_EMAIL`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Valfritt. Hittas och sätts av `tools/setup.mjs` när de är tomma: adressen som får ta det första administratörskontot (kontots Super Administrator; flera adresser åtskilda med komma), Zero Trust-teamets domän och Access-applikationens AUD. Ett värde du själv anger behålls. |
+| `ADMIN_EMAIL` | Valfritt. Hittas och sätts av `tools/setup.mjs` när de är tomma: adressen som får ta det första administratörskontot (kontots Super Administrator; flera adresser åtskilda med komma). Ett värde du själv anger behålls. |
 | `TURNSTILE_SITE_KEY` | Webbplatsnyckeln för en Turnstile-widget. |
 | `TURNSTILE_HOSTNAMES` | Värdnamnen som widgeten får användas på, åtskilda med komma; normalt samma som `PUBLIC_HOST`. |
 | `SYSTEM_FROM_ADDRESS` | Avsändaren för bekräftelse- och lösenordsmejl. |
