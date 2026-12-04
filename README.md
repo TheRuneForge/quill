@@ -35,6 +35,7 @@ De två Cloudflare-sätten använder samma värden. De står i `cloudflare.examp
 | `PUBLIC_HOST` | Värdnamnet som appen körs på, till exempel `letters.example.com`. Domänen måste finnas i ditt Cloudflare-konto. |
 | `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Namn och ID för din D1-databas. Med Workers Builds används bara namnet (standard `quill`); ID:t hittas av `tools/setup.mjs`. |
 | `KV_SESSIONS_ID` | ID för KV-namnrymden som håller sessionerna. Med Workers Builds hittas den på titeln `quill-SESSIONS`. |
+| `ADMIN_EMAIL`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Valfritt. Hittas och sätts av `tools/setup.mjs` när de är tomma: adressen som får ta det första administratörskontot (kontots Super Administrator; flera adresser åtskilda med komma), Zero Trust-teamets domän och Access-applikationens AUD. Ett värde du själv anger behålls. |
 | `TURNSTILE_SITE_KEY` | Webbplatsnyckeln för en Turnstile-widget. |
 | `TURNSTILE_HOSTNAMES` | Värdnamnen som widgeten får användas på, åtskilda med komma; normalt samma som `PUBLIC_HOST`. |
 | `SYSTEM_FROM_ADDRESS` | Avsändaren för bekräftelse- och lösenordsmejl. |
@@ -116,7 +117,7 @@ Kör det sista kommandot igen när du vill driftsätta en nyare version. `tools/
 
 Cloudflare driftsätter själv vid varje push till `main`; det finns inget deploy-arbetsflöde i GitHub Actions. Skapa en Worker med namnet `quill` från ditt repo i Cloudflares kontrollpanel (Workers & Pages → Create → Import a repository), rotkatalog `/`. Ange sedan under Settings → Builds:
 
-- Build command: `npm ci --prefix app && npm test --prefix app`
+- Build command: `npm ci --ignore-scripts --prefix app && npm test --prefix app`
 - Deploy command: `node tools/setup.mjs`
 - Build variables: `PUBLIC_HOST` och `ADMIN_EMAIL` (båda krävs för installationsguiden) och de andra namnen från tabellen ovan som du använder: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. Lägg till `NODE_VERSION` = `26` så att testerna körs på samma Node-version som CI. Inget av värdena är hemligt.
 - API token: välj en egen **användartoken** (My Profile → API Tokens; kontoägda tokens fungerar inte med Workers Builds) under Settings → Builds → API token, med Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit och, för den egna domänen, Workers Routes: Edit (zon). Den token som Cloudflare skapar själv saknar D1 och Queues, så bygget stannar vid första resursen.
@@ -132,6 +133,10 @@ Det Deploy command gör (`tools/setup.mjs`; Workers Builds ger token som `CLOUDF
 5. Gör efter driftsättningen att Workers Builds-kommandona stämmer med den här sidan (build-kommandot, och `node tools/setup.mjs` som deploy-kommando för produktion och för previews) och ändrar bara det som skiljer sig. Saknad behörighet ger bara ett meddelande. Om previews är på förblir ditt val; skriptet säger till när de är av.
 6. Skapar Worker-hemligheten `MAIL_CRED_KEY` (32 slumpbytes) om den saknas. En befintlig nyckel ersätts eller skrivs aldrig ut.
 
+4. Förbereder första administratören innan något driftsätts: tar adressen från kontots Super Administrator (inte från inbjudna medlemmar med begränsade roller), hämtar Zero Trust-teamets domän och återanvänder Access-applikationen "Quill admin" för `PUBLIC_HOST/admin`, `/admin/*` och `/api/admin/*`, eller skapar den om den saknas. Värdena går som `ADMIN_EMAIL`, `CF_ACCESS_TEAM_DOMAIN` och `CF_ACCESS_AUD` med till steg 3. Saknar token behörighet (Account Settings: Read, Access: Apps and Policies: Edit) eller finns ingen Super Administrator hoppas steget över med ett meddelande, och driftsättningen fortsätter.
+
+Första administratören: öppna `https://PUBLIC_HOST/admin`. Access ber dig logga in med ditt Cloudflare-konto. Workern kontrollerar själv Access-intygets signatur, utfärdare, mottagare och giltighetstid, och loggar bara in en adress som står i `ADMIN_EMAIL`; administratörskontot skapas vid första besöket, utan lösenord. Sessionen gäller i 24 timmar, som Access-sessionen. Finns redan ett vanligt konto med adressen och ingen administratör finns än, tas det bort med all sin data, eftersom den som registrerade det kanske aldrig ägde adressen och kan ha kopplat egna inloggningar, API-nycklar eller e-postuppgifter till det; därefter skapas administratörskontot. Finns redan en administratör rörs kontot inte, och du får granska det själv. Ett befintligt administratörskonto behåller sitt lösenord.
+
 Om Workern redan är driftsatt jämför skriptet databasen och namnrymden det hittade med dem Workern är bunden till, och stannar utan att skapa något om de skiljer sig. En installation vars resurser har andra namn sätter byggvariablerna `D1_DATABASE_ID` och `KV_SESSIONS_ID` en gång; de slås då upp på ID och måste finnas.
 
 Kontrollera vad som skulle hända utan att ändra något, från din dator:
@@ -142,7 +147,7 @@ CLOUDFLARE_API_TOKEN=... PUBLIC_HOST=letters.example.com node tools/setup.mjs --
 
 Val som är bra att känna till:
 
-- Inga inställningar sparas i KV. Byggvariablerna ligger kvar i Workers Builds mellan byggen, och de enda upptäckta värdena (ID:na) slås upp på nytt varje gång, så ett bygge är aldrig beroende av sparat tillstånd.
+- Inga inställningar sparas i KV. Byggvariablerna ligger kvar i Workers Builds mellan byggen, och de upptäckta värdena (ID:na, administratörsadressen och Access-applikationen) slås upp på nytt varje gång; en befintlig Access-applikation återanvänds och ändras aldrig, så ett bygge är aldrig beroende av sparat tillstånd.
 - Cron-triggern `* * * * *` ligger kvar i `app/wrangler.jsonc` och tillämpas av `wrangler deploy`. Workerns `scheduled`-hanterare körs varje minut för att köa väntande utskick, återuppta kontoborttagningar, rensa besök och tillämpa gallring av brev; utan den skickas inga brev. Durable Object-migreringen (`v1`, `CredentialRateLimiter`) ligger också kvar i den filen.
 - Skriptet hanterar en hemlighet, `MAIL_CRED_KEY`, som beskrivet. Sätt `TURNSTILE_SECRET` och OAuth-klienthemligheterna med `wrangler secret put`, som ovan, eller under Workerns Settings → Variables and Secrets; e-postinställningar kan sparas i installationsguiden i stället för `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD`. Driftsättningar behåller alla. Skriptet skriver aldrig ut någon token, hemlighet eller värde och skriver inget till en spårad fil.
 
