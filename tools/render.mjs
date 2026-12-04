@@ -12,7 +12,7 @@
 // optional overlay directory are copied on top (e.g. your own images). Routes
 // whose pattern ends up empty, and Secrets Store bindings whose store id ends
 // up empty, are dropped from wrangler.jsonc. Deploy with
-//   npx wrangler deploy --cwd <out-dir>   (quill: --cwd <out-dir>/app)
+//   app/node_modules/.bin/wrangler deploy   (run inside <out-dir>)
 // or use tools/deploy.sh, which renders and deploys in one step.
 import { execFileSync } from "node:child_process";
 import {
