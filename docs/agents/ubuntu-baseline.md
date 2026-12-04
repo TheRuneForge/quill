@@ -28,15 +28,15 @@ Versions were read from the Ubuntu archive indexes (`dists/resolute`, `dists/res
 
 | Package | Pin | Release version | Component | Newest in updates | Installed by |
 |---|---|---|---|---|---|
-| `nodejs` | `22.22.*` | `22.22.1+dfsg+~cs22.19.15-1ubuntu1` | universe | none | `ci.yml`, `pages.yml`, `Dockerfile` |
-| `npm` | `9.2.*` | `9.2.0~ds3-1` | universe | none | `ci.yml`, `Dockerfile` |
-| `python3` | `3.14.*` | `3.14.3-0ubuntu2` | main | none | `ci.yml`, `pages.yml` |
-| `python3.14` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `python3.14-minimal` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `libpython3.14-minimal` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `libpython3.14-stdlib` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
-| `python3-venv` | `3.14.*` | `3.14.3-0ubuntu2` | universe | none | `ci.yml`, `pages.yml` |
-| `python3.14-venv` | `3.14.*` | `3.14.4-1` | universe | `3.14.4-1ubuntu0.2` | `ci.yml`, `pages.yml` |
+| `nodejs` | `22.22.*` | `22.22.1+dfsg+~cs22.19.15-1ubuntu1` | universe | none | `ci.yml`, `pr-ci.yml`, `pages.yml`, `Dockerfile` |
+| `npm` | `9.2.*` | `9.2.0~ds3-1` | universe | none | `ci.yml`, `pr-ci.yml`, `Dockerfile` |
+| `python3` | `3.14.*` | `3.14.3-0ubuntu2` | main | none | `ci.yml`, `pr-ci.yml`, `pages.yml` |
+| `python3.14` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pr-ci.yml`, `pages.yml` |
+| `python3.14-minimal` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pr-ci.yml`, `pages.yml` |
+| `libpython3.14-minimal` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pr-ci.yml`, `pages.yml` |
+| `libpython3.14-stdlib` | `3.14.*` | `3.14.4-1` | main | `3.14.4-1ubuntu0.2` | `ci.yml`, `pr-ci.yml`, `pages.yml` |
+| `python3-venv` | `3.14.*` | `3.14.3-0ubuntu2` | universe | none | `ci.yml`, `pr-ci.yml`, `pages.yml` |
+| `python3.14-venv` | `3.14.*` | `3.14.4-1` | universe | `3.14.4-1ubuntu0.2` | `ci.yml`, `pr-ci.yml`, `pages.yml` |
 
 The pin matches the major and minor version of the "Release version" column; apt picks the newest version that matches. The part after the last hyphen is the Ubuntu revision. Updates in `-updates` and `-security` change that part: for these packages in 24.04, over two and a half years, only the revision changed (`python3.12` 3.12.3-1 to 3.12.3-1ubuntu0.17, `rustc` 1.75.0 revision 7 to 7.4), and in 26.04 so far `python3.14` went from 3.14.4-1 to 3.14.4-1ubuntu0.2. The part before the hyphen is the upstream version, and for these packages it has not changed. That is what has been observed, not a promise: other packages do get new upstream versions in updates (OpenJDK 21.0.3 to 21.0.13.1 in 24.04, `golang-1.26-go` 1.26.0 to 1.26.8 in 26.04).
 
