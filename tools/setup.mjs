@@ -18,7 +18,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const WORKER = "quill";
-// Fixed names, the same as in app/wrangler.jsonc. They are conventions of this
+// Fixed names, the same as in wrangler.jsonc. They are conventions of this
 // app, not account-specific values: the script reuses them when they exist and
 // creates them when they do not.
 export const BUCKET = "quill-attachments";
@@ -35,9 +35,6 @@ const TEAM_DOMAIN = /^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/i;
 // The Workers Builds commands (Settings -> Builds); the docs must show these.
 export const BUILD_COMMAND = "npm ci --ignore-scripts --prefix app && npm test --prefix app";
 export const DEPLOY_COMMAND = "node tools/setup.mjs";
-// The Access application that protects the admin pages, and the paths it covers.
-export const ACCESS_APP = "Quill admin";
-export const ADMIN_PATHS = ["/admin", "/admin/*", "/api/admin/*"];
 
 const API = "https://api.cloudflare.com/client/v4";
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -91,11 +88,11 @@ async function listAll(api, segments, query = {}, pick = (result) => result, pag
 const clean = (env, name) => (env[name] ?? "").trim();
 
 // Checks every input before anything is sent.
-// The values that tools/render.mjs writes into app/wrangler.jsonc, trimmed. A
+// The values that tools/render.mjs writes into wrangler.jsonc, trimmed. A
 // quote, backslash, newline or other control character would break the JSON
 // (or end a string early), so such a value is rejected rather than rendered.
 export function renderedValues(env) {
-  const config = readFileSync(resolve(fileURLToPath(import.meta.url), "../../app/wrangler.jsonc"), "utf8");
+  const config = readFileSync(resolve(fileURLToPath(import.meta.url), "../../wrangler.jsonc"), "utf8");
   const values = new Map();
   for (const [, name] of config.matchAll(/__([A-Z][A-Z0-9_]*)__/g)) {
     const value = clean(env, name);
