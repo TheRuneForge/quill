@@ -117,7 +117,7 @@ Kör det sista kommandot igen när du vill driftsätta en nyare version. `tools/
 
 Cloudflare driftsätter själv vid varje push till `main`; det finns inget deploy-arbetsflöde i GitHub Actions. Skapa en Worker med namnet `quill` från ditt repo i Cloudflares kontrollpanel (Workers & Pages → Create → Import a repository), rotkatalog `/`. Ange sedan under Settings → Builds:
 
-- Build command: `npm ci --prefix app && npm test --prefix app`
+- Build command: `npm ci --ignore-scripts --prefix app && npm test --prefix app`
 - Deploy command: `node tools/setup.mjs`
 - Build variables: `PUBLIC_HOST` och `ADMIN_EMAIL` (båda krävs för installationsguiden) och de andra namnen från tabellen ovan som du använder: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. Lägg till `NODE_VERSION` = `26` så att testerna körs på samma Node-version som CI. Inget av värdena är hemligt.
 - API token: välj en egen **användartoken** (My Profile → API Tokens; kontoägda tokens fungerar inte med Workers Builds) under Settings → Builds → API token, med Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit och, för den egna domänen, Workers Routes: Edit (zon). Den token som Cloudflare skapar själv saknar D1 och Queues, så bygget stannar vid första resursen.
