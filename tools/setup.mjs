@@ -35,7 +35,6 @@ const TEAM_DOMAIN = /^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/i;
 // The Workers Builds commands (Settings -> Builds); the docs must show these.
 export const BUILD_COMMAND = "npm ci --prefix app && npm test --prefix app";
 export const DEPLOY_COMMAND = "node tools/setup.mjs";
-// The Access application that protects the admin pages, and the paths it covers.
 
 const API = "https://api.cloudflare.com/client/v4";
 const HEX32 = /^[0-9a-f]{32}$/;
