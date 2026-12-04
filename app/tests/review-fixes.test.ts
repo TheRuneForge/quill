@@ -64,7 +64,7 @@ test("OAuth login state is bound to the browser and mail callback to the session
 });
 
 test("queue retries match the transient attempt limit", () => {
-  assert.match(read("../wrangler.jsonc"), /"max_retries": 5/);
+  assert.match(read("../../wrangler.jsonc"), /"max_retries": 5/);
   assert.match(read("../../docker/wrangler.template.jsonc"), /"max_retries": 5/);
 });
 
