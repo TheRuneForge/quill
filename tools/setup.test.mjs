@@ -522,3 +522,11 @@ test("an existing Access application that does not cover the current host is not
   assert.ok(!r.deployed[0].ACCESS_AUD);
   assert.match(r.out, /does not cover letters\.example\.com\/setup/);
 });
+
+test("the root package only installs the app's packages on a branch other than main", () => {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.equal(pkg.private, true);
+  assert.deepEqual(Object.keys(pkg.scripts), ["postinstall"]);
+  assert.match(pkg.scripts.postinstall, /WORKERS_CI_BRANCH!=='main'/);
+  assert.match(pkg.scripts.postinstall, /'ci','--ignore-scripts','--prefix','app'/);
+});
