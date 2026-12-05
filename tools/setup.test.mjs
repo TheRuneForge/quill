@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ACCESS_APP, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, MAIL_KEY, PRODUCTION_BRANCH, QUEUE, WORKER, createClient, main } from "./setup.mjs";
+import { ACCESS_APP, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, MAIL_KEY, QUEUE, WORKER, createClient, destinationCovers, main } from "./setup.mjs";
 
 const root = join(import.meta.dirname, "..");
 const TOKEN = "tok_" + "a1B2c3D4".repeat(5);
@@ -59,7 +59,11 @@ function cloudflare(state = {}) {
       return s.bindings ? reply({ bindings: s.bindings }) : reply(null, 404, [{ code: 10007, message: "not found" }]);
     }
     if (path.endsWith("/workers/scripts")) return reply(paged(s.scripts ?? []));
-    if (path.endsWith("/previews")) return reply(s.previews ?? []);
+    if (path.endsWith("/previews")) return reply((s.previews ?? []).map(({ settings, ...rest }) => rest));
+    if (/\/previews\/[^/]+$/.test(path) && method === "GET") {
+      const preview = (s.previews ?? []).find((p) => path.endsWith(`/${p.preview_id}`));
+      return preview ? reply(preview) : reply(null, 404, [{ code: 1, message: "not found" }]);
+    }
     if (path.includes("/previews/") && method === "PATCH") {
       const preview = (s.previews ?? []).find((p) => path.endsWith(`/${p.preview_id}`));
       preview.settings = { ...preview.settings, ...JSON.parse(init.body).settings };
@@ -521,26 +525,57 @@ test("existing previews are brought in line too", async () => {
   assert.equal(changed.status, 0);
 });
 
-test("an existing Access application gets the missing paths added and is then reused", async () => {
-  const policies = [{ id: "pol1", decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
-  const old = { name: ACCESS_APP, id: "app2", aud: "audtag2", policies, destinations: [{ type: "public", uri: "letters.example.com/setup" }], allowed_idps: ["idp1"], auto_redirect_to_identity: true };
-  const account = cloudflare({ team: "team.cloudflareaccess.com", apps: [old] });
-  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
-  assert.equal(r.deployed[0].ACCESS_AUD, "audtag2");
-  const put = r.writes.find((w) => w.method === "PUT" && w.path.endsWith("/access/apps/app2"));
-  const uris = JSON.parse(put.body).destinations.map((d) => d.uri);
-  assert.ok(uris.includes("letters.example.com/admin") && uris.includes("letters.example.com/setup"));
-  assert.equal(uris.length, new Set(uris).size);
-  assert.ok(!("aud" in JSON.parse(put.body)) && !("id" in JSON.parse(put.body)));
-  assert.deepEqual(JSON.parse(put.body).policies, ["pol1"]);
-  assert.deepEqual(JSON.parse(put.body).allowed_idps, ["idp1"]);
-  assert.equal(JSON.parse(put.body).auto_redirect_to_identity, true);
-  assert.match(r.out, /Added letters\.example\.com\/admin/);
+test("an Access application whose destinations cover the wizard paths by host or wildcard is reused", async () => {
+  const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  for (const uri of ["letters.example.com", "letters.example.com/*"]) {
+    const app = { name: ACCESS_APP, id: "app3", aud: "audtag3", policies, destinations: [{ type: "public", uri }] };
+    const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [app] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+    assert.equal(r.deployed[0].ACCESS_AUD, "audtag3", uri);
+  }
+  const partial = { name: ACCESS_APP, id: "app4", aud: "audtag4", policies, destinations: [{ type: "public", uri: "letters.example.com/setup*" }] };
+  const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [partial] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.ok(!r.deployed[0].ACCESS_AUD);
 });
 
-test("an Access application with a wider policy is never changed", async () => {
-  const wide = { name: ACCESS_APP, id: "app3", aud: "audtag3", policies: [{ decision: "allow", include: [{ everyone: {} }] }], destinations: [] };
-  const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [wide] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+test("destinationCovers matches by address, host or wildcard and nothing else", () => {
+  const host = "letters.example.com";
+  const uri = "letters.example.com/api/setup/*";
+  const cases = [
+    ["letters.example.com/api/setup/*", true],
+    ["Letters.Example.com", true],
+    ["letters.example.com/", true],
+    ["letters.example.com/*", true],
+    ["letters.example.com/api/*", true],
+    ["*.example.com/*", true],
+    ["letters.*.com/api/*", true],
+    ["letters.example.com/api/setup/*x", false],
+    ["letters.example.com/api/setup/*/*", false],
+    ["*letters.example.com/api/setup/*", true],
+    ["letters*letters.example.com/*", false],
+    ["letters.example.com/setup*", false],
+    ["old.example.com/*", false],
+    ["*", false],
+    ["", false],
+  ];
+  for (const [destination, expected] of cases) assert.equal(destinationCovers(destination, uri, host), expected, destination);
+  assert.equal(destinationCovers("anything", uri, ""), false);
+});
+
+test("a preview whose settings cannot be read is reported and does not stop the others", async () => {
+  const account = cloudflare({
+    scripts: [{ id: WORKER, tag: TAG }],
+    previews: [{ preview_id: "gone" }, { preview_id: "pv2", settings: { build_command: "npm run build", deploy_command: "npx wrangler preview" } }],
+    builds: { previews_enabled: true, production_settings: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND }, previews_base_config: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND } },
+  });
+  const r = await run(account);
+  assert.match(r.out, /could not read the build commands of preview gone/);
+  assert.ok(r.writes.find((w) => w.path.endsWith("/previews/pv2")));
+});
+
+test("an existing Access application that does not cover the current host is not reused", async () => {
+  const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  const old = { name: ACCESS_APP, id: "app2", aud: "audtag2", policies, destinations: [{ type: "public", uri: "old.example.com/setup" }] };
+  const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [old] }), env({ ADMIN_EMAIL: "admin@example.com" }));
   assert.ok(!r.deployed[0].ACCESS_AUD);
   assert.ok(!r.writes.some((w) => w.path.includes("/access/apps/")));
 });
