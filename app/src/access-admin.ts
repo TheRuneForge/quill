@@ -26,6 +26,16 @@ export const ACCESS_SESSION_SECONDS = 24 * 60 * 60;
 export interface AccessAuthEnv {
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
+  /** The names `tools/setup.mjs` writes; accepted as an alias. */
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+}
+
+function accessSettings(env: AccessAuthEnv): { team: string; aud: string } {
+  return {
+    team: (env.CF_ACCESS_TEAM_DOMAIN || env.ACCESS_TEAM_DOMAIN || "").trim(),
+    aud: (env.CF_ACCESS_AUD || env.ACCESS_AUD || "").trim(),
+  };
 }
 
 interface AccessJwk extends JsonWebKey {
@@ -47,10 +57,8 @@ export function resetAccessCertCacheForTests(): void {
 }
 
 export function accessConfigured(env: AccessAuthEnv): boolean {
-  return (
-    TEAM_DOMAIN_PATTERN.test(env.CF_ACCESS_TEAM_DOMAIN?.trim() ?? "") &&
-    AUD_PATTERN.test(env.CF_ACCESS_AUD?.trim() ?? "")
-  );
+  const { team, aud } = accessSettings(env);
+  return TEAM_DOMAIN_PATTERN.test(team) && AUD_PATTERN.test(aud);
 }
 
 /** The verified, lower-cased e-mail of the Access assertion, or null. */
@@ -60,8 +68,7 @@ export async function verifiedAccessEmail(
   now = Date.now(),
 ): Promise<string | null> {
   if (!accessConfigured(env)) return null;
-  const team = env.CF_ACCESS_TEAM_DOMAIN!.trim();
-  const aud = env.CF_ACCESS_AUD!.trim();
+  const { team, aud } = accessSettings(env);
 
   const token = request.headers.get(ASSERTION_HEADER);
   if (!token || token.length > 8_192) return null;
