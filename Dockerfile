@@ -10,7 +10,7 @@ FROM ubuntu:latest@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates 'nodejs=22.22.*' 'npm=9.2.*' && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/app/app
 COPY app/package.json app/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 WORKDIR /opt/app
 COPY . .
 RUN mkdir -p /data && chown ubuntu:ubuntu /data /srv
