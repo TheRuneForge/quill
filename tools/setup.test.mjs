@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ACCESS_APP, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, MAIL_KEY, QUEUE, WORKER, createClient, main } from "./setup.mjs";
+import { ACCESS_APP, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, MAIL_KEY, QUEUE, WORKER, createClient, destinationCovers, main } from "./setup.mjs";
 
 const root = join(import.meta.dirname, "..");
 const TOKEN = "tok_" + "a1B2c3D4".repeat(5);
@@ -59,7 +59,11 @@ function cloudflare(state = {}) {
       return s.bindings ? reply({ bindings: s.bindings }) : reply(null, 404, [{ code: 10007, message: "not found" }]);
     }
     if (path.endsWith("/workers/scripts")) return reply(paged(s.scripts ?? []));
-    if (path.endsWith("/previews")) return reply(s.previews ?? []);
+    if (path.endsWith("/previews")) return reply((s.previews ?? []).map(({ settings, ...rest }) => rest));
+    if (/\/previews\/[^/]+$/.test(path) && method === "GET") {
+      const preview = (s.previews ?? []).find((p) => path.endsWith(`/${p.preview_id}`));
+      return preview ? reply(preview) : reply(null, 404, [{ code: 1, message: "not found" }]);
+    }
     if (path.includes("/previews/") && method === "PATCH") {
       const preview = (s.previews ?? []).find((p) => path.endsWith(`/${p.preview_id}`));
       preview.settings = { ...preview.settings, ...JSON.parse(init.body).settings };
@@ -307,9 +311,10 @@ test("a dry run on a branch passes the failure of the build on", async () => {
   assert.equal(status, 1);
 });
 
-test("the fixed names match app/wrangler.jsonc and nothing else is hard-coded there", () => {
-  const text = readFileSync(join(root, "app/wrangler.jsonc"), "utf8");
-  const config = JSON.parse(text);
+test("the fixed names match wrangler.jsonc and nothing else is hard-coded there", () => {
+  const text = readFileSync(join(root, "wrangler.jsonc"), "utf8");
+  // Comments sit on lines of their own, so dropping those lines leaves plain JSON.
+  const config = JSON.parse(text.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n"));
   assert.equal(config.name, WORKER);
   assert.equal(config.r2_buckets[0].bucket_name, BUCKET);
   assert.equal(config.queues.producers[0].queue, QUEUE);
@@ -514,10 +519,65 @@ test("existing previews are brought in line too", async () => {
   assert.equal(changed.status, 0);
 });
 
+test("an Access application whose destinations cover the wizard paths by host or wildcard is reused", async () => {
+  const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  for (const uri of ["letters.example.com", "letters.example.com/*"]) {
+    const app = { name: ACCESS_APP, id: "app3", aud: "audtag3", policies, destinations: [{ type: "public", uri }] };
+    const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [app] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+    assert.equal(r.deployed[0].ACCESS_AUD, "audtag3", uri);
+  }
+  const partial = { name: ACCESS_APP, id: "app4", aud: "audtag4", policies, destinations: [{ type: "public", uri: "letters.example.com/setup*" }] };
+  const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [partial] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.ok(!r.deployed[0].ACCESS_AUD);
+});
+
+test("destinationCovers matches by address, host or wildcard and nothing else", () => {
+  const host = "letters.example.com";
+  const uri = "letters.example.com/api/setup/*";
+  const cases = [
+    ["letters.example.com/api/setup/*", true],
+    ["Letters.Example.com", true],
+    ["letters.example.com/", true],
+    ["letters.example.com/*", true],
+    ["letters.example.com/api/*", true],
+    ["*.example.com/*", true],
+    ["letters.*.com/api/*", true],
+    ["letters.example.com/api/setup/*x", false],
+    ["letters.example.com/api/setup/*/*", false],
+    ["*letters.example.com/api/setup/*", true],
+    ["letters*letters.example.com/*", false],
+    ["letters.example.com/setup*", false],
+    ["old.example.com/*", false],
+    ["*", false],
+    ["", false],
+  ];
+  for (const [destination, expected] of cases) assert.equal(destinationCovers(destination, uri, host), expected, destination);
+  assert.equal(destinationCovers("anything", uri, ""), false);
+});
+
+test("a preview whose settings cannot be read is reported and does not stop the others", async () => {
+  const account = cloudflare({
+    scripts: [{ id: WORKER, tag: TAG }],
+    previews: [{ preview_id: "gone" }, { preview_id: "pv2", settings: { build_command: "npm run build", deploy_command: "npx wrangler preview" } }],
+    builds: { previews_enabled: true, production_settings: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND }, previews_base_config: { build_command: BUILD_COMMAND, deploy_command: DEPLOY_COMMAND } },
+  });
+  const r = await run(account);
+  assert.match(r.out, /could not read the build commands of preview gone/);
+  assert.ok(r.writes.find((w) => w.path.endsWith("/previews/pv2")));
+});
+
 test("an existing Access application that does not cover the current host is not reused", async () => {
   const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
   const old = { name: ACCESS_APP, id: "app2", aud: "audtag2", policies, destinations: [{ type: "public", uri: "old.example.com/setup" }] };
   const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [old] }), env({ ADMIN_EMAIL: "admin@example.com" }));
   assert.ok(!r.deployed[0].ACCESS_AUD);
   assert.match(r.out, /does not cover letters\.example\.com\/setup/);
+});
+
+test("the root package only installs the app's packages on a branch other than main", () => {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.equal(pkg.private, true);
+  assert.deepEqual(Object.keys(pkg.scripts), ["postinstall"]);
+  assert.match(pkg.scripts.postinstall, /WORKERS_CI_BRANCH!=='main'/);
+  assert.match(pkg.scripts.postinstall, /'ci','--ignore-scripts','--prefix','app'/);
 });
