@@ -376,8 +376,24 @@ export function destinationCovers(destination, uri, host) {
   if (!pattern || !bare || pattern === "*") return false;
   if (pattern === wanted || pattern === bare) return true;
   if (!pattern.includes("*")) return false;
-  const source = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
-  return new RegExp(`^${source}$`).test(wanted);
+  return wildcardMatches(pattern, wanted);
+}
+
+// "*" matches any run of characters; everything else must match exactly. No regular
+// expression is built from the pattern: the pieces between the stars are found in order.
+function wildcardMatches(pattern, text) {
+  const parts = pattern.split("*");
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  if (text.length < first.length + last.length || !text.startsWith(first) || !text.endsWith(last)) return false;
+  let at = first.length;
+  const end = text.length - last.length;
+  for (const part of parts.slice(1, -1)) {
+    const found = text.indexOf(part, at);
+    if (found === -1 || found + part.length > end) return false;
+    at = found + part.length;
+  }
+  return true;
 }
 
 // Keeps the Workers Builds commands the way this repository needs them: the same
