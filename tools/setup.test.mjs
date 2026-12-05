@@ -86,6 +86,11 @@ function cloudflare(state = {}) {
     }
     if (path.endsWith("/access/organizations")) return s.team ? reply({ auth_domain: s.team }) : reply(null, 404);
     if (path.includes("/access/apps/") && path.endsWith("/policies")) return reply(s.apps.find((a) => path.includes(`/${a.id}/`))?.policies ?? []);
+    if (/\/access\/apps\/[^/]+$/.test(path) && method === "PUT") {
+      const app = s.apps.find((a) => path.endsWith(`/${a.id}`));
+      Object.assign(app, JSON.parse(init.body));
+      return reply(app);
+    }
     if (path.endsWith("/access/apps")) {
       if (method === "POST") {
         const app = { ...JSON.parse(init.body), id: "app1", aud: "audtag1" };
@@ -390,6 +395,7 @@ test("creates the Access application for the setup wizard and hands its values t
   const app = JSON.parse(post.body);
   assert.equal(app.name, ACCESS_APP);
   assert.deepEqual(app.policies[0].include, [{ email: { email: "admin@example.com" } }]);
+  assert.ok(app.destinations.some((d) => d.uri === "letters.example.com/admin"), "the administrator sign-in is behind Access too");
   assert.ok(app.destinations.every((d) => d.uri.startsWith("letters.example.com/")));
   assert.equal(r.deployed[0].ACCESS_AUD, "audtag1");
   assert.equal(r.deployed[0].ACCESS_TEAM_DOMAIN, "team.cloudflareaccess.com");
@@ -571,13 +577,13 @@ test("an existing Access application that does not cover the current host is not
   const old = { name: ACCESS_APP, id: "app2", aud: "audtag2", policies, destinations: [{ type: "public", uri: "old.example.com/setup" }] };
   const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [old] }), env({ ADMIN_EMAIL: "admin@example.com" }));
   assert.ok(!r.deployed[0].ACCESS_AUD);
-  assert.match(r.out, /does not cover letters\.example\.com\/setup/);
+  assert.ok(!r.writes.some((w) => w.path.includes("/access/apps/")));
 });
 
 test("the root package only installs the app's packages on a branch other than main", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   assert.equal(pkg.private, true);
   assert.deepEqual(Object.keys(pkg.scripts), ["postinstall"]);
-  assert.match(pkg.scripts.postinstall, /WORKERS_CI_BRANCH!=='main'/);
+  assert.ok(pkg.scripts.postinstall.includes(`WORKERS_CI_BRANCH!==${JSON.stringify(PRODUCTION_BRANCH).replace(/"/g, "'")}`), "the branch must be the production branch of setup.mjs");
   assert.match(pkg.scripts.postinstall, /'ci','--ignore-scripts','--prefix','app'/);
 });

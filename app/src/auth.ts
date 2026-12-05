@@ -23,7 +23,6 @@ import {
   type Env,
 } from "./db";
 import { clearAttempts, enforceAttemptLimit } from "./rate-limit";
-import { loginDiagnosticEvent } from "./login-diagnostic";
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 dagar
 const RESET_TTL_MS = 30 * 60 * 1000; // 30 min
@@ -85,6 +84,8 @@ interface SessionEnvelope {
   accountId: string;
   credentialVersion: string;
   authenticatedAt: number;
+  // When the session expires (ms). Missing on sessions written before this field existed.
+  expiresAt?: number;
 }
 
 export interface SessionContext {
@@ -123,6 +124,7 @@ export async function writeSession(
     accountId: account.id as string,
     credentialVersion: await credentialVersion(account),
     authenticatedAt,
+    expiresAt: Date.now() + ttlSeconds * 1000,
   };
   // `session:<token>` keeps the old format (the account id only), so an older
   // Worker version serving requests during a rollout still recognises the
@@ -134,6 +136,26 @@ export async function writeSession(
   await env.SESSIONS.put(`session:${sessionToken}`, envelope.accountId, {
     expirationTtl: ttlSeconds,
   });
+}
+
+// Seconds the session still has to live, so that rewriting it never extends its lifetime. It reads
+// the binding without checking the credentials, because it is used right after they changed.
+export async function sessionRemainingSeconds(
+  env: Env,
+  sessionToken: string,
+): Promise<number> {
+  const raw = await env.SESSIONS.get(`${SESSION_BINDING_PREFIX}${sessionToken}`);
+  let expiresAt: unknown;
+  try {
+    expiresAt = raw ? (JSON.parse(raw) as SessionEnvelope).expiresAt : undefined;
+  } catch {
+    expiresAt = undefined;
+  }
+  // A session from before `expiresAt` existed may be a 24-hour Access session, so assume the short one.
+  if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return 24 * 60 * 60;
+  const left = Math.ceil((expiresAt - Date.now()) / 1000);
+  // 0 means the session has run out; KV needs at least 60 seconds for one that has not.
+  return left <= 0 ? 0 : Math.min(SESSION_TTL_SECONDS, Math.max(60, left));
 }
 
 export async function getSessionContext(
@@ -293,8 +315,6 @@ export async function login(
     (account?.password_hash as string) ?? DUMMY_HASH,
     (account?.password_salt as string) ?? DUMMY_SALT,
   );
-  const diagnostic = loginDiagnosticEvent(Boolean(account), passwordOk);
-  if (diagnostic) console.info(diagnostic);
   if (!account || !passwordOk) {
     throw new Error("Fel e-post eller lösenord");
   }
@@ -483,11 +503,13 @@ export async function confirmTotpSetup(env: Env, accountId: string, code: string
 export async function setPassword(env: Env, accountId: string, newPassword: string): Promise<void> {
   if (newPassword.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
   const { hash, salt } = await hashPassword(newPassword);
-  await env.DB.prepare(
-    "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1 WHERE id = ?",
-  )
-    .bind(hash, salt, accountId)
-    .run();
+  // One batch, so the keys are never left behind by a half-finished change (as in the reset flow).
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1 WHERE id = ?",
+    ).bind(hash, salt, accountId),
+    env.DB.prepare("DELETE FROM api_keys WHERE account_id = ?").bind(accountId),
+  ]);
 }
 
 export async function disableTotp(env: Env, accountId: string): Promise<void> {

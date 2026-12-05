@@ -90,9 +90,9 @@ async function openConnection(host: string, port: number): Promise<Connection> {
 async function authenticate(conn: Connection, config: SmtpConfig): Promise<void> {
   await conn.write("AUTH LOGIN");
   await expect(await conn.read(), 334, "Servern accepterade inte AUTH LOGIN");
-  await conn.write(btoa(config.user));
+  await conn.write(utf8ToBase64(config.user));
   await expect(await conn.read(), 334, "Användarnamn accepterades inte");
-  await conn.write(btoa(config.password));
+  await conn.write(utf8ToBase64(config.password));
   const authResp = await conn.read();
   if (authResp.code !== 235)
     throw new SmtpError(`Inloggning misslyckades (${authResp.code}): ${authResp.text}`);
@@ -133,6 +133,10 @@ export async function sendSmtpMail(
   }
 }
 
+// base64 keeps non-ASCII text and very long lines safe through strict mail servers.
+const htmlHeaders = ["Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64"];
+const htmlBody = (html: string): string => wrapBase64(utf8ToBase64(html));
+
 function buildMimeMessage(
   from: string,
   to: string,
@@ -148,11 +152,11 @@ function buildMimeMessage(
   ].filter((line): line is string => line !== null);
 
   if (attachments.length === 0)
-    return [...baseHeaders, "Content-Type: text/html; charset=UTF-8", "", html].join("\r\n");
+    return [...baseHeaders, ...htmlHeaders, "", htmlBody(html)].join("\r\n");
 
   const boundary = `----quill-${crypto.randomUUID()}`;
   const parts = [
-    ["Content-Type: text/html; charset=UTF-8", "", html].join("\r\n"),
+    [...htmlHeaders, "", htmlBody(html)].join("\r\n"),
     ...attachments.map((attachment) => {
       const filename = sanitizeAttachmentFilename(attachment.filename);
       const contentType = validateContentType(attachment.contentType);
@@ -171,9 +175,14 @@ function buildMimeMessage(
   );
 }
 
-function bytesToBase64(bytes: ArrayBuffer): string {
+// AUTH LOGIN credentials are sent as UTF-8 (btoa alone throws above Latin-1 and sends Latin-1 bytes).
+export function utf8ToBase64(text: string): string {
+  return bytesToBase64(new TextEncoder().encode(text));
+}
+function bytesToBase64(bytes: ArrayBuffer | Uint8Array): string {
   let binary = "";
-  for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte);
+  for (const byte of bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+    binary += String.fromCharCode(byte);
   return btoa(binary);
 }
 function wrapBase64(base64: string): string {

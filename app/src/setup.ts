@@ -12,6 +12,7 @@ import {
 import { validateMailboxAddress, assertNoControlCharacters } from "../../shared/input-safety";
 import { testSmtpAuth } from "../../shared/smtp";
 import { accessConfigured, verifyAccessJwt } from "./access-jwt";
+import { adminEmails } from "./access-admin";
 import { getSessionContext, writeSession } from "./auth";
 import { getAccountByEmail, type Env } from "./db";
 import { validateGenericSmtpEndpoint } from "./mail-credentials";
@@ -58,6 +59,11 @@ function cookie(req: Request, name: string): string | null {
   return null;
 }
 
+// For code that creates the first administrator itself, so `/` stops redirecting to /setup at once.
+export function markAdminExists(): void {
+  adminCache = { value: true, at: Date.now() };
+}
+
 export async function hasAdminAccount(env: Env): Promise<boolean> {
   if (adminCache && Date.now() - adminCache.at < (adminCache.value ? ADMIN_TTL_MS : NO_ADMIN_TTL_MS))
     return adminCache.value;
@@ -70,7 +76,8 @@ export async function hasAdminAccount(env: Env): Promise<boolean> {
 
 /** True while the wizard is on and still waiting for the first administrator. */
 export async function setupPending(env: Env): Promise<boolean> {
-  if (!accessConfigured(env)) return false;
+  // Without an ADMIN_EMAIL nobody can pass the wizard, so it counts as off.
+  if (!accessConfigured(env) || adminEmails(env).length === 0) return false;
   try {
     return !(await hasAdminAccount(env));
   } catch {
@@ -140,6 +147,9 @@ async function createAdmin(
   // The administrator is the person Access let in, not whoever types an address.
   if (email !== accessIdentity.toLocaleLowerCase("sv-SE"))
     throw new Error("Adressen måste vara samma som du loggade in med i Cloudflare Access");
+  // And only an address listed in ADMIN_EMAIL, as when signing in at /admin.
+  if (!adminEmails(env).includes(email))
+    throw new Error("Adressen finns inte i ADMIN_EMAIL");
   if (input.password.length < 12 || input.password.length > 1024)
     throw new Error("Lösenordet måste vara minst 12 tecken");
   // An account that already exists is never promoted: it may have been

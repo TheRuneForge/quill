@@ -19,6 +19,13 @@ test("production config keeps all runtime bindings", () => {
   assert.ok(wrangler.triggers?.crons?.length > 0);
 });
 
+test("the Access sign-in reads settings that the Worker config provides", () => {
+  const source = readFileSync(new URL("../src/access-admin.ts", import.meta.url), "utf8");
+  const read = new Set([...source.matchAll(/env\.(ACCESS_[A-Z_]+|ADMIN_EMAIL)/g)].map((match) => match[1]));
+  assert.ok(read.has("ACCESS_AUD") && read.has("ACCESS_TEAM_DOMAIN") && read.has("ADMIN_EMAIL"));
+  for (const name of read) assert.ok(name in (wrangler.vars ?? {}), `${name} is missing from vars in wrangler.jsonc`);
+});
+
 test("only the production custom domain is exposed", () => {
   assert.equal(wrangler.workers_dev, false);
   assert.equal(wrangler.preview_urls, false, "no workers.dev address for Previews or versions");

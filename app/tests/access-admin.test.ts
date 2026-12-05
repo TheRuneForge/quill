@@ -105,8 +105,8 @@ function setup(extra: Record<string, unknown> = {}) {
       delete: async (key: string) => void store.delete(key),
     },
     ADMIN_EMAIL: ADMIN,
-    CF_ACCESS_TEAM_DOMAIN: TEAM,
-    CF_ACCESS_AUD: AUD,
+    ACCESS_TEAM_DOMAIN: TEAM,
+    ACCESS_AUD: AUD,
     ...extra,
   } as unknown as Env;
   return { sqlite, env };
@@ -166,8 +166,8 @@ test("nothing is created for an assertion that does not verify", async () => {
 test("without Access settings or an admin address nobody is signed in", async () => {
   resetAccessCertCacheForTests();
   for (const extra of [
-    { CF_ACCESS_AUD: "" },
-    { CF_ACCESS_TEAM_DOMAIN: undefined },
+    { ACCESS_AUD: "" },
+    { ACCESS_TEAM_DOMAIN: undefined },
     { ADMIN_EMAIL: "" },
     { ADMIN_EMAIL: "not-an-address" },
   ]) {

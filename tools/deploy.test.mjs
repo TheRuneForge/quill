@@ -20,10 +20,9 @@ function deploy(args, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-test-"));
   const log = join(dir, "log");
   writeFileSync(join(dir, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  // deploy.sh runs the wrangler installed in app, unless WRANGLER names another one.
   writeFileSync(
-    join(dir, "wrangler"),
-    '#!/bin/sh\n{ pwd; echo "wrangler $*"; } >>"$DEPLOY_LOG"\ncp wrangler.jsonc "$DEPLOY_LOG.jsonc"\necho "${CLOUDFLARE_ACCOUNT_ID:-}" >"$DEPLOY_LOG.account"\n',
+    join(dir, "npx"),
+    '#!/bin/sh\n{ pwd; echo "$*"; } >>"$DEPLOY_LOG"\ncp ../wrangler.jsonc "$DEPLOY_LOG.jsonc"\necho "${CLOUDFLARE_ACCOUNT_ID:-}" >"$DEPLOY_LOG.account"\n',
     { mode: 0o755 },
   );
   const clean = Object.fromEntries(
@@ -32,7 +31,7 @@ function deploy(args, env = {}) {
   const result = spawnSync("sh", [join(root, "tools/deploy.sh"), ...args], {
     cwd: root,
     encoding: "utf8",
-    env: { ...clean, ...env, SKIP_DOCS: "1", WRANGLER: join(dir, "wrangler"), PATH: `${dir}:${process.env.PATH}`, DEPLOY_LOG: log },
+    env: { ...clean, ...env, SKIP_DOCS: "1", PATH: `${dir}:${process.env.PATH}`, DEPLOY_LOG: log },
   });
   const called = existsSync(log);
   const lines = called ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
@@ -63,10 +62,10 @@ function valuesFile(t, ...extra) {
 test("applies migrations and deploys a filled-in temporary copy, then removes it", () => {
   const run = deploy(["cloudflare.example.env"]);
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(run.commands, ["wrangler d1 migrations apply DB --remote", "wrangler deploy"]);
+  assert.deepEqual(run.commands, ["--no-install wrangler d1 migrations apply DB --remote --config ../wrangler.jsonc", "--no-install wrangler deploy --config ../wrangler.jsonc"]);
   assert.match(run.config, /"pattern": "letters\.example\.com"/);
   assert.doesNotMatch(run.config, /__[A-Z][A-Z0-9_]*__/);
-  assert.ok(run.config.includes("\"name\": \"quill\""), "wrangler runs at the top of the copy, next to wrangler.jsonc");
+  assert.ok(run.cwd.endsWith("/app"), "wrangler runs from app, with the config one level up");
   assert.ok(!run.cwd.startsWith(root), "the copy must live outside the repo");
   assert.ok(!existsSync(run.cwd), "the copy must be removed afterwards");
 });
@@ -74,7 +73,7 @@ test("applies migrations and deploys a filled-in temporary copy, then removes it
 test("a dry run passes the flag on and leaves the database alone", () => {
   const run = deploy(["cloudflare.example.env", "--dry-run"]);
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(run.commands, ["wrangler deploy --dry-run"]);
+  assert.deepEqual(run.commands, ["--no-install wrangler deploy --config ../wrangler.jsonc --dry-run"]);
 });
 
 test("takes the values from the environment and treats unset names as empty", () => {
@@ -85,7 +84,7 @@ test("takes the values from the environment and treats unset names as empty", ()
     KV_SESSIONS_ID: "22222222222222222222222222222222",
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(run.commands, ["wrangler deploy --dry-run"]);
+  assert.deepEqual(run.commands, ["--no-install wrangler deploy --config ../wrangler.jsonc --dry-run"]);
   assert.match(run.config, /"pattern": "letters\.example\.net"/);
   assert.match(run.config, /"database_id": "11111111-1111-1111-1111-111111111111"/);
   assert.match(run.config, /"id": "22222222222222222222222222222222"/);

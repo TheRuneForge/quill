@@ -27,7 +27,7 @@ export const QUEUE = "quill-send-jobs";
 export const KV_TITLE = "quill-SESSIONS";
 export const DEFAULT_DATABASE = "quill";
 export const PRODUCTION_BRANCH = "main";
-// The Cloudflare Access application that protects the setup wizard.
+// The Cloudflare Access application that protects the setup wizard and /admin.
 export const ACCESS_APP = "quill-setup";
 export const MAIL_KEY = "MAIL_CRED_KEY";
 const EMAIL = /^[^\s@"\\]+@[^\s@"\\]+\.[^\s@"\\]+$/;
@@ -257,15 +257,15 @@ export async function resolveResources(api, settings, { create, say }) {
   return { account, ...(await createMissing(api, account, found, settings, say)) };
 }
 
-// Who may open the wizard: ACCESS_ALLOWED_EMAILS, else ADMIN_EMAIL (comma separated).
+// Who may open the wizard and /admin: ADMIN_EMAIL (comma separated), the same list the Worker uses.
 export function accessEmails(env) {
-  const raw = clean(env, "ACCESS_ALLOWED_EMAILS") || clean(env, "ADMIN_EMAIL");
+  const raw = clean(env, "ADMIN_EMAIL");
   const emails = raw.split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
-  return emails.every((email) => EMAIL.test(email)) ? emails : [];
+  return emails.filter((email) => EMAIL.test(email));
 }
 
-// The paths of the wizard that Access has to protect.
-export const wizardDestinations = (host) => [`${host}/setup`, `${host}/setup.html`, `${host}/setup.js`, `${host}/api/setup/*`];
+// The paths that Access has to protect: the wizard and the administrator sign-in.
+export const wizardDestinations = (host) => [`${host}/admin`, `${host}/admin/*`, `${host}/setup`, `${host}/setup.html`, `${host}/setup.js`, `${host}/api/setup/*`].map((uri) => uri.toLowerCase());
 
 // Finds or creates the Access application that guards /setup, and returns the
 // two values the Worker needs to check Access tokens. Failing here never stops a
@@ -279,7 +279,7 @@ export async function ensureAccess(api, account, settings, { create, say }) {
     const org = await api("GET", ["accounts", account, "access", "organizations"]);
     const team = String(org?.auth_domain ?? "");
     if (!TEAM_DOMAIN.test(team)) {
-      say("Access: Zero Trust has no team domain yet, so the setup wizard stays off");
+      say("Access: Zero Trust has no team domain yet, so the setup wizard and the Access sign-in to /admin stay off");
       return null;
     }
     const apps = await listAll(api, ["accounts", account, "access", "apps"]);
@@ -301,23 +301,40 @@ export async function ensureAccess(api, account, settings, { create, say }) {
             (policy.require ?? []).length === 0,
         );
       if (!safe) {
-        say(`Access: application "${ACCESS_APP}" exists but its policy is not an allowlist of ADMIN_EMAIL, so the setup wizard stays off`);
+        say(`Access: application "${ACCESS_APP}" exists but its policy is not an allowlist of ADMIN_EMAIL, so the setup wizard and the Access sign-in to /admin stay off`);
         return null;
       }
       const host = settings.values.PUBLIC_HOST ?? "";
       const destinations = (app.destinations ?? []).map((destination) => destination?.uri).filter((uri) => typeof uri === "string" && uri.trim() !== "");
       const missing = wizardDestinations(host).filter((uri) => !destinations.some((destination) => destinationCovers(destination, uri, host)));
       if (missing.length) {
-        say(`Access: application "${ACCESS_APP}" does not cover ${missing.join(", ")}; add them in Zero Trust (Access, Applications) and build again. The setup wizard stays off`);
-        return null;
+        if (!create) {
+          say(`Would add ${missing.join(", ")} to Access application "${ACCESS_APP}"`);
+          return null;
+        }
+        // The policy was checked above, so only the paths are added; nothing else changes.
+        // The PUT replaces the whole application, so everything the owner set on it is sent back.
+        // The policies are the ones checked above; without their ids the PUT could drop them.
+        if (!policies.every((policy) => policy.id)) {
+          say(`Access: the policies of "${ACCESS_APP}" have no ids, so the missing paths are not added and the setup wizard stays off`);
+          return null;
+        }
+        // The older single-host fields are left out, so they cannot override the destinations.
+        const { id, aud, created_at, updated_at, uid, policies: listed, domain, self_hosted_domains, ...body } = app;
+        body.destinations = [...(app.destinations ?? []), ...missing.map((uri) => ({ type: "public", uri }))];
+        body.policies = policies.map((policy) => policy.id);
+        const updated = await api("PUT", ["accounts", account, "access", "apps", id], { body });
+        app = { ...updated, id, aud: updated?.aud ?? aud };
+        say(`Added ${missing.join(", ")} to Access application "${ACCESS_APP}"`);
+      } else {
+        say(`Access application "${ACCESS_APP}" exists (reused)`);
       }
-      say(`Access application "${ACCESS_APP}" exists (reused)`);
     } else if (!create) {
       say(`Would create Access application "${ACCESS_APP}"`);
       return null;
     } else {
       if (!settings.accessEmails.length) {
-        say("Access: set ADMIN_EMAIL (or ACCESS_ALLOWED_EMAILS) to protect the setup wizard; it stays off");
+        say("Access: set ADMIN_EMAIL to protect the setup wizard and /admin; they stay off");
         return null;
       }
       const host = settings.values.PUBLIC_HOST ?? "";
@@ -339,7 +356,7 @@ export async function ensureAccess(api, account, settings, { create, say }) {
       say(`Created Access application "${ACCESS_APP}"`);
     }
     if (!app?.aud || !/^[A-Za-z0-9]+$/.test(app.aud)) {
-      say("Access: the application has no audience tag, so the setup wizard stays off");
+      say("Access: the application has no audience tag, so the setup wizard and the Access sign-in to /admin stay off");
       return null;
     }
     return { ACCESS_TEAM_DOMAIN: team.toLowerCase(), ACCESS_AUD: app.aud };

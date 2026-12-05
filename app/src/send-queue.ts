@@ -5,7 +5,7 @@ import {
   isPermanentRecipientSmtpFailure,
   isTransientSmtpFailure,
 } from "../../shared/smtp-failure";
-import { sendGraphMail, refreshMicrosoftToken } from "../../shared/graph-mail";
+import { sendGraphMail, refreshMicrosoftToken, MicrosoftGrantError } from "../../shared/graph-mail";
 import type { SendJobMessage } from "../../shared/types";
 import { messagesPerMinuteFor } from "../../shared/provider-rates";
 import type { Env } from "./db";
@@ -108,8 +108,22 @@ async function processJobMessages(
   if (
     credentialRow.provider === "microsoft_graph" &&
     (credentialRow.oauth_token_expires_at ?? 0) < Date.now() + 5 * 60 * 1000
-  )
-    credentialRow = await refreshAndPersistMicrosoftToken(env, credentialId, credentialRow);
+  ) {
+    try {
+      credentialRow = await refreshAndPersistMicrosoftToken(env, credentialId, credentialRow);
+    } catch (error) {
+      // Only a refused grant or a missing refresh token is permanent. A network error or a
+      // 429/5xx from Microsoft is thrown again so the queue retries the batch.
+      if (!(error instanceof MicrosoftGrantError)) throw error;
+      for (const message of messages) message.ack();
+      await markJobAborted(
+        env,
+        sendJobId,
+        "Microsoft-kopplingen kunde inte förnyas; koppla kontot igen",
+      );
+      return;
+    }
+  }
   const attachments = await fetchAttachments(env, job.letter_id);
   let bounceCount = 0,
     attempted = 0,
@@ -320,7 +334,7 @@ async function refreshAndPersistMicrosoftToken(
   credentialId: string,
   c: CredentialRow,
 ): Promise<CredentialRow> {
-  if (!c.oauth_refresh_token) throw new Error("Microsoft-kopplingen saknar refresh token");
+  if (!c.oauth_refresh_token) throw new MicrosoftGrantError("Microsoft-kopplingen saknar refresh token");
   const refreshToken = await decryptSecret(c.oauth_refresh_token, env.MAIL_CRED_KEY);
   const fresh = await refreshMicrosoftToken(
     env.OAUTH_MICROSOFT_CLIENT_ID!,

@@ -34,6 +34,11 @@ key() {
   cat "$key_file"
 }
 : "${MAIL_CRED_KEY:=$(key mail-cred-key)}"
+[ -n "$MAIL_CRED_KEY" ] || {
+  echo "MAIL_CRED_KEY is empty." >&2
+  exit 1
+}
+export MAIL_CRED_KEY
 
 # Placeholder values for the rendered copy; resource ids only matter on Cloudflare.
 export PUBLIC_HOST SYSTEM_FROM_ADDRESS TURNSTILE_SITE_KEY TURNSTILE_HOSTNAMES
@@ -76,12 +81,17 @@ chmod 600 "$vars"
 # of being silently changed (a mangled admin password would be persisted).
 nl=$(printf '\nx'); nl=${nl%x}
 cr=$(printf '\rx'); cr=${cr%x}
+# Counted in characters as the app counts them (a shell may count bytes).
+if [ -n "${ADMIN_PASSWORD:-}" ] && ! node -e 'process.exit(process.env.ADMIN_PASSWORD.length < 12 ? 1 : 0)'; then
+  echo "ADMIN_PASSWORD must contain at least 12 characters." >&2
+  exit 1
+fi
 emit_var() {
   name=$1
   value=$(printenv "$name" || true)
   [ -n "$value" ] || return 0
   case "$value" in
-    *"'"* | *'$'* | *'\\'* | *"$nl"* | *"$cr"*)
+    *"'"* | *'$'* | *'\'* | *"$nl"* | *"$cr"*)
       echo "$name contains a character that cannot be passed safely (single quote, \$, backslash or newline)." >&2
       exit 1
       ;;
@@ -92,7 +102,7 @@ emit_var() {
   for name in MAIL_CRED_KEY SYSTEM_FROM_ADDRESS TURNSTILE_SECRET TURNSTILE_HOSTNAMES; do
     value=$(printenv "$name" || true)
     case "$value" in
-      *"'"* | *'$'* | *'\\'*) echo "$name contains a character that cannot be passed safely." >&2; exit 1 ;;
+      *"'"* | *'$'* | *'\'*) echo "$name contains a character that cannot be passed safely." >&2; exit 1 ;;
     esac
     printf "%s='%s'\n" "$name" "$value"
   done

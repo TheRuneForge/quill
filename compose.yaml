@@ -1,5 +1,5 @@
-# Self-hosted copy. Set ADMIN_EMAIL in the shell or in a .env file next to this
-# file, then: docker compose up -d
+# Self-hosted copy. Set ADMIN_EMAIL and ADMIN_PASSWORD (at least 12 characters, needed on the first
+# start only) in the shell or in a .env file next to this file, then: docker compose up -d
 services:
   quill:
     build: .
@@ -11,6 +11,7 @@ services:
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?Set ADMIN_EMAIL to the address of the first administrator}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SYSTEM_FROM_ADDRESS: ${SYSTEM_FROM_ADDRESS:-}
       SYSTEM_SMTP_HOST: ${SYSTEM_SMTP_HOST:-}
       SYSTEM_SMTP_PORT: ${SYSTEM_SMTP_PORT:-}

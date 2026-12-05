@@ -11,6 +11,7 @@ import { hashPassword, randomId } from "../../shared/crypto";
 import { validateMailboxAddress } from "../../shared/input-safety";
 import { getAccountByEmail, purgeAccountData, type Env } from "./db";
 import { getAccountFromSession, writeSession } from "./auth";
+import { markAdminExists } from "./setup";
 
 const ASSERTION_HEADER = "cf-access-jwt-assertion";
 const CERT_CACHE_MS = 15 * 60 * 1000;
@@ -229,7 +230,7 @@ export async function signInAccessAdmin(request: Request, env: Env, now = Date.n
   if (account && current && current.id === account.id && current.is_admin) return null;
 
   if (account && !account.is_admin) {
-    const admins = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts WHERE is_admin = 1").first<{ n: number }>();
+    const admins = await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts WHERE is_admin = 1 AND deletion_requested_at IS NULL").first<{ n: number }>();
     if ((admins?.n ?? 0) > 0) return null;
     await purgeAccountData(env, account.id as string);
     account = null;
@@ -259,6 +260,7 @@ export async function signInAccessAdmin(request: Request, env: Env, now = Date.n
     account = await getAccountByEmail(env.DB, email);
   }
   if (!account || !account.is_admin || account.disabled) return null;
+  markAdminExists();
 
   const sessionToken = randomId() + randomId();
   await writeSession(env, sessionToken, account, now, ACCESS_SESSION_SECONDS);

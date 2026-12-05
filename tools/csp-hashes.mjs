@@ -69,7 +69,7 @@ const scan = (dir) => {
     if (entry.isDirectory()) scan(path);
     else if (entry.isFile() && path.endsWith(".html")) {
       for (const [, code] of readFileSync(path, "utf8").matchAll(
-        /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g,
+        /<script(?![^>]*\ssrc\s*=)[^>]*>([\s\S]*?)<\/script>/g,
       )) {
         if (code) hashes.add("'sha256-" + createHash("sha256").update(code).digest("base64") + "'");
       }

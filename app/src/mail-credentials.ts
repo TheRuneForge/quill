@@ -93,7 +93,21 @@ export function getCeiling(provider: string): number | null {
   return Math.floor(limit * HARDCODED_CEILING_PCT);
 }
 
+// The share of the ceiling as a whole number from 1 to 100. A number or a numeric string is
+// accepted; null, an empty string and the like are not.
+export function parseCapShare(value: unknown): number {
+  const number =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN;
+  if (!Number.isFinite(number)) throw new Error("Andelen måste vara ett tal");
+  return Math.min(100, Math.max(1, Math.round(number)));
+}
+
 export function computeDailyCap(provider: string, userCapPct: number): number | null {
+  if (!Number.isFinite(userCapPct)) throw new Error("Andelen måste vara ett tal");
   const ceiling = getCeiling(provider);
   if (ceiling === null) return null;
   const pct = Math.min(100, Math.max(1, Math.round(userCapPct)));
@@ -130,6 +144,8 @@ export async function addMailCredential(
   const fromAddress = validateMailboxAddress(input.fromAddress ?? "", "avsändaradress");
   if (!input.password || input.password.length > 4096) throw new Error("Ogiltigt SMTP-lösenord");
 
+  const userCapPct = parseCapShare(input.userCapPct ?? 100);
+
   // Every call makes an outbound SMTP login attempt, so cap them per account.
   await enforceAttemptLimit(env, "add-mail-credential", accountId, {
     max: 10,
@@ -139,7 +155,6 @@ export async function addMailCredential(
 
   const id = randomId();
   const encryptedPassword = await encryptSecret(input.password, env.MAIL_CRED_KEY);
-  const userCapPct = input.userCapPct ?? 100;
   const dailyCap = computeDailyCap(input.provider, userCapPct);
   await env.DB.prepare(
     `INSERT INTO mail_credentials (id, account_id, provider, smtp_host, smtp_port, smtp_user, encrypted_password, from_address, verified_at, daily_cap, user_cap_pct, created_at)
@@ -211,11 +226,12 @@ export async function updateMailCredentialCapPct(
     .bind(credentialId, accountId)
     .first<{ provider: string }>();
   if (!cred) throw new Error("Mailkonto saknas eller är borttaget");
-  const dailyCap = computeDailyCap(cred.provider, userCapPct);
+  const share = parseCapShare(userCapPct);
+  const dailyCap = computeDailyCap(cred.provider, share);
   await env.DB.prepare(
     "UPDATE mail_credentials SET user_cap_pct = ?, daily_cap = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL",
   )
-    .bind(Math.min(100, Math.max(1, Math.round(userCapPct))), dailyCap, credentialId, accountId)
+    .bind(share, dailyCap, credentialId, accountId)
     .run();
   return { dailyCap };
 }

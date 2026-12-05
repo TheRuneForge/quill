@@ -78,7 +78,7 @@ else
   echo "python3 with venv was not found; deploying without the documentation under /docs." >&2
 fi
 
-# wrangler.jsonc is at the top of the copy; wrangler itself is the one installed in app.
-wrangler=${WRANGLER:-app/node_modules/.bin/wrangler}
-[ -n "$dry_run" ] || "$wrangler" d1 migrations apply DB --remote
-"$wrangler" deploy "$@"
+# wrangler.jsonc is at the top of the copy; wrangler runs from app, where it is installed.
+cd app
+[ -n "$dry_run" ] || npx --no-install wrangler d1 migrations apply DB --remote --config ../wrangler.jsonc
+npx --no-install wrangler deploy --config ../wrangler.jsonc "$@"
