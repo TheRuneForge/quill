@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { readJsonc, wranglerConfigUrl } from "./jsonc.ts";
 
-const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+const config = readJsonc(wranglerConfigUrl);
 
 test("root, API, and canonical admin requests run through the Worker", () => {
   assert.deepEqual(config.assets?.run_worker_first, [
