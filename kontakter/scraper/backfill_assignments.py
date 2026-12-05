@@ -36,7 +36,7 @@ import requests
 import sources
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WRANGLER_CONFIG = REPO_ROOT / "app" / "wrangler.jsonc"
+WRANGLER_CONFIG = REPO_ROOT / "wrangler.jsonc"
 D1_NAME = os.environ.get("D1_DATABASE_NAME", "quill")
 CACHE_PATH = Path("/tmp/quill-assignments-backfill.json")
 BATCH_PEOPLE = 200

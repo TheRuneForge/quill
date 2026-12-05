@@ -64,7 +64,7 @@ for arg in "$@"; do
   [ "$arg" != --dry-run ] || dry_run=1
 done
 
-[ -d app/node_modules/wrangler ] || (cd app && npm ci --no-audit --no-fund)
+[ -d app/node_modules/wrangler ] || (cd app && npm ci --ignore-scripts --no-audit --no-fund)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 node tools/render.mjs "$values" "$out/app" >/dev/null
@@ -78,6 +78,7 @@ else
   echo "python3 with venv was not found; deploying without the documentation under /docs." >&2
 fi
 
-cd app
-[ -n "$dry_run" ] || npx wrangler d1 migrations apply DB --remote
-npx wrangler deploy "$@"
+# wrangler.jsonc is at the top of the copy; wrangler itself is the one installed in app.
+wrangler=${WRANGLER:-app/node_modules/.bin/wrangler}
+[ -n "$dry_run" ] || "$wrangler" d1 migrations apply DB --remote
+"$wrangler" deploy "$@"

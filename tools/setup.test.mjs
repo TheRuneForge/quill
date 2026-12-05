@@ -307,9 +307,10 @@ test("a dry run on a branch passes the failure of the build on", async () => {
   assert.equal(status, 1);
 });
 
-test("the fixed names match app/wrangler.jsonc and nothing else is hard-coded there", () => {
-  const text = readFileSync(join(root, "app/wrangler.jsonc"), "utf8");
-  const config = JSON.parse(text);
+test("the fixed names match wrangler.jsonc and nothing else is hard-coded there", () => {
+  const text = readFileSync(join(root, "wrangler.jsonc"), "utf8");
+  // Comments sit on lines of their own, so dropping those lines leaves plain JSON.
+  const config = JSON.parse(text.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n"));
   assert.equal(config.name, WORKER);
   assert.equal(config.r2_buckets[0].bucket_name, BUCKET);
   assert.equal(config.queues.producers[0].queue, QUEUE);
@@ -520,4 +521,12 @@ test("an existing Access application that does not cover the current host is not
   const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [old] }), env({ ADMIN_EMAIL: "admin@example.com" }));
   assert.ok(!r.deployed[0].ACCESS_AUD);
   assert.match(r.out, /does not cover letters\.example\.com\/setup/);
+});
+
+test("the root package only installs the app's packages on a branch other than main", () => {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.equal(pkg.private, true);
+  assert.deepEqual(Object.keys(pkg.scripts), ["postinstall"]);
+  assert.match(pkg.scripts.postinstall, /WORKERS_CI_BRANCH!=='main'/);
+  assert.match(pkg.scripts.postinstall, /'ci','--ignore-scripts','--prefix','app'/);
 });
