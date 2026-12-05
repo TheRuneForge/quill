@@ -30,6 +30,9 @@ export interface Env {
   RATE_LIMITER: DurableObjectNamespace;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
+  ADMIN_EMAIL?: string;
 }
 
 export async function getAccountByEmail(db: D1Database, email: string) {
