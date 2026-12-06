@@ -11,7 +11,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-ci-${{ github.ref }}
+  # Runs that skip every job (a push to a pull request that is not from Dependabot) get their
+  # own group, so they cannot cancel a real run.
+  group: pr-ci-${{ github.ref }}${{ github.event.action == 'synchronize' && github.event.pull_request.user.login != 'dependabot[bot]' && '-skipped' || '' }}
   cancel-in-progress: true
 
 jobs:
