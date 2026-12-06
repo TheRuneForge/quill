@@ -4,7 +4,7 @@ name: Pull request CI
 # merge queue. This is a copy of ci.yml that runs on pull requests; keep the job names equal.
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, ready_for_review]
     branches: [main]
 
 permissions:

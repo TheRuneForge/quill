@@ -6,15 +6,7 @@ What the repository does by itself, and what it needs from the owner. Read this 
 
 - When a pull request is ready, enable auto-merge on it (`gh pr merge --auto --squash`). The queue updates the branch against `main`, runs the checks on the merge group and merges when everything is green.
 - A pull request that changes `.github/workflows/`, the scripts they run in `.github/scripts/` or `.github/CODEOWNERS` itself needs a review by the owner named in `.github/CODEOWNERS`. Nothing else is covered, so other changes need no code-owner review.
-- The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result. `ci.yml` and `security.yml` only run there, so `pr-ci.yml` and `pr-security.yml` are copies that run on pull requests; change a job in one and in its copy. `pr-ci.yml`, `pr-security.yml` and the pull request build in `pages.yml` skip draft pull requests and run when the pull request is marked ready for review, so a draft gets only the checks that Claude Code runs itself (tests, linters, code review, security review).
-
-## Labels
-
-`.github/workflows/labeler.yml` runs on every pull request from the same repository.
-
-- Path labels come from `.github/labeler.yml` (`actions/labeler` with `sync-labels`), so a label disappears when its files leave the pull request.
-- Title labels come from the Conventional Commit prefix: `feat` gives `enhancement`, `fix` gives `bug`, `docs` gives `documentation`, `security` gives `security`, `deps` gives `dependencies`, and a `!` gives `breaking`. They are reconciled on every run, and labels that are not managed by the title are never removed.
-- Pull requests from forks and from Dependabot are skipped: they get a read-only token, and `pull_request_target` is switched off on purpose. A maintainer labels those by hand.
+- The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result. `ci.yml` and `security.yml` only run there, so `pr-ci.yml` and `pr-security.yml` are copies that run on pull requests; change a job in one and in its copy. `pr-ci.yml`, `pr-security.yml` and the pull request build in `pages.yml` skip draft pull requests and run when a pull request is opened as ready or marked ready for review (not on every push), so a draft gets only the checks that Claude Code runs itself (tests, linters, code review, security review).
 
 ## Assignees
 
