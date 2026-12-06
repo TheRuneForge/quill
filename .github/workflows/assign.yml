@@ -12,7 +12,7 @@ permissions: {}
 # default in public repositories. Pull requests from forks and from Dependabot
 # get a read-only token, so they are skipped instead of failing.
 # Dependabot sets its own labels and assignees (dependabot.yml). A pull request from
-# a fork is assigned by a maintainer: writing to it from a workflow would
+# a fork is labelled and assigned by a maintainer: writing to it from a workflow would
 # need pull_request_target, which is switched off on purpose.
 
 jobs:

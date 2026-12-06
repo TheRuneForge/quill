@@ -1,16 +1,24 @@
 # Repository automation
 
-What the repository does by itself, and what it needs from the owner. Read this before changing an assignee rule, the alert issues, the merge process or a dependency tool.
+What the repository does by itself, and what it needs from the owner. Read this before changing a label, an assignee rule, the alert issues, the merge process or a dependency tool.
 
 ## Merging
 
 - When a pull request is ready, enable auto-merge on it (`gh pr merge --auto --squash`). The queue updates the branch against `main`, runs the checks on the merge group and merges when everything is green.
 - A pull request that changes `.github/workflows/`, the scripts they run in `.github/scripts/` or `.github/CODEOWNERS` itself needs a review by the owner named in `.github/CODEOWNERS`. Nothing else is covered, so other changes need no code-owner review.
-- The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result. `ci.yml` and `security.yml` only run there, so `pr-ci.yml` and `pr-security.yml` are copies that run on pull requests; change a job in one and in its copy. `pr-ci.yml` and `pr-security.yml` skip draft pull requests and run when a pull request is opened as ready or marked ready for review, so a draft gets only the checks that Claude Code runs itself (tests, linters, code review, security review). They do not run on every push. The exception is pushes to Dependabot pull requests, which are not drafts and would otherwise be left without the required checks after a rebase. A push to any other ready pull request skips their jobs, and GitHub then shows the required checks as passed without having run them; only the merge queue runs the real checks on the merge group.
+- The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result. `ci.yml` and `security.yml` only run there, so `pr-ci.yml` and `pr-security.yml` are copies that run on pull requests; change a job in one and in its copy.
+
+## Labels
+
+`.github/workflows/labeler.yml` runs on every pull request from the same repository.
+
+- Path labels come from `.github/labeler.yml` (`actions/labeler` with `sync-labels`), so a label disappears when its files leave the pull request.
+- Title labels come from the Conventional Commit prefix: `feat` gives `enhancement`, `fix` gives `bug`, `docs` gives `documentation`, `security` gives `security`, `deps` gives `dependencies`, and a `!` gives `breaking`. They are reconciled on every run, and labels that are not managed by the title are never removed.
+- Pull requests from forks and from Dependabot are skipped: they get a read-only token, and `pull_request_target` is switched off on purpose. A maintainer labels those by hand.
 
 ## Assignees
 
-`.github/workflows/assign.yml` assigns new pull requests and issues. It reads `.github/CODEOWNERS` from the target branch, assigns the owners of the changed files (last matching rule wins), falls back to every listed owner, and adds the author when the author is a person. An item that already has an assignee is left alone. Pull requests from forks and from Dependabot are skipped: they get a read-only token, and `pull_request_target` is switched off on purpose.
+`.github/workflows/assign.yml` assigns new pull requests and issues. It reads `.github/CODEOWNERS` from the target branch, assigns the owners of the changed files (last matching rule wins), falls back to every listed owner, and adds the author when the author is a person. An item that already has an assignee is left alone. The same skip rules as for labels apply.
 
 ## Security alert issues
 
@@ -39,7 +47,7 @@ A preview build runs the repository's own code (`npm ci`, the tests, the script)
 
 ## Setup wizard
 
-With Workers Builds, `tools/setup.mjs` finds or creates the Cloudflare Access application `quill-setup` (only `ADMIN_EMAIL` may open `/admin`, `/setup` and `/api/setup/*`; missing paths are added to an existing application whose policy is an allowlist of that address), writes its team domain and audience tag into the Worker's variables `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, and creates the Worker secret `MAIL_CRED_KEY` once. A bare host or a wildcard such as `host/*` counts as covering a path, so nothing is added for it. The Worker checks the Access token itself (`app/src/access-jwt.ts`), so the wizard is off when those variables are empty. Until an administrator exists, `/` redirects to `/setup`; afterwards only a signed-in administrator can open it again. The wizard saves mail settings encrypted in the `app_settings` table, and values set at build time win over them. The build token needs the Access permissions listed in the README. Docker and `tools/deploy.sh` create no Access application, so the wizard is off there.
+With Workers Builds, `tools/setup.mjs` finds or creates the Cloudflare Access application `quill-setup` (only `ADMIN_EMAIL` may open `/admin`, `/setup` and `/api/setup/*`; missing paths are added to an existing application whose policy is an allowlist of that address), writes its team domain and audience tag into the Worker's variables `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, and creates the Worker secret `MAIL_CRED_KEY` once. A bare host or a wildcard destination that matches a path (for example `host/*`) counts as covering it, so nothing is added for it; a lone `*` never counts. The Worker checks the Access token itself (`app/src/access-jwt.ts`), so the wizard is off when those variables are empty. If the update fails, the deploy goes on and the Worker keeps its existing variables, so the wizard stays on although the application may lack some paths. Until an administrator exists, `/` redirects to `/setup`; afterwards only a signed-in administrator can open it again. The wizard saves mail settings encrypted in the `app_settings` table, and values set at build time win over them. The build token needs the Access permissions listed in the README. Docker and `tools/deploy.sh` create no Access application, so the wizard is off there.
 
 ## Workflow pins
 

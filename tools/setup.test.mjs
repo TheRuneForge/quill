@@ -89,7 +89,8 @@ function cloudflare(state = {}) {
     if (/\/access\/apps\/[^/]+$/.test(path) && method === "PUT") {
       if (s.failAccessPut) return reply(null, 403, [{ code: 10000, message: "Authentication error" }]);
       const index = s.apps.findIndex((a) => path.endsWith(`/${a.id}`));
-      s.apps[index] = { ...s.apps[index], ...JSON.parse(init.body) };
+      // The PUT body lists policy ids; the policies of the application stay as they were.
+      s.apps[index] = { ...s.apps[index], ...JSON.parse(init.body), policies: s.apps[index].policies };
       return reply(s.apps[index]);
     }
     if (path.endsWith("/access/apps")) {
@@ -594,6 +595,27 @@ test("an existing Access application gets the missing paths added and is then re
   assert.deepEqual(JSON.parse(put.body).allowed_idps, ["idp1"]);
   assert.equal(JSON.parse(put.body).auto_redirect_to_identity, true);
   assert.match(r.out, /Added letters\.example\.com\/admin/);
+  // The next run finds every path covered: no write, same application.
+  const again = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(again.deployed[0].ACCESS_AUD, "audtag2");
+  assert.ok(!again.writes.some((w) => w.path.includes("/access/apps/")));
+});
+
+test("when the Access application cannot be extended the Worker keeps the Access variables it already has", async () => {
+  const policies = [{ id: "pol1", decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  const old = { name: ACCESS_APP, id: "app7", aud: "audtag7", policies, destinations: [{ type: "public", uri: "letters.example.com/setup" }] };
+  const kept = [
+    { name: "ACCESS_TEAM_DOMAIN", type: "plain_text", text: "team.cloudflareaccess.com" },
+    { name: "ACCESS_AUD", type: "plain_text", text: "keptaud7" },
+  ];
+  const account = cloudflare({ team: "team.cloudflareaccess.com", apps: [old], failAccessPut: true, bindings: kept });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(r.error, undefined);
+  assert.equal(r.deployed.length, 1);
+  assert.equal(r.deployed[0].ACCESS_AUD, "keptaud7");
+  assert.ok(r.writes.some((w) => w.method === "PUT" && /\/access\/apps\/app[67]$/.test(w.path)), "the extension must have been attempted");
+  assert.match(r.out, /Access: skipped/);
+  assert.deepEqual(account.state.apps[0].destinations, old.destinations);
 });
 
 test("an Access application with a wider policy is never changed", async () => {
@@ -628,6 +650,7 @@ test("when the Access application cannot be extended the deploy goes on with the
   assert.equal(r.error, undefined);
   assert.equal(r.deployed.length, 1);
   assert.ok(!r.deployed[0].ACCESS_AUD);
+  assert.ok(r.writes.some((w) => w.method === "PUT" && /\/access\/apps\/app[67]$/.test(w.path)), "the extension must have been attempted");
   assert.match(r.out, /Access: skipped/);
   assert.deepEqual(account.state.apps[0].destinations, old.destinations);
 });

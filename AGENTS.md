@@ -22,11 +22,6 @@ yourself while the pull request is a draft.
   cannot be reached, try another route to the same
   source. If that fails too, say which part is
   unchecked and why, and do not present it as fact.
-- Understand the whole before the details. Read the
-  whole change and its purpose first and settle how
-  the parts fit together. Only then look at single
-  lines or sentences. Do not run review rounds on
-  fragments.
 - Nothing personal in code or docs. Generic
   placeholders only.
 - Don't forward your own notifications, it's
