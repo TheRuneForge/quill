@@ -305,16 +305,8 @@ export async function ensureAccess(api, account, settings, { create, say }) {
         return null;
       }
       const host = settings.values.PUBLIC_HOST ?? "";
-<<<<<<< HEAD
-      const covered = new Set((app.destinations ?? []).map((destination) => String(destination?.uri ?? "").toLowerCase()));
-      const missing = wizardDestinations(host).filter((uri) => !covered.has(uri));
-||||||| bf1b782
-      const covered = new Set((app.destinations ?? []).map((destination) => destination?.uri));
-      const missing = wizardDestinations(host).filter((uri) => !covered.has(uri));
-=======
       const destinations = (app.destinations ?? []).map((destination) => destination?.uri).filter((uri) => typeof uri === "string" && uri.trim() !== "");
       const missing = wizardDestinations(host).filter((uri) => !destinations.some((destination) => destinationCovers(destination, uri, host)));
->>>>>>> origin/main
       if (missing.length) {
         if (!create) {
           say(`Would add ${missing.join(", ")} to Access application "${ACCESS_APP}"`);
