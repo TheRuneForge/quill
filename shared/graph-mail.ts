@@ -72,6 +72,9 @@ export async function exchangeMicrosoftMailCode(
   };
 }
 
+/** The refresh grant was rejected for good (revoked, expired, wrong client); retrying cannot help. */
+export class MicrosoftGrantError extends Error {}
+
 export async function refreshMicrosoftToken(
   clientId: string,
   clientSecret: string,
@@ -88,7 +91,14 @@ export async function refreshMicrosoftToken(
       scope: MAIL_SEND_SCOPE,
     }),
   });
-  if (!resp.ok) throw new Error(`Kunde inte förnya Microsoft-token (${resp.status})`);
+  if (!resp.ok) {
+    const message = `Kunde inte förnya Microsoft-token (${resp.status})`;
+    // Only invalid_grant, interaction_required and consent_required mean this user must link the account again. An invalid_client (the operator's secret),
+    // 429 and 5xx are not the user's doing and can recover, so they are retried.
+    const body = await resp.json<{ error?: string }>().catch(() => ({}) as { error?: string });
+    const permanent = ["invalid_grant", "interaction_required", "consent_required"];
+    throw permanent.includes(body.error ?? "") ? new MicrosoftGrantError(message) : new Error(message);
+  }
   const data = await resp.json<{
     access_token: string;
     refresh_token: string;

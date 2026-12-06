@@ -17,7 +17,7 @@ registerHooks({
     }
   },
 });
-const { handleSetup, resetSetupCaches, storedEnvOverrides } = await import("../src/setup.ts");
+const { handleSetup, resetSetupCaches, setupPending, storedEnvOverrides } = await import("../src/setup.ts");
 const { resetAccessKeyCache } = await import("../src/access-jwt.ts");
 const { deriveKey, encryptSecret, toBase64 } = await import("../../shared/crypto.ts");
 
@@ -101,6 +101,7 @@ function fakeEnv(state: { admin: boolean; existing: boolean; stored?: string }) 
   const env = {
     ...configured,
     MAIL_CRED_KEY: MAIL_KEY,
+    ADMIN_EMAIL: "admin@example.com",
     DB: { prepare: statement },
     SESSIONS: { get: async (k: string) => kv.get(k) ?? null, put: async (k: string, v: string) => void kv.set(k, v) },
   } as unknown as Env;
@@ -139,6 +140,17 @@ test("the administrator must be the person Access let in", async () => {
   const { env, inserts } = fakeEnv({ admin: false, existing: false });
   const response = await call(env, "/api/setup/admin", "POST", {
     email: "someone-else@example.com",
+    password: "a long enough password",
+  });
+  assert.equal(response?.status, 400);
+  assert.equal(inserts.length, 0);
+});
+
+test("an Access identity that is not in ADMIN_EMAIL cannot become the administrator", async () => {
+  const { env, inserts } = fakeEnv({ admin: false, existing: false });
+  (env as unknown as { ADMIN_EMAIL: string }).ADMIN_EMAIL = "owner@example.com";
+  const response = await call(env, "/api/setup/admin", "POST", {
+    email: "admin@example.com",
     password: "a long enough password",
   });
   assert.equal(response?.status, 400);
@@ -187,4 +199,10 @@ test("saved mail settings fill in only what the build left empty", async () => {
   resetSetupCaches();
   const kept = await storedEnvOverrides({ ...base, RESEND_API_KEY: "re_build", SYSTEM_FROM_ADDRESS: "build@example.com" } as unknown as Env);
   assert.deepEqual(kept, {});
+});
+
+test("the front page only leads to the wizard when ADMIN_EMAIL can pass it", async () => {
+  const { env } = fakeEnv({ admin: false, existing: false });
+  assert.equal(await setupPending(env), true);
+  assert.equal(await setupPending({ ...env, ADMIN_EMAIL: "" } as Env), false);
 });

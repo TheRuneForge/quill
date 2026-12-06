@@ -16,9 +16,14 @@ QUILL_ENV_FILE pekar på en. Tokenet behöver bara D1-behörigheten Edit.
 """
 from __future__ import annotations
 
+import atexit
+import json
 import os
 import re
+import shutil
 import sys
+import tempfile
+from pathlib import Path
 from urllib.parse import quote
 
 import requests
@@ -45,6 +50,38 @@ def _url_segment(name: str, value: str, pattern: re.Pattern[str]) -> str:
     if not pattern.fullmatch(value):
         raise ValueError(f"FEL: {name} har ogiltigt format")
     return quote(value, safe="")
+
+
+_config_dir: Path | None = None
+
+
+def wrangler_config(db_name: str) -> Path:
+    """Write a minimal Wrangler config with the real database id and return its
+    path (for ``--config``). The repo's wrangler.jsonc holds placeholders instead
+    of ids, so ``wrangler d1 execute --remote`` cannot use it directly. The file
+    is removed when the script exits."""
+    global _config_dir
+    database_id = _url_segment(
+        "D1_DATABASE_UUID/D1_DATABASE_ID",
+        _env("D1_DATABASE_UUID", "D1_DATABASE_ID"),
+        _DATABASE_ID,
+    )
+    if _config_dir is None:
+        _config_dir = Path(tempfile.mkdtemp(prefix="quill-wrangler-"))
+        atexit.register(shutil.rmtree, _config_dir, True)
+    path = _config_dir / "wrangler.json"
+    path.write_text(
+        json.dumps(
+            {
+                "name": "quill",
+                "d1_databases": [
+                    {"binding": "DB", "database_name": db_name, "database_id": database_id}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
 
 
 class D1Client:

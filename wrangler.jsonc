@@ -206,7 +206,7 @@
 
   // Plain-text settings (secrets are never written here; they are set with wrangler secret put).
   // ACCESS_TEAM_DOMAIN and ACCESS_AUD are written by tools/setup.mjs and let the Worker verify the
-  // Cloudflare Access token itself.
+  // Cloudflare Access token itself. ADMIN_EMAIL is the address that may open /admin and /setup.
   // https://developers.cloudflare.com/workers/configuration/environment-variables/
   "vars": {
     "SYSTEM_FROM_ADDRESS": "__SYSTEM_FROM_ADDRESS__",
@@ -218,7 +218,8 @@
     "OAUTH_GOOGLE_CLIENT_ID": "__OAUTH_GOOGLE_CLIENT_ID__",
     "OAUTH_MICROSOFT_CLIENT_ID": "__OAUTH_MICROSOFT_CLIENT_ID__",
     "ACCESS_TEAM_DOMAIN": "__ACCESS_TEAM_DOMAIN__",
-    "ACCESS_AUD": "__ACCESS_AUD__"
+    "ACCESS_AUD": "__ACCESS_AUD__",
+    "ADMIN_EMAIL": "__ADMIN_EMAIL__"
   },
 
   // Outgoing e-mail through Cloudflare Email Service.

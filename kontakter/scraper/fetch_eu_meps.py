@@ -106,8 +106,8 @@ def main():
 
         try:
             email, role = fetch_email_and_role(mep_id)
-        except requests.HTTPError as err:
-            print(f"FEL (HTTP) för {name} (id {mep_id}): {err}", file=sys.stderr, flush=True)
+        except (requests.RequestException, ValueError) as err:
+            print(f"FEL för {name} (id {mep_id}): {err}", file=sys.stderr, flush=True)
             fail += 1
             continue
         if not email:

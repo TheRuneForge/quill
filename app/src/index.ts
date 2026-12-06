@@ -12,6 +12,8 @@ import {
   adminResetPassword,
   reauthenticateAccount,
   writeSession,
+  getSessionContext,
+  sessionRemainingSeconds,
   setAccountDisabled,
   deleteOwnAccount,
 } from "./auth";
@@ -204,6 +206,21 @@ async function runRoutes(routes: RouteDef[], c: RouteCtx): Promise<Response | nu
   return null;
 }
 
+// Changing the password or the two-factor setting revokes every session. The session that made
+// the change stays signed in; any other one has to sign in again.
+async function keepCurrentSession(c: RouteCtx, authenticatedAt: number): Promise<void> {
+  if (!c.sessionToken) return;
+  try {
+    const account = await getAccountById(c.env.DB, c.accountId);
+    if (!account) return;
+    const ttl = await sessionRemainingSeconds(c.env, c.sessionToken);
+    if (ttl > 0) await writeSession(c.env, c.sessionToken, account, authenticatedAt, ttl);
+  } catch (error) {
+    // The change itself is already saved. If the session cannot be renewed, the user signs in again.
+    console.error("Could not keep the current session:", error instanceof Error ? error.message : error);
+  }
+}
+
 const AUTHED_ROUTES: RouteDef[] = [
   {
     method: "POST",
@@ -213,7 +230,9 @@ const AUTHED_ROUTES: RouteDef[] = [
         return json({ error: "Återautentisering kräver en vanlig webbsession" }, 403);
       const { password, totpCode } = await c.req.json<{ password?: string; totpCode?: string }>();
       const account = await reauthenticateAccount(c.env, c.accountId, password, totpCode);
-      await writeSession(c.env, c.sessionToken, account);
+      const ttl = await sessionRemainingSeconds(c.env, c.sessionToken);
+      if (ttl <= 0) return json({ error: "Sessionen har gått ut" }, 401);
+      await writeSession(c.env, c.sessionToken, account, Date.now(), ttl);
       return json({ ok: true });
     },
   },
@@ -227,7 +246,9 @@ const AUTHED_ROUTES: RouteDef[] = [
     rx: /^\/api\/totp\/confirm$/,
     h: async (c) => {
       const { code } = await c.req.json<{ code: string }>();
+      const session = await getSessionContext(c.env, c.sessionToken);
       await confirmTotpSetup(c.env, c.accountId, code);
+      if (session) await keepCurrentSession(c, session.authenticatedAt);
       return json({ ok: true });
     },
   },
@@ -237,7 +258,9 @@ const AUTHED_ROUTES: RouteDef[] = [
     h: async (c) => {
       const { password, totpCode } = await c.req.json<{ password?: string; totpCode?: string }>();
       await reauthenticateAccount(c.env, c.accountId, password, totpCode);
+      const session = await getSessionContext(c.env, c.sessionToken);
       await disableTotp(c.env, c.accountId);
+      if (session) await keepCurrentSession(c, Date.now());
       return json({ ok: true });
     },
   },
@@ -251,10 +274,12 @@ const AUTHED_ROUTES: RouteDef[] = [
         totpCode?: string;
       }>();
       const account = await getAccountById(c.env.DB, c.accountId);
+      const session = await getSessionContext(c.env, c.sessionToken);
       // An account with its own password or 2FA must prove it before changing it.
-      if (account?.password_set_by_user || account?.totp_enabled)
-        await reauthenticateAccount(c.env, c.accountId, currentPassword, totpCode);
+      const proved = Boolean(account?.password_set_by_user || account?.totp_enabled);
+      if (proved) await reauthenticateAccount(c.env, c.accountId, currentPassword, totpCode);
       await setPassword(c.env, c.accountId, newPassword);
+      if (session) await keepCurrentSession(c, proved ? Date.now() : session.authenticatedAt);
       return json({ ok: true });
     },
   },

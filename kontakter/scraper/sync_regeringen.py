@@ -14,6 +14,7 @@ tidigare i projektet).
 """
 
 import os
+import sys
 import time
 
 import requests
@@ -45,7 +46,10 @@ def main():
     client = D1Client()
 
     path = os.path.join(os.path.dirname(__file__), "..", "..", "Regeringen.txt")
-    path = os.path.expanduser("~/Regeringen.txt") if not os.path.exists(path) else path
+    if not os.path.isfile(path):
+        path = os.path.expanduser("~/Regeringen.txt")
+    if not os.path.isfile(path):
+        sys.exit("FEL: Regeringen.txt saknas i repots rot och i hemkatalogen.")
     with open(path, encoding="utf-8") as f:
         emails = [line.strip() for line in f if line.strip()]
 
@@ -63,6 +67,8 @@ def main():
             print(f"FEL: {name} <{email}>: {err}")
 
     print(f"Klart. {ok} synkade, {fail} misslyckades.")
+    if fail > 0:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
