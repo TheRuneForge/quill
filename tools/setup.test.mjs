@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ACCESS_APP, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, MAIL_KEY, QUEUE, WORKER, createClient, destinationCovers, main } from "./setup.mjs";
+import { ACCESS_APP, BUILD_COMMAND, BUCKET, DEPLOY_COMMAND, KV_TITLE, MAIL_KEY, PRODUCTION_BRANCH, QUEUE, WORKER, createClient, destinationCovers, main } from "./setup.mjs";
 
 const root = join(import.meta.dirname, "..");
 const TOKEN = "tok_" + "a1B2c3D4".repeat(5);
@@ -87,9 +87,9 @@ function cloudflare(state = {}) {
     if (path.endsWith("/access/organizations")) return s.team ? reply({ auth_domain: s.team }) : reply(null, 404);
     if (path.includes("/access/apps/") && path.endsWith("/policies")) return reply(s.apps.find((a) => path.includes(`/${a.id}/`))?.policies ?? []);
     if (/\/access\/apps\/[^/]+$/.test(path) && method === "PUT") {
-      const app = s.apps.find((a) => path.endsWith(`/${a.id}`));
-      Object.assign(app, JSON.parse(init.body));
-      return reply(app);
+      const index = s.apps.findIndex((a) => path.endsWith(`/${a.id}`));
+      s.apps[index] = { ...s.apps[index], ...JSON.parse(init.body) };
+      return reply(s.apps[index]);
     }
     if (path.endsWith("/access/apps")) {
       if (method === "POST") {
