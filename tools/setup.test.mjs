@@ -87,6 +87,7 @@ function cloudflare(state = {}) {
     if (path.endsWith("/access/organizations")) return s.team ? reply({ auth_domain: s.team }) : reply(null, 404);
     if (path.includes("/access/apps/") && path.endsWith("/policies")) return reply(s.apps.find((a) => path.includes(`/${a.id}/`))?.policies ?? []);
     if (/\/access\/apps\/[^/]+$/.test(path) && method === "PUT") {
+      if (s.failAccessPut) return reply(null, 403, [{ code: 10000, message: "Authentication error" }]);
       const index = s.apps.findIndex((a) => path.endsWith(`/${a.id}`));
       s.apps[index] = { ...s.apps[index], ...JSON.parse(init.body) };
       return reply(s.apps[index]);
@@ -532,9 +533,15 @@ test("an Access application whose destinations cover the wizard paths by host or
     const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [app] }), env({ ADMIN_EMAIL: "admin@example.com" }));
     assert.equal(r.deployed[0].ACCESS_AUD, "audtag3", uri);
   }
+});
+
+test("an Access application whose policies have no ids is not extended and the wizard stays off", async () => {
+  const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
   const partial = { name: ACCESS_APP, id: "app4", aud: "audtag4", policies, destinations: [{ type: "public", uri: "letters.example.com/setup*" }] };
   const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [partial] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.match(r.out, /have no ids, so the missing paths are not added/);
   assert.ok(!r.deployed[0].ACCESS_AUD);
+  assert.ok(!r.writes.some((w) => w.path.includes("/access/apps/")));
 });
 
 test("destinationCovers matches by address, host or wildcard and nothing else", () => {
@@ -594,6 +601,35 @@ test("an Access application with a wider policy is never changed", async () => {
   const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [wide] }), env({ ADMIN_EMAIL: "admin@example.com" }));
   assert.ok(!r.deployed[0].ACCESS_AUD);
   assert.ok(!r.writes.some((w) => w.path.includes("/access/apps/")));
+});
+
+test("only the paths a destination does not already cover are added", async () => {
+  const policies = [{ id: "pol1", decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  const old = { name: ACCESS_APP, id: "app5", aud: "audtag5", policies, destinations: [{ type: "public", uri: "letters.example.com/api/*" }] };
+  const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [old] }), env({ ADMIN_EMAIL: "admin@example.com" }));
+  const put = r.writes.find((w) => w.method === "PUT" && w.path.endsWith("/access/apps/app5"));
+  const uris = JSON.parse(put.body).destinations.map((d) => d.uri);
+  assert.deepEqual(uris, [
+    "letters.example.com/api/*",
+    "letters.example.com/admin",
+    "letters.example.com/admin/*",
+    "letters.example.com/setup",
+    "letters.example.com/setup.html",
+    "letters.example.com/setup.js",
+  ]);
+  assert.equal(r.deployed[0].ACCESS_AUD, "audtag5");
+});
+
+test("when the Access application cannot be extended the deploy goes on with the wizard off", async () => {
+  const policies = [{ id: "pol1", decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  const old = { name: ACCESS_APP, id: "app6", aud: "audtag6", policies, destinations: [{ type: "public", uri: "letters.example.com/setup" }] };
+  const account = cloudflare({ team: "team.cloudflareaccess.com", apps: [old], failAccessPut: true });
+  const r = await run(account, env({ ADMIN_EMAIL: "admin@example.com" }));
+  assert.equal(r.error, undefined);
+  assert.equal(r.deployed.length, 1);
+  assert.ok(!r.deployed[0].ACCESS_AUD);
+  assert.match(r.out, /Access: skipped/);
+  assert.deepEqual(account.state.apps[0].destinations, old.destinations);
 });
 
 test("the root package only installs the app's packages on a branch other than main", () => {
