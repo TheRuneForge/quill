@@ -5,7 +5,7 @@ name: Pull request security scanning
 # requests; keep the job names and SARIF categories equal.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
     branches: [main]
 
 permissions:
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   semgrep:
     name: Semgrep SAST
-    if: github.event.pull_request.draft == false
+    if: github.event.pull_request.draft == false && (github.event.action != 'synchronize' || github.event.pull_request.user.login == 'dependabot[bot]')
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -65,7 +65,7 @@ jobs:
           ' "$SARIF_FILE"
   trivy:
     name: Trivy filesystem scan
-    if: github.event.pull_request.draft == false
+    if: github.event.pull_request.draft == false && (github.event.action != 'synchronize' || github.event.pull_request.user.login == 'dependabot[bot]')
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -179,7 +179,7 @@ jobs:
   publish-sarif:
     name: Publish SARIF results
     # Forks and Dependabot get a read-only token and cannot upload.
-    if: ${{ !cancelled() && github.event.pull_request.draft == false && github.event.pull_request.head.repo.fork == false && github.actor != 'dependabot[bot]' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft == false && (github.event.action != 'synchronize' || github.event.pull_request.user.login == 'dependabot[bot]') && github.event.pull_request.head.repo.fork == false && github.actor != 'dependabot[bot]' }}
     needs: [semgrep, trivy]
     runs-on: ubuntu-latest
     permissions:
