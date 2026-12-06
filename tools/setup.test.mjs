@@ -527,7 +527,7 @@ test("existing previews are brought in line too", async () => {
 });
 
 test("an Access application whose destinations cover the wizard paths by host or wildcard is reused", async () => {
-  const policies = [{ decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
+  const policies = [{ id: "pol1", decision: "allow", include: [{ email: { email: "admin@example.com" } }] }];
   for (const uri of ["letters.example.com", "letters.example.com/*"]) {
     const app = { name: ACCESS_APP, id: "app3", aud: "audtag3", policies, destinations: [{ type: "public", uri }] };
     const r = await run(cloudflare({ team: "team.cloudflareaccess.com", apps: [app] }), env({ ADMIN_EMAIL: "admin@example.com" }));
