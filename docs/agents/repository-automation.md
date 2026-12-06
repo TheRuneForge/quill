@@ -1,6 +1,6 @@
 # Repository automation
 
-What the repository does by itself, and what it needs from the owner. Read this before changing a label, an assignee rule, the alert issues, the merge process or a dependency tool.
+What the repository does by itself, and what it needs from the owner. Read this before changing an assignee rule, the alert issues, the merge process or a dependency tool.
 
 ## Merging
 
@@ -10,7 +10,7 @@ What the repository does by itself, and what it needs from the owner. Read this 
 
 ## Assignees
 
-`.github/workflows/assign.yml` assigns new pull requests and issues. It reads `.github/CODEOWNERS` from the target branch, assigns the owners of the changed files (last matching rule wins), falls back to every listed owner, and adds the author when the author is a person. An item that already has an assignee is left alone. The same skip rules as for labels apply.
+`.github/workflows/assign.yml` assigns new pull requests and issues. It reads `.github/CODEOWNERS` from the target branch, assigns the owners of the changed files (last matching rule wins), falls back to every listed owner, and adds the author when the author is a person. An item that already has an assignee is left alone. Pull requests from forks and from Dependabot are skipped: they get a read-only token, and `pull_request_target` is switched off on purpose.
 
 ## Security alert issues
 

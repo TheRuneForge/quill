@@ -217,10 +217,10 @@ python -m pytest -q
 | Workflow | Runs on | What it does |
 |---|---|---|
 | `ci.yml` | the merge queue | `npm ci` and `npm run validate` in `app/`, a dry run of `tools/deploy.sh`, the tool tests and `tools/check-addresses.mjs`, and the Python tests in `kontakter/`; the coverage (c8 and pytest-cov) is uploaded as Cobertura to GitHub Code Quality |
-| `pr-ci.yml` | pull requests that are not drafts | the same jobs as `ci.yml`, so the ruleset's required checks also report on the pull request head; the coverage upload is skipped for forks and Dependabot |
-| `pages.yml` | pull requests that are not drafts, `main` | builds the documentation and publishes it to GitHub Pages from `main` |
+| `pr-ci.yml` | pull requests when opened ready or marked ready for review (not drafts) | the same jobs as `ci.yml`, so the ruleset's required checks also report on the pull request head; the coverage upload is skipped for forks and Dependabot |
+| `pages.yml` | pull requests when opened ready or marked ready for review (not drafts), `main` | builds the documentation and publishes it to GitHub Pages from `main` |
 | `security.yml` | the merge queue, weekly | Semgrep and Trivy (filesystem scan) with SARIF upload to code scanning; pull requests from forks upload no SARIF and get a text summary in the job log instead |
-| `pr-security.yml` | pull requests that are not drafts | the same jobs and SARIF categories as `security.yml`; forks and Dependabot upload no SARIF and get a text summary in the job log instead |
+| `pr-security.yml` | pull requests when opened ready or marked ready for review (not drafts) | the same jobs and SARIF categories as `security.yml`; forks and Dependabot upload no SARIF and get a text summary in the job log instead |
 | `claude.yml` | comments, reviews and new issues | Claude Code answers requests in issues and pull requests |
 
-Actions are pinned by commit SHA. Merging goes through GitHub's native merge queue. Labels, assignees, security alerts and the dependency tools are described in `docs/agents/repository-automation.md`.
+Actions are pinned by commit SHA. Merging goes through GitHub's native merge queue. Assignees, security alerts and the dependency tools are described in `docs/agents/repository-automation.md`.
