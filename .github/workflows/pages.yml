@@ -1,8 +1,6 @@
 name: Docs
 
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -16,7 +14,6 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,12 +37,12 @@ jobs:
       - run: node tools/docs-site.mjs
       - run: '"$RUNNER_TEMP/docs-venv/bin/zensical" build --clean --strict'
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         with:
           path: site
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
