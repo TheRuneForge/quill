@@ -1,24 +1,16 @@
 # Repository automation
 
-What the repository does by itself, and what it needs from the owner. Read this before changing a label, an assignee rule, the alert issues, the merge process or a dependency tool.
+What the repository does by itself, and what it needs from the owner. Read this before changing an assignee rule, the alert issues, the merge process or a dependency tool.
 
 ## Merging
 
 - When a pull request is ready, enable auto-merge on it (`gh pr merge --auto --squash`). The queue updates the branch against `main`, runs the checks on the merge group and merges when everything is green.
 - A pull request that changes `.github/workflows/`, the scripts they run in `.github/scripts/` or `.github/CODEOWNERS` itself needs a review by the owner named in `.github/CODEOWNERS`. Nothing else is covered, so other changes need no code-owner review.
-- The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result. `ci.yml` and `security.yml` only run there, so `pr-ci.yml` and `pr-security.yml` are copies that run on pull requests; change a job in one and in its copy.
-
-## Labels
-
-`.github/workflows/labeler.yml` runs on every pull request from the same repository.
-
-- Path labels come from `.github/labeler.yml` (`actions/labeler` with `sync-labels`), so a label disappears when its files leave the pull request.
-- Title labels come from the Conventional Commit prefix: `feat` gives `enhancement`, `fix` gives `bug`, `docs` gives `documentation`, `security` gives `security`, `deps` gives `dependencies`, and a `!` gives `breaking`. They are reconciled on every run, and labels that are not managed by the title are never removed.
-- Pull requests from forks and from Dependabot are skipped: they get a read-only token, and `pull_request_target` is switched off on purpose. A maintainer labels those by hand.
+- The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result. `ci.yml` and `security.yml` only run there, so `pr-ci.yml` and `pr-security.yml` are copies that run on pull requests; change a job in one and in its copy. The copies run only where the ruleset needs a check on the head of a pull request, and the trigger filters them, never a job `if`: GitHub counts a job skipped by `if` as passed, but leaves the checks of a workflow that did not start pending, which blocks the merge. They run when a pull request is marked ready for review (a draft gets none) and on pushes to `dependabot/**` branches (those pull requests are never drafts and the bot rebases them; a push to such a branch with no open pull request wastes one run and is harmless). Coverage and SARIF uploads are skipped for forks and for Dependabot pull requests, because their token can be read-only. A push to any other pull request, a pull request that is opened or reopened ready, and a pull request whose base branch is changed to `main` start nothing: their required checks stay pending until the pull request is converted to a draft and marked ready again, so every pull request is opened as a draft. `pages.yml` runs only on `main`, so a broken docs build shows up after the merge, not on the pull request.
 
 ## Assignees
 
-`.github/workflows/assign.yml` assigns new pull requests and issues. It reads `.github/CODEOWNERS` from the target branch, assigns the owners of the changed files (last matching rule wins), falls back to every listed owner, and adds the author when the author is a person. An item that already has an assignee is left alone. The same skip rules as for labels apply.
+`.github/workflows/assign.yml` assigns new pull requests and issues. It reads `.github/CODEOWNERS` from the target branch, assigns the owners of the changed files (last matching rule wins), falls back to every listed owner, and adds the author when the author is a person. An item that already has an assignee is left alone. Pull requests from forks and from Dependabot are skipped: they get a read-only token, and `pull_request_target` is switched off on purpose.
 
 ## Security alert issues
 
