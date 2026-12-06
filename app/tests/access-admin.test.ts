@@ -20,7 +20,7 @@ registerHooks({
   },
 });
 
-const { signInAccessAdmin, resetAccessCertCacheForTests } = await import("../src/access-admin.ts");
+const { signInAccessAdmin, accessConfigured, resetAccessCertCacheForTests } = await import("../src/access-admin.ts");
 const { default: entry } = await import("../src/access-index.ts");
 const { getSessionContext, writeSession } = await import("../src/auth.ts");
 const { hashPassword } = await import("../../shared/crypto.ts");
@@ -314,4 +314,9 @@ test("the admin API and other methods never mint a session", async () => {
     assert.equal(response?.headers.get("Set-Cookie") ?? null, null, `${method} ${path}`);
   }
   assert.equal(accounts(sqlite).length, 0);
+});
+
+test("accessConfigured accepts the ACCESS_* names written by tools/setup.mjs", () => {
+  assert.equal(accessConfigured({ ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD }), true);
+  assert.equal(accessConfigured({ ACCESS_TEAM_DOMAIN: TEAM }), false);
 });
