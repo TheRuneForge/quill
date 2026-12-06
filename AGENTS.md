@@ -89,4 +89,3 @@ yourself while the pull request is a draft.
 - `docs/agents/repository-automation.md` for labels,
   assignees, security alert issues and the merge
   queue.
-
