@@ -2,9 +2,20 @@ name: Pull request CI
 
 # The ruleset requires the same checks on the pull request head, and ci.yml only runs in the
 # merge queue. This is a copy of ci.yml that runs on pull requests; keep the job names equal.
+#
+# It runs only where a check must exist on the head of a pull request, and it is filtered by
+# the trigger, never by a job `if`: GitHub counts a job skipped by `if` as passed, but leaves
+# the checks of a workflow that did not start pending, which blocks the merge.
+# - ready_for_review: a draft gets no checks; marking it ready runs them once on its head.
+# - push to dependabot/**: Dependabot pull requests are never drafts and the bot rebases them,
+#   so every new head needs the checks. A push to any other pull request starts nothing and
+#   leaves the checks pending until it is converted to a draft and marked ready again.
 on:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
+  push:
+    branches: ['dependabot/**']
 
 permissions:
   contents: read
@@ -44,7 +55,7 @@ jobs:
       - run: npm run test:coverage
         working-directory: app
       - name: Upload coverage report
-        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: app/coverage/cobertura-coverage.xml
@@ -85,7 +96,7 @@ jobs:
           "$RUNNER_TEMP/kontakter-venv/bin/pip" install -r requirements-dev.txt requests pypdf dnspython playwright
       - run: python -m pytest -q --cov --cov-report=xml
       - name: Upload coverage report
-        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: kontakter/coverage.xml

@@ -3,9 +3,20 @@ name: Pull request security scanning
 # The ruleset requires these checks and code scanning results on the pull request head, and
 # security.yml only runs in the merge queue. This is a copy of security.yml that runs on pull
 # requests; keep the job names and SARIF categories equal.
+#
+# It runs only where a check must exist on the head of a pull request, and it is filtered by
+# the trigger, never by a job `if`: GitHub counts a job skipped by `if` as passed, but leaves
+# the checks of a workflow that did not start pending, which blocks the merge.
+# - ready_for_review: a draft gets no checks; marking it ready runs them once on its head.
+# - push to dependabot/**: Dependabot pull requests are never drafts and the bot rebases them,
+#   so every new head needs the checks. A push to any other pull request starts nothing and
+#   leaves the checks pending until it is converted to a draft and marked ready again.
 on:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
+  push:
+    branches: ['dependabot/**']
 
 permissions:
   actions: read
@@ -48,7 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Summarize semgrep findings when SARIF upload is unavailable
-        if: ${{ !cancelled() && hashFiles('semgrep.sarif') != '' && (steps.semgrep_scan.outcome == 'failure' || steps.semgrep_artifact.outcome == 'failure' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.fork == true || github.actor == 'dependabot[bot]'))) }}
+        if: ${{ !cancelled() && hashFiles('semgrep.sarif') != '' && (steps.semgrep_scan.outcome == 'failure' || steps.semgrep_artifact.outcome == 'failure' || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true || github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')) }}
         env:
           SARIF_FILE: semgrep.sarif
         run: |
@@ -135,7 +146,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Summarize trivy-filesystem findings when SARIF upload is unavailable
-        if: ${{ !cancelled() && (hashFiles('trivy.sarif') != '' || hashFiles('trivy-license.sarif') != '') && (steps.trivy_scan.outcome == 'failure' || steps.trivy_artifact.outcome == 'failure' || steps.trivy_license_scan.outcome == 'failure' || steps.trivy_license_artifact.outcome == 'failure' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.fork == true || github.actor == 'dependabot[bot]'))) }}
+        if: ${{ !cancelled() && (hashFiles('trivy.sarif') != '' || hashFiles('trivy-license.sarif') != '') && (steps.trivy_scan.outcome == 'failure' || steps.trivy_artifact.outcome == 'failure' || steps.trivy_license_scan.outcome == 'failure' || steps.trivy_license_artifact.outcome == 'failure' || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true || github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')) }}
         run: |
           for SARIF_FILE in trivy.sarif trivy-license.sarif; do
           if [ -s "$SARIF_FILE" ]; then
@@ -175,8 +186,9 @@ jobs:
           done
   publish-sarif:
     name: Publish SARIF results
-    # Forks and Dependabot get a read-only token and cannot upload.
-    if: ${{ !cancelled() && github.event.pull_request.head.repo.fork == false && github.actor != 'dependabot[bot]' }}
+    # Only a pull request from this repository uploads: forks and Dependabot get a read-only token,
+    # and a push (to a dependabot/** branch) is not a pull request.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' }}
     needs: [semgrep, trivy]
     runs-on: ubuntu-latest
     permissions:
