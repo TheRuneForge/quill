@@ -78,6 +78,7 @@ jobs:
       - run: |
           python3 -m venv "$RUNNER_TEMP/kontakter-venv"
           echo "$RUNNER_TEMP/kontakter-venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/kontakter-venv/bin/pip" install --upgrade pip
           "$RUNNER_TEMP/kontakter-venv/bin/pip" install -r requirements-dev.txt requests pypdf dnspython playwright
       - name: Audit Python dependencies
         run: |
