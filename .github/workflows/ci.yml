@@ -32,17 +32,13 @@ jobs:
       id-token: write
       code-quality: write
     steps:
-      # Check out the pull request head, not the merge commit, so the coverage line numbers
-      # match the commit the report is recorded against.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: |
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends --allow-downgrades \
-            'nodejs=22.22.*' \
-            'npm=9.2.*'
+          sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends nodejs npm
           echo /usr/bin >> "$GITHUB_PATH"
       - run: npm ci --ignore-scripts
         working-directory: app
@@ -51,12 +47,11 @@ jobs:
       - run: sh tools/deploy.sh cloudflare.example.env --dry-run
       - run: node --test tools/*.test.mjs
       - run: node tools/check-addresses.mjs
-      # The upload is skipped for pull requests from forks, which get a read-only token.
       - run: npm run test:coverage
         working-directory: app
       - name: Upload coverage report
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        uses: actions/upload-code-coverage@v1.4.4
         with:
           file: app/coverage/cobertura-coverage.xml
           language: TypeScript
@@ -72,32 +67,27 @@ jobs:
       run:
         working-directory: kontakter
     steps:
-      # Check out the pull request head, not the merge commit, so the coverage line numbers
-      # match the commit the report is recorded against.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: |
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends --allow-downgrades \
-            'python3=3.14.*' \
-            'python3.14=3.14.*' \
-            'python3.14-minimal=3.14.*' \
-            'libpython3.14-minimal=3.14.*' \
-            'libpython3.14-stdlib=3.14.*' \
-            'python3-venv=3.14.*' \
-            'python3.14-venv=3.14.*'
+          sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends python3 python3-venv
           echo /usr/bin >> "$GITHUB_PATH"
-      # Ubuntu's Python refuses pip outside a virtual environment (PEP 668).
       - run: |
           python3 -m venv "$RUNNER_TEMP/kontakter-venv"
           echo "$RUNNER_TEMP/kontakter-venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/kontakter-venv/bin/pip" install --upgrade pip
           "$RUNNER_TEMP/kontakter-venv/bin/pip" install -r requirements-dev.txt requests pypdf dnspython playwright
+      - name: Audit Python dependencies
+        run: |
+          "$RUNNER_TEMP/kontakter-venv/bin/pip" install pip-audit
+          "$RUNNER_TEMP/kontakter-venv/bin/pip-audit"
       - run: python -m pytest -q --cov --cov-report=xml
       - name: Upload coverage report
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        uses: actions/upload-code-coverage@v1.4.4
         with:
           file: kontakter/coverage.xml
           language: Python
