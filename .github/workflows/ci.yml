@@ -2,19 +2,11 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [dev]
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - '**.md'
       - 'docs/**'
-  push:
-    branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-  merge_group:
-    types: [checks_requested]
-    branches: [main]
 
 permissions:
   contents: read
