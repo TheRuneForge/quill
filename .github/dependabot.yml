@@ -1,0 +1,120 @@
+# Dependabot is the only dependency tool. Toolchains on Ubuntu runners come from the
+# Ubuntu archive, pinned to major.minor (patch floats), so they are not an ecosystem here.
+# Actions are pinned by commit SHA; Dependabot keeps the SHA and its version comment
+# in step. A new release waits 7 days before it is proposed (cooldown).
+version: 2
+updates:
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Stockholm
+    cooldown:
+      default-days: 7
+    labels:
+      - dependencies
+    assignees:
+      - DataRunesmith
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: "/app"
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Stockholm
+    cooldown:
+      default-days: 7
+    labels:
+      - dependencies
+    assignees:
+      - DataRunesmith
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Stockholm
+    cooldown:
+      default-days: 7
+    labels:
+      - dependencies
+    assignees:
+      - DataRunesmith
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: docker-compose
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Stockholm
+    cooldown:
+      default-days: 7
+    labels:
+      - dependencies
+    assignees:
+      - DataRunesmith
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: pip
+    directories:
+      - "/"
+      - "/kontakter"
+      - "/kontakter/scraper"
+      - "/kontakter/verify"
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Stockholm
+    cooldown:
+      default-days: 7
+    labels:
+      - dependencies
+    assignees:
+      - DataRunesmith
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types:
+          - minor
+          - patch
