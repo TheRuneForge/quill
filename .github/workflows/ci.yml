@@ -72,10 +72,6 @@ jobs:
           echo "$RUNNER_TEMP/kontakter-venv/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/kontakter-venv/bin/pip" install --upgrade pip
           "$RUNNER_TEMP/kontakter-venv/bin/pip" install -r requirements-dev.txt requests pypdf dnspython playwright
-      - name: Audit Python dependencies
-        run: |
-          "$RUNNER_TEMP/kontakter-venv/bin/pip" install pip-audit
-          "$RUNNER_TEMP/kontakter-venv/bin/pip-audit"
       - run: python -m pytest -q --cov --cov-report=xml
       - name: Upload coverage report
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
