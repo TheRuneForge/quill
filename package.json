@@ -1,8 +1,0 @@
-{
-  "name": "quill",
-  "private": true,
-  "description": "Root package of the quill repository. The app and its dependencies are in app/. This file only lets a Workers Builds preview install them.",
-  "scripts": {
-    "postinstall": "node -e \"if(process.env.WORKERS_CI&&process.env.WORKERS_CI_BRANCH&&process.env.WORKERS_CI_BRANCH!=='main'){const r=require('node:child_process').spawnSync('npm',['ci','--ignore-scripts','--prefix','app'],{stdio:'inherit'});process.exit(r.status??1)}\""
-  }
-}
