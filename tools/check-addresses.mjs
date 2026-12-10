@@ -34,9 +34,13 @@ for (const path of files) {
       // Only the token that touches the match counts, so a JSON line with a URL elsewhere is still checked.
       // A port followed by ?query or #fragment (host:3000?mail=...) is not a password.
       const token = line.slice(0, match.index).split(/[\s"\x27\x60<>]/).pop() ?? "";
-      const authority = token.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)$/i)?.[1];
-      const userInfo = authority?.slice(0, authority.lastIndexOf("@"));
-      if (userInfo?.includes(":")) continue;
+      const urlPrefix = token.match(/(?:^|[=(\[])([a-z][a-z0-9+.-]*:\/\/.*)$/i)?.[1];
+      if (urlPrefix) {
+        try {
+          const candidate = new URL(urlPrefix + match[0].split("@")[0] + "@example.invalid");
+          if (candidate.username || candidate.password) continue;
+        } catch {}
+      }
       const domain = match[1].replace(/\.$/, "");
       const actionReference = /^v\d+(?:\.\d+)*$/i.test(domain) &&
         /(?:^|[\s"'`(\[])[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*$/.test(
