@@ -92,7 +92,7 @@ emit_var() {
   [ -n "$value" ] || return 0
   case "$value" in
     *"'"* | *'$'* | *"$nl"* | *"$cr"*)
-      echo "$name contains a character that cannot be passed safely (single quote, \$, backslash or newline)." >&2
+      echo "$name contains a character that cannot be passed safely (single quote, \$, newline)." >&2
       exit 1
       ;;
   esac
