@@ -101,7 +101,7 @@ async function processJobMessages(
     .bind(credentialId)
     .first<CredentialRow>();
   if (!credentialRow) {
-    await markJobAborted(env, sendJobId, "Mailkontot finns inte längre");
+    await markJobAborted(env, sendJobId, "Mailkontot finns inte längre", credentialId);
     for (const message of messages) message.ack();
     return;
   }
@@ -119,6 +119,7 @@ async function processJobMessages(
         env,
         sendJobId,
         "Microsoft-kopplingen kunde inte förnyas; koppla kontot igen",
+        credentialId,
       );
       for (const message of messages) message.ack();
       return;
@@ -188,7 +189,7 @@ async function processJobMessages(
         cachedLetterBody = await decryptLetterData(env, current.html_body);
       }
       if (!cachedLetterBody) {
-        await markJobAborted(env, sendJobId, "Brevets innehåll har raderats");
+        await markJobAborted(env, sendJobId, "Brevets innehåll har raderats", credentialId);
         queueMsg.ack();
         aborted = true;
         continue;
@@ -257,6 +258,7 @@ async function processJobMessages(
               env,
               sendJobId,
               `Hög bounce-andel (${rate.toFixed(0)}%) — stoppat för granskning`,
+              credentialId,
             );
           }
         }
@@ -403,15 +405,15 @@ async function recordBlockingSendError(env: Env, m: SendJobMessage, error: strin
   )
     .bind(error.slice(0, 300), m.sendJobId, m.recipientEmail)
     .run();
-  await markJobAborted(env, m.sendJobId, error);
+  await markJobAborted(env, m.sendJobId, error, m.mailCredentialId);
 }
-async function markJobAborted(env: Env, sendJobId: string, reason: string): Promise<void> {
+async function markJobAborted(env: Env, sendJobId: string, reason: string, credentialId: string): Promise<void> {
   await env.DB.prepare(
-    "UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=? AND status IN ('pending','sending')",
-  ).bind(Date.now(), sendJobId).run();
+    "UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=? AND mail_credential_id=? AND status IN ('pending','sending')",
+  ).bind(Date.now(), sendJobId, credentialId).run();
   await env.DB.prepare(
-    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued' AND EXISTS (SELECT 1 FROM send_jobs WHERE id=? AND status='aborted')",
-  ).bind(reason.slice(0, 300), sendJobId, sendJobId).run();
+    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued' AND EXISTS (SELECT 1 FROM send_jobs WHERE id=? AND mail_credential_id=? AND status='aborted')",
+  ).bind(reason.slice(0, 300), sendJobId, sendJobId, credentialId).run();
 }
 async function maybeFinishJob(env: Env, sendJobId: string): Promise<void> {
   const job = await env.DB.prepare(
