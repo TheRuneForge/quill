@@ -2,4 +2,4 @@
 # call and this file. Everything else needs no code-owner review.
 /.github/workflows/ @DataRunesmith
 /.github/scripts/ @DataRunesmith
-/.github/CODEOWNERS @DataRunesmith
+/CODEOWNERS @DataRunesmith
