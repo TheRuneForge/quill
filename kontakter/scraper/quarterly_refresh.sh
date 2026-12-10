@@ -47,9 +47,9 @@ echo "--- Synkar kommun/region till D1 ---"
 python3 sync_to_d1.py
 
 echo "--- Hämtar nämnder/styrelser från Troman ---"
-if [[ ! -x ../app/node_modules/.bin/wrangler ]]; then
+if [[ ! -x ../../app/node_modules/.bin/wrangler ]]; then
   echo "Installerar låsta app-beroenden för D1-backfill..."
-  npm --prefix ../app ci --ignore-scripts --no-audit --no-fund
+  npm --prefix ../../app ci --ignore-scripts --no-audit --no-fund
 fi
 python3 backfill_assignments.py
 
