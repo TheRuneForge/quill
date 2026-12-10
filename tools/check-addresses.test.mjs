@@ -32,7 +32,7 @@ for (const [text, expected] of [
   [["DATABASE_URL=postgres://user:pw", "db.example.com/x"].join("@"), 0],
   [["[a](https://user:pw", "host.example.com)"].join("@"), 0],
   [["http://localhost:3000?mail=jane", ["realcompany", "com"].join(".")].join("@"), 1],
-  ["http://[::1]?mail=jane@realcompany.com", 1],
+  [["http://[::1]?mail=jane", ["realcompany", "com"].join(".")].join("@"), 1],
   [["//internal:note real.person", "gmail.com"].join("@"), 1],
   [["{\"u\":\"https://a.example/x\",\"m\":\"person", "real-domain.se\"}"].join("@"), 1],
   [["redis://:secret", "host.example.com:6379"].join("@"), 0],
