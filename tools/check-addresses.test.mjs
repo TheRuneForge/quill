@@ -34,7 +34,7 @@ for (const [text, expected] of [
   [["http://localhost:3000?mail=jane", ["quill-test", "invalidtld"].join(".")].join("@"), 1],
   [["http://[::1]?mail=jane", ["quill-test", "invalidtld"].join(".")].join("@"), 1],
   [["//internal:note real.person", "gmail.com"].join("@"), 1],
-  [["{\"u\":\"https://a.example/x\",\"m\":\"person", ["quill-test", "invalidtld"].join(".")\"}"].join("@"), 1],
+  [[`{"u":"https://a.example/x","m":"person@${["quill-test", "invalidtld"].join(".")}"}`].join("@"), 1],
   [["redis://:secret", "host.example.com:6379"].join("@"), 0],
 ]) {
   test(`address check: ${text}`, () => {
