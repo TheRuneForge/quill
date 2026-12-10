@@ -141,6 +141,7 @@ function renderAccountSettings() {
           method: "POST",
           body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
         });
+        state.me = await api("/api/me");
         closeModal();
         notice("Lösenordet är uppdaterat.", "success");
       } catch (err) {
