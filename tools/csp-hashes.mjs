@@ -68,10 +68,10 @@ const scan = (dir) => {
     const path = posix.join(dir, entry.name);
     if (entry.isDirectory()) scan(path);
     else if (entry.isFile() && path.endsWith(".html")) {
-      for (const [, code] of readFileSync(path, "utf8").matchAll(
-        /<script(?![^>]*\ssrc\s*=)[^>]*>([\s\S]*?)<\/script>/g,
+      for (const [, attributes, code] of readFileSync(path, "utf8").matchAll(
+        /<script\b((?:"[^"]*"|\x27[^\x27]*\x27|[^\x27">])*)>([\s\S]*?)<\/script>/gi,
       )) {
-        if (code) hashes.add("'sha256-" + createHash("sha256").update(code).digest("base64") + "'");
+        if (!/(?:^|\s)src\s*(?:=|$)/i.test(attributes.replace(/"[^"]*"|\x27[^\x27]*\x27/g, "")) && code) hashes.add("'sha256-" + createHash("sha256").update(code).digest("base64") + "'");
       }
     }
   }
