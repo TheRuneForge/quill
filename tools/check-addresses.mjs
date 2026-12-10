@@ -38,7 +38,9 @@ for (const path of files) {
       if (urlPrefix) {
         try {
           const candidate = new URL(urlPrefix + "@" + match[0]);
-          if (candidate.username || candidate.password) continue;
+          // A colon in the parsed username means a host:port-like token was
+          // mistaken for URL userinfo (for example localhost:3000,jane@host).
+          if ((candidate.username || candidate.password) && !candidate.username.includes("%3A")) continue;
         } catch {}
       }
       const domain = match[1].replace(/\.$/, "");
