@@ -33,7 +33,17 @@ for (const path of files) {
       // user:password@host in a URL; a bare colon (mailto:name@host, Email:name@host) is no such thing.
       // Only the token that touches the match counts, so a JSON line with a URL elsewhere is still checked.
       // A port followed by ?query or #fragment (host:3000?mail=...) is not a password.
-      if (/(?:^|[=(\[])[a-z][a-z0-9+.-]*:\/\/[^/@?#]*:(?!\d+[?#,;&)\]])[^/@]*$/i.test(line.slice(0, match.index).split(/[\s"'`<>]/).pop() ?? "")) continue;
+      const token = line.slice(0, match.index).split(/[\s"\x27\x60<>]/).pop() ?? "";
+      const urlPrefix = token.match(/(?:^|[=(\[])([a-z][a-z0-9+.-]*:\/\/.*)$/i)?.[1];
+      if (urlPrefix) {
+        try {
+          const candidate = new URL(urlPrefix + "@" + match[0]);
+          // A host:port followed by punctuation is not URL userinfo:
+          // http://localhost:3000,jane@domain and http://host:8080&mail=jane@domain.
+          const hostPortTail = /^\d+[,&]/.test(candidate.password);
+          if ((candidate.username || candidate.password) && !hostPortTail) continue;
+        } catch {}
+      }
       const domain = match[1].replace(/\.$/, "");
       const actionReference = /^v\d+(?:\.\d+)*$/i.test(domain) &&
         /(?:^|[\s"'`(\[])[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*$/.test(
