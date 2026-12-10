@@ -37,7 +37,7 @@ for (const path of files) {
       const urlPrefix = token.match(/(?:^|[=(\[])([a-z][a-z0-9+.-]*:\/\/.*)$/i)?.[1];
       if (urlPrefix) {
         try {
-          const candidate = new URL(urlPrefix + match[0].split("@")[0] + "@example.invalid");
+          const candidate = new URL(urlPrefix + "@" + match[0]);
           if (candidate.username || candidate.password) continue;
         } catch {}
       }
