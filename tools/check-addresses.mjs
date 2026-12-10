@@ -38,9 +38,10 @@ for (const path of files) {
       if (urlPrefix) {
         try {
           const candidate = new URL(urlPrefix + "@" + match[0]);
-          // A colon in the parsed username means a host:port-like token was
-          // mistaken for URL userinfo (for example localhost:3000,jane@host).
-          if ((candidate.username || candidate.password) && !candidate.username.includes("%3A")) continue;
+          // A host:port followed by punctuation is not URL userinfo:
+          // http://localhost:3000,jane@domain and http://host:8080&mail=jane@domain.
+          const hostPortTail = /^\\d+[,&]/.test(candidate.password);
+          if ((candidate.username || candidate.password) && !hostPortTail) continue;
         } catch {}
       }
       const domain = match[1].replace(/\.$/, "");
