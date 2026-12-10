@@ -188,8 +188,8 @@ async function processJobMessages(
         cachedLetterBody = await decryptLetterData(env, current.html_body);
       }
       if (!cachedLetterBody) {
-        queueMsg.ack();
         await markJobAborted(env, sendJobId, "Brevets innehåll har raderats");
+        queueMsg.ack();
         aborted = true;
         continue;
       }
@@ -410,8 +410,8 @@ async function markJobAborted(env: Env, sendJobId: string, reason: string): Prom
     "UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=? AND status IN ('pending','sending')",
   ).bind(Date.now(), sendJobId).run();
   await env.DB.prepare(
-    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued'",
-  ).bind(reason.slice(0, 300), sendJobId).run();
+    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued' AND EXISTS (SELECT 1 FROM send_jobs WHERE id=? AND status='aborted')",
+  ).bind(reason.slice(0, 300), sendJobId, sendJobId).run();
 }
 async function maybeFinishJob(env: Env, sendJobId: string): Promise<void> {
   const job = await env.DB.prepare(
