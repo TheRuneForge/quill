@@ -101,8 +101,8 @@ async function processJobMessages(
     .bind(credentialId)
     .first<CredentialRow>();
   if (!credentialRow) {
-    for (const message of messages) message.ack();
     await markJobAborted(env, sendJobId, "Mailkontot finns inte längre");
+    for (const message of messages) message.ack();
     return;
   }
   if (
@@ -115,12 +115,12 @@ async function processJobMessages(
       // Only a refused grant or a missing refresh token is permanent. A network error or a
       // 429/5xx from Microsoft is thrown again so the queue retries the batch.
       if (!(error instanceof MicrosoftGrantError)) throw error;
-      for (const message of messages) message.ack();
       await markJobAborted(
         env,
         sendJobId,
         "Microsoft-kopplingen kunde inte förnyas; koppla kontot igen",
       );
+      for (const message of messages) message.ack();
       return;
     }
   }
@@ -188,8 +188,8 @@ async function processJobMessages(
         cachedLetterBody = await decryptLetterData(env, current.html_body);
       }
       if (!cachedLetterBody) {
-        queueMsg.ack();
         await markJobAborted(env, sendJobId, "Brevets innehåll har raderats");
+        queueMsg.ack();
         aborted = true;
         continue;
       }
@@ -405,10 +405,13 @@ async function recordBlockingSendError(env: Env, m: SendJobMessage, error: strin
     .run();
   await markJobAborted(env, m.sendJobId, error);
 }
-async function markJobAborted(env: Env, sendJobId: string, _reason: string): Promise<void> {
-  await env.DB.prepare("UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=?")
-    .bind(Date.now(), sendJobId)
-    .run();
+async function markJobAborted(env: Env, sendJobId: string, reason: string): Promise<void> {
+  await env.DB.prepare(
+    "UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=? AND status IN ('pending','sending')",
+  ).bind(Date.now(), sendJobId).run();
+  await env.DB.prepare(
+    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued' AND EXISTS (SELECT 1 FROM send_jobs WHERE id=? AND status='aborted')",
+  ).bind(reason.slice(0, 300), sendJobId, sendJobId).run();
 }
 async function maybeFinishJob(env: Env, sendJobId: string): Promise<void> {
   const job = await env.DB.prepare(
