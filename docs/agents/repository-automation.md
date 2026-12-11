@@ -76,8 +76,10 @@ flowchart TD
     J --> F
     F -- Yes --> K{Findings resolved or explicitly assessed?}
     K -- No --> X[Return to Draft; fix and validate locally]
-    X --> D
-    K -- Yes --> L{All required checks and approvals satisfied?}
+    X --> C
+    K -- Yes --> Y{Any new commit since review?}
+    Y -- Yes --> X
+    Y -- No --> L{All required checks and approvals satisfied?}
     L -- No --> M[Wait; keep auto-merge disabled]
     M --> L
     L -- Yes --> N[Enable SHA-bound squash auto-merge]

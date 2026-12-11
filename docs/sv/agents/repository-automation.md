@@ -77,8 +77,10 @@ flowchart TD
     J --> F
     F -- Ja --> K[Är fynden åtgärdade eller uttryckligen bedömda?]
     K -- Nej --> X[Återgå till Draft; åtgärda och validera lokalt]
-    X --> D
-    K -- Ja --> L[Är alla obligatoriska kontroller och godkännanden klara?]
+    X --> C
+    K -- Ja --> Y{Har en ny commit pushats efter granskningen?}
+    Y -- Ja --> X
+    Y -- Nej --> L[Är alla obligatoriska kontroller och godkännanden klara?]
     L -- Nej --> M[Vänta; håll auto-merge avstängt]
     M --> L
     L -- Ja --> N[Aktivera SHA-bunden auto-merge med squash]
