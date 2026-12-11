@@ -118,3 +118,7 @@ With Workers Builds, `tools/setup.mjs` finds or creates the Cloudflare Access ap
 ## GitHub Actions references
 
 Use the action release tags already chosen for the workflows (for example, `actions/checkout@v7`). Do not require commit-SHA pinning. Dependabot keeps the action references current.
+
+## Documentation tooling
+
+The docs workflow installs Python and venv from Ubuntu APT with major.minor pins. Zensical 0.1.6 and every resolved Python dependency are pinned in requirements-docs.txt and installed from PyPI into the ignored, repository-local .venv-docs/. This is the one documented exception to the APT-only toolchain rule. The environment is used only for documentation and is separate from the application's Python tools and dependencies.

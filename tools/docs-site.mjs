@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Assembles the documentation from README.md, docker/README.md and docs/:
 //
-//   node tools/docs-site.mjs && mkdocs build    # the site, in site-docs/
+//   node tools/docs-site.mjs && .venv-docs/bin/zensical build    # the site, in site-docs/
 //   node tools/docs-site.mjs --wiki <dir>         # the GitHub wiki, in <dir>
 //
 // README.md becomes the start page and docker/README.md the Docker page; docs/

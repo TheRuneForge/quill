@@ -7,17 +7,19 @@
 # stays at 'self'.
 set -eu
 dir=${1:?usage: sh tools/docs-cloudflare.sh <assets-dir>}
-if ! command -v mkdocs >/dev/null 2>&1; then
+if [ ! -x .venv-docs/bin/zensical ]; then
   if command -v sudo >/dev/null 2>&1; then
     sudo apt-get -o Acquire::Retries=3 update
-    sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends mkdocs mkdocs-material
+    sudo apt-get -o Acquire::Retries=3 install --allow-downgrades --yes --no-install-recommends 'python3=3.14.*' 'python3-venv=3.14.*'
   else
     apt-get -o Acquire::Retries=3 update
-    apt-get -o Acquire::Retries=3 install --yes --no-install-recommends mkdocs mkdocs-material
+    apt-get -o Acquire::Retries=3 install --allow-downgrades --yes --no-install-recommends 'python3=3.14.*' 'python3-venv=3.14.*'
   fi
+  python3 -m venv .venv-docs
+  .venv-docs/bin/python -m pip install --disable-pip-version-check -r requirements-docs.txt
 fi
 node tools/docs-site.mjs
-mkdocs build --clean
+.venv-docs/bin/zensical build --clean
 rm -rf "$dir/docs"
 cp -r site "$dir/docs"
 if [ -f "$dir/_headers" ]; then
