@@ -7,10 +7,17 @@
 # stays at 'self'.
 set -eu
 dir=${1:?usage: sh tools/docs-cloudflare.sh <assets-dir>}
-python3 -m venv .venv-docs
-.venv-docs/bin/pip install --quiet --no-deps -r requirements-docs.txt
+if ! command -v mkdocs >/dev/null 2>&1; then
+  if command -v sudo >/dev/null 2>&1; then
+    sudo apt-get -o Acquire::Retries=3 update
+    sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends mkdocs mkdocs-material
+  else
+    apt-get -o Acquire::Retries=3 update
+    apt-get -o Acquire::Retries=3 install --yes --no-install-recommends mkdocs mkdocs-material
+  fi
+fi
 node tools/docs-site.mjs
-.venv-docs/bin/zensical build --clean
+mkdocs build --clean
 rm -rf "$dir/docs"
 cp -r site "$dir/docs"
 if [ -f "$dir/_headers" ]; then
