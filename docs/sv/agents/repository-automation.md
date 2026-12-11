@@ -123,4 +123,4 @@ Med Workers Builds hittar eller skapar tools/setup.mjs Cloudflare Access-applika
 
 ## GitHub Actions-referenser
 
-Pinna varje GitHub Actions-beroende till en fullständig commit-SHA och behåll release-taggen i inline-kommentaren. Håll `.github/workflows/actions.lock` uppdaterad och kontrollera arbetsflödenas referenser efter varje ändring.
+Behåll GitHub Actions-referenser på valda release-taggar; upplösta commit-SHA:er dokumenteras i `.github/workflows/actions.lock`. Uppdatera låsfilen med `gh actions-lock` när en workflow-action ändras.

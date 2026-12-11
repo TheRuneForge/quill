@@ -219,6 +219,6 @@ python -m pytest -q
 | `ci.yml` | pull requests mot `dev` | Kör appens validering och tester, verktygs- och Python-tester samt täckningsrapportering |
 | `docs.yml` | `main`, manuell körning | Bygger dokumentationen med Zensical i en separat Python-miljö och publicerar den på GitHub Pages från `main` |
 
-Åtgärderna är fästa vid commit-SHA. Merge sker via GitHubs egen merge queue. Dependabot och repots regler beskrivs i `docs/agents/repository-automation.md`.
+Workflow-actions använder valda release-taggar; upplösta commit-SHA:er dokumenteras i `.github/workflows/actions.lock`. Merge sker med GitHubs squash-auto-merge; ingen merge-kö används. Dependabot och repots regler beskrivs i `docs/agents/repository-automation.md`.
 
 English: see [docs/eng/README.md](docs/eng/README.md).

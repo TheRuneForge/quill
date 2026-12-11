@@ -122,4 +122,4 @@ With Workers Builds, `tools/setup.mjs` finds or creates the Cloudflare Access ap
 
 ## GitHub Actions references
 
-Pin every GitHub Actions dependency to a full commit SHA and retain the release tag in the inline comment. Keep `.github/workflows/actions.lock` in sync and inspect the workflow references after each update.
+Keep GitHub Actions references on their selected release tags; resolved commit SHAs are recorded in `.github/workflows/actions.lock`. Refresh the lock file with `gh actions-lock` when a workflow action changes.
