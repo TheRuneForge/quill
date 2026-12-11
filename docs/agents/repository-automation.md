@@ -2,11 +2,45 @@
 
 What the repository does by itself, and what it needs from the owner. Read this before changing an assignee rule, the alert issues, the merge process or a dependency tool.
 
-## Merging
+## Pull request lifecycle and merge policy
 
-- When a pull request is ready, enable auto-merge on it (`gh pr merge --auto --squash`). The queue updates the branch against `main`, runs the checks on the merge group and merges when everything is green.
-- A pull request that changes `.github/workflows/`, the scripts they run in `.github/scripts/` or `CODEOWNERS` itself needs a review by the owner named in `CODEOWNERS`. Nothing else is covered, so other changes need no code-owner review.
-- The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result. `ci.yml` and `security.yml` only run there, so `pr-ci.yml` and `pr-security.yml` are copies that run on pull requests; change a job in one and in its copy. The copies run only where the ruleset needs a check on the head of a pull request, and the trigger filters them, never a job `if`: GitHub counts a job skipped by `if` as passed, but leaves the checks of a workflow that did not start pending, which blocks the merge. They run when a pull request is marked ready for review (a draft gets none) and on pushes to `dependabot/**` branches (those pull requests are never drafts and the bot rebases them; a push to such a branch with no open pull request wastes one run and is harmless). Coverage and SARIF uploads are skipped for forks and for Dependabot pull requests, because their token can be read-only. A push to any other pull request, a pull request that is opened or reopened ready, and a pull request whose base branch is changed to `main` start nothing: their required checks stay pending until the pull request is converted to a draft and marked ready again, so every pull request is opened as a draft. `pages.yml` runs only on `main`, so a broken docs build shows up after the merge, not on the pull request.
+### Branches and protections
+
+- `dev` is the integration branch. Feature and maintenance pull requests target `dev`.
+- `main` is the release branch. Promotion from `dev` to `main` is owner-controlled; agents do not create or merge that promotion.
+- Never push directly to `dev` or `main`. Both branches are protected by active rulesets. Treat the live rulesets as authoritative for required checks and approvals; check the target branch rather than assuming every repository has identical checks.
+- The rulesets permit squash only, require linear history, and protect the branch against deletion and non-fast-forward updates. The `dev` ruleset requires CodeRabbit. The `main` ruleset requires CodeQL and any repository-specific build checks configured there.
+- On `main`, an approval from the designated reviewer team is required for changes to `CODEOWNERS`, `AGENTS.md`, `CLAUDE.md`, `CODEX.md`, `REPO.md` or `SECURITY.md`. `CODEOWNERS` also requires owner review for `.github/workflows/`, `.github/scripts/` and `CODEOWNERS` itself.
+- All five repositories allow auto-merge and squash, disable merge commits and rebase merges, and automatically delete merged head branches. Auto-merge must still be explicitly enabled on each individual PR.
+- There is no merge queue. Do not add a queue or `merge_group` triggers unless the owner explicitly requests one.
+
+### Standard lifecycle
+
+1. Open a draft PR and keep it draft while work is in progress.
+2. Complete local tests, linting, code review and security review. Batch fixes and pushes; do not spend CI runs on iterative debugging.
+3. Once the change is final, mark it Ready for review and enable auto-merge with squash (`gh pr merge --auto --squash`). Do this for every PR, including PRs that still need the owner's approval.
+4. GitHub waits for all required status checks and human approvals. Leave auto-merge enabled while waiting. Never bypass, weaken or silently remove a required check or review.
+5. If a finding arrives before merge, disable auto-merge, return the PR to draft, fix the complete set of findings in a coherent batch, validate locally, then mark it ready and enable auto-merge again. Do not push new work to a Ready PR.
+6. After a successful squash merge, GitHub deletes the head branch automatically. If a defect is discovered later, open a new corrective PR; do not rewrite shared branch history or treat `main` as irreversible.
+
+### Process diagram
+
+```mermaid
+flowchart TD
+    A[Feature branch] --> B[Draft PR to dev]
+    B --> C[Local tests and code/security review]
+    C --> D{Findings resolved?}
+    D -- No --> C
+    D -- Yes --> E[Ready for review + enable auto-merge squash]
+    E --> F{Required checks and approvals satisfied?}
+    F -- No --> G[Wait; keep protections in force]
+    G --> F
+    F -- Yes --> H[GitHub squash-merges PR]
+    H --> I[GitHub deletes merged branch]
+    I --> J{Defect found later?}
+    J -- Yes --> K[Open a new corrective PR]
+    J -- No --> L[Continue development]
+```
 
 ## Assignees
 
@@ -25,7 +59,7 @@ Public repositories keep details out of the issue: a Dependabot issue carries on
 
 ## Dependencies
 
-Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates the workflow actions, the npm packages of `app/`, the Docker base image digest and compose images, and the Python requirements in the repository root and under `kontakter/`. It runs weekly, waits 7 days after a release (cooldown), groups minor and patch updates, labels the pull requests `dependencies`, assigns the owner and titles them `chore(deps)`. Dependabot cannot enable auto-merge here (that needs `pull_request_target`, which is switched off), so its pull requests go through the queue like any other.
+Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates the workflow actions, the npm packages of `app/`, the Docker base image digest and compose images, and the Python requirements in the repository root and under `kontakter/`. It runs weekly, waits 7 days after a release (cooldown), groups minor and patch updates, labels the pull requests `dependencies`, assigns the owner and titles them `chore(deps)`. The Dependabot workflow does not enable auto-merge itself; after validation, enable auto-merge with squash for its pull requests just as for any other PR.
 
 ## Code coverage
 
@@ -33,7 +67,7 @@ Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates th
 
 ## Cloudflare status check
 
-Workers Builds reports a check on every branch it builds. On `main` it deploys; on any other branch (pull requests and the merge queue's `gh-readonly-queue/*` branches) `tools/setup.mjs` does a read-only dry run and the build fails if it fails. Add the check as a required status check in the ruleset (by hand) and turn on Enable Preview Builds (by hand). `wrangler.jsonc` at the repository root holds every Worker setting (resources, logs, traces, Issues and the `previews` block), so none is set in the dashboard; `tools/setup.mjs` keeps the build command of production and previews and the deploy command of production in line through the Builds API. Without preview builds a required Cloudflare check never reports on a queue branch and nothing merges. That Workers Builds builds the queue branches has to be confirmed once, with a test pull request, before the check is made required.
+Workers Builds reports a check on branches it builds. On `main` it deploys; on other branches, including pull-request branches, `tools/setup.mjs` performs a read-only dry run and fails the build if it fails. `wrangler.jsonc` at the repository root holds every Worker setting (resources, logs, traces, Issues and the `previews` block), so none is set in the dashboard; `tools/setup.mjs` keeps the production and preview build commands and the production deploy command in line through the Builds API. Enable Preview Builds so pull-request branches receive the check. Before making the check required, confirm it reports on a test PR. This repository does not use a merge queue and has no queue branches.
 
 A preview build runs the repository's own code (`npm ci`, the tests, the script) from the pushed branch. Give previews their own build token (Settings → Builds → API token for previews) with read permissions only; the preview step reads and dry-runs, and the script hides the token from the dry-run itself. Never reuse the production token there, and keep branch pushes to people you trust.
 
