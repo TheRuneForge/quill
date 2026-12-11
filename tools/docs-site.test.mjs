@@ -13,7 +13,7 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "quill-docs-site-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "docs"), { recursive: true });
-  writeFileSync(join(root, "zensical.toml"), 'repo_url = "https://github.com/TheRuneForge/quill"\n');
+  writeFileSync(join(root, "mkdocs.yml"), "repo_url: https://github.com/TheRuneForge/quill\n");
   writeFileSync(join(root, "README.md"), "# Home\n");
   writeFileSync(join(root, "docs", "architecture.md"), "# Architecture\n");
   return root;
@@ -128,7 +128,7 @@ test("a directory inside a Git work tree is checked even without a .git entry of
   mkdirSync(join(parent, ".git"));
   const root = join(parent, "work");
   mkdirSync(join(root, "docs"), { recursive: true });
-  writeFileSync(join(root, "zensical.toml"), 'repo_url = "https://github.com/TheRuneForge/quill"\n');
+  writeFileSync(join(root, "mkdocs.yml"), "repo_url: https://github.com/TheRuneForge/quill\n");
   writeFileSync(join(root, "README.md"), "# Home\n");
   mkdirSync(join(root, "custom-sources"));
   const sentinel = join(root, "custom-sources", "keep.txt");

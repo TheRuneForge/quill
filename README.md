@@ -210,19 +210,15 @@ python -m pytest -q
 - `infra/migrations/` innehåller D1-migreringarna.
 - `kontakter/` är Python-verktygen som underhåller kontaktregistret (`scraper`, `verify`, `tests`).
 - `tools/` har `deploy.sh`, `render.mjs`, `check-addresses.mjs` och dokumentationsverktygen; `scripts/verify-production.mjs` kontrollerar en driftsatt instans.
-- `docker/` och `Dockerfile` kör appen i en container med `docker/scheduler.mjs` som ersättning för cron-triggern. `overrides/` och `zensical.toml` styr dokumentationssajten.
+- `docker/` och `Dockerfile` kör appen i en container med `docker/scheduler.mjs` som ersättning för cron-triggern. `overrides/` och `mkdocs.yml` styr dokumentationssajten.
 
 ## Kontinuerlig integration
 
 | Arbetsflöde | Utlösare | Gör |
 |---|---|---|
-| `ci.yml` | merge queue | `npm ci` och `npm run validate` i `app/`, torrkörning av `tools/deploy.sh`, verktygstesterna och `tools/check-addresses.mjs`, samt Python-testerna i `kontakter/`; täckningen (c8 och pytest-cov) laddas upp som Cobertura till GitHub Code Quality |
-| `pr-ci.yml` | när en pull request markeras redo, och vid push till Dependabots grenar | samma jobb som `ci.yml`, så att rulesetets krävda kontroller också rapporterar på pull requestens huvud; täckningsuppladdningen hoppas över för forks och Dependabot |
-| `pages.yml` | `main`, manuell körning | bygger dokumentationen och publicerar den på GitHub Pages från `main`; byggs inte på pull requests |
-| `security.yml` | merge queue, varje vecka | Semgrep och Trivy (filsystemsskanning) med SARIF-uppladdning till kodskanningen; pull requests från forks laddar inte upp SARIF utan får en textsammanfattning i jobbloggen |
-| `pr-security.yml` | när en pull request markeras redo, och vid push till Dependabots grenar | samma jobb och SARIF-kategorier som `security.yml`; forks och Dependabot laddar inte upp SARIF utan får en textsammanfattning i jobbloggen |
-| `claude.yml` | kommentarer, granskningar och nya ärenden | Claude Code svarar på förfrågningar i ärenden och pull requests |
+| `ci.yml` | pull requests mot `dev` | Kör appens validering och tester, verktygs- och Python-tester samt täckningsrapportering |
+| `docs.yml` | `main`, manuell körning | Bygger dokumentationen med MkDocs från Ubuntus APT-arkiv och publicerar den på GitHub Pages från `main` |
 
-Åtgärderna är fästa vid commit-SHA. Merge sker via GitHubs egen merge queue. Tilldelning, säkerhetslarm och beroendeverktyg beskrivs i `docs/agents/repository-automation.md`.
+Åtgärderna är fästa vid commit-SHA. Merge sker via GitHubs egen merge queue. Dependabot och repots regler beskrivs i `docs/agents/repository-automation.md`.
 
 English: see [docs/eng/README.md](docs/eng/README.md).

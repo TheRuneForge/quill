@@ -1,0 +1,18 @@
+site_name: Quill
+site_description: Webbverktyg för att skriva brev till politiker, myndigheter och redaktioner från sitt eget e-postkonto.
+repo_url: https://github.com/TheRuneForge/quill
+docs_dir: site-docs
+site_dir: site
+nav:
+  - Start: index.md
+  - English: eng/README.md
+theme:
+  name: material
+  language: sv
+  custom_dir: overrides
+  font: false
+  features:
+    - content.code.copy
+    - navigation.footer
+    - navigation.top
+    - search.highlight
