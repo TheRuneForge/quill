@@ -2,87 +2,75 @@
 
 ## Mindset
 
-Automated reviews and code scanning run only after
-"Ready for review". They confirm finished work; they
-are not a way to find faults. Find and fix every fault
-yourself while the pull request is a draft.
+Automated reviews and code scanning run only after "Ready for review". They confirm finished work; they are not a debugging environment. Find and fix defects locally while the pull request is a Draft.
 
 ## Principles
 
-- Do exactly what is asked. No extra files, tools,
-  languages or rule changes.
-- Look it up before you say it. Before you state a
-  fact or write anything that depends on one (a tool,
-  library, API, service, setting, file, command,
-  version, a past event, anything), read the primary
-  source first: the official documentation, the code,
-  the config or the output of a command. Do it before
-  answering, not after the owner pushes back. Do not
-  answer from memory and do not guess. If a source
-  cannot be reached, try another route to the same
-  source. If that fails too, say which part is
-  unchecked and why, and do not present it as fact.
-- Understand the whole before the details. Read the
-  whole change and its purpose first and settle how
-  the parts fit together. Only then look at single
-  lines or sentences. Do not run review rounds on
-  fragments.
-- Nothing personal in code or docs. Generic
-  placeholders only.
-- Don't forward your own notifications, it's
-  considered spam and flooding and is strictly
-  prohibited.
-
-## Commits
-
-- Commit only when the change is worth committing.
-  Prefer one coherent commit over several small ones.
+- Follow the owner's instructions exactly. Do not add unrelated scope, files, tools, languages or policy changes.
+- Verify facts against primary sources: repository code and configuration, official documentation, or command output. Do not guess. If a fact cannot be verified, say what remains unchecked.
+- Understand the complete change and its purpose before reviewing individual lines.
+- Never authorize CodeRabbit or another bot to auto-fix, commit, push, open pull requests, or change repository settings unless the owner explicitly approves it.
+- Never enable or use paid, usage-based or on-demand review credits, or purchase add-ons, without the owner's explicit approval.
+- Do not forward notifications or create unnecessary noise.
 
 ## Resource efficiency
 
-- Inspect the current state and the complete scope before changing anything.
-- Validate locally before pushing. Batch related changes into one coherent commit and one push per repository.
-- Run only checks relevant to the change. Do not rerun successful workflows without a reason or use CI/review bots to discover basic defects.
+- Inspect the current state and complete scope before changing anything.
+- Validate locally before pushing.
+- Batch related fixes into one coherent, signed commit and one push per repository per fix round.
+- Run only checks relevant to the change. Do not rerun successful workflows without a reason.
+- Never use CI or review bots as debugging environments or to discover basic defects.
 - Prefer simple, maintainable solutions that minimize lifetime compute, CI, review and maintenance costs.
+
+## Commits
+
+- Use Conventional Commits with an imperative subject of at most 72 characters.
+- Prefer one coherent commit per repository per fix round; avoid micro-commits and repeated pushes.
+- Keep configured commit signing enabled. Do not disable signing to make a commit succeed.
 
 ## Pull requests
 
-1. Open each change as a draft pull request. A draft is the active work state.
-2. While it is a draft, inspect the complete change and run relevant local tests, linters, code review and security review. Fix all findings before marking it ready. Batch related fixes; prefer one coherent commit and one push. Do not use CI or review bots as debugging environments.
-3. When the change is final, mark the PR **Ready for review** and enable auto-merge with squash (`gh pr merge --auto --squash`) in the same step. This applies to every PR, whether owner review is required or not. Auto-merge is allowed repository-wide but is opt-in per PR, so explicitly enable it. GitHub must wait for every required check and approval. Never bypass or weaken them. Leave auto-merge enabled while a required human approval is pending.
-4. Never push to a Ready PR. If a correction is needed before merge, disable auto-merge, convert it back to draft, batch the fix, run local checks, then mark it ready and re-enable auto-merge.
-5. Work unrelated to an open PR goes in a new draft PR.
-6. A PR gets at most two fix rounds. If it is still wrong after the second, convert it back to draft, run a full code and security review, and reconsider the implementation; rewrite it on a new branch if necessary. Do not use GitHub CI as a debugging environment.
-7. Feature and maintenance PRs target `dev`; never push directly to `dev` or `main`. Promotion from `dev` to `main` is owner-controlled; agents do not create or merge that promotion.
-8. Do not manually merge PRs or use merge/rebase commits. Use GitHub auto-merge with squash. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
-9. GitHub automatically deletes merged PR branches. If a defect is found after merge, fix it with a new corrective PR. Never rewrite or force-push shared branch history, and never treat a merge to `main` as irreversible.
+1. Open every change as a Draft pull request. Draft is the active work state.
+2. While it is Draft, inspect the complete change and run relevant local tests, linters, code review and security review. Fix findings locally and batch related changes.
+3. When implementation is complete and local validation passes, mark the PR Ready for review. Do not enable auto-merge yet. Public open-source repositories may require a manual CodeRabbit trigger; marking a PR Ready does not prove a review has started.
+4. **CodeRabbit review gate:**
+   - Require a completed CodeRabbit review of the current PR head before considering review complete. A `SKIPPED` result, rate-limit reply, or green check without a review submission is not a review.
+   - If automatic review does not start, use the Trigger review checkbox in CodeRabbit's status comment or comment `@coderabbitai review`. Use `@coderabbitai full review` only when CodeRabbit says the latest commit was already reviewed and a full pass is needed.
+   - Verify that the CodeRabbit review's commit SHA exactly matches the current PR head SHA. Any later commit makes that review stale.
+   - If rate-limited, check availability once, wait for the included allowance to replenish, then issue one review trigger. Follow up until a real review is published. Do not repeatedly trigger reviews or push commits to consume the allowance.
+   - Do not use paid or on-demand review credits. Wait for the included allowance unless the owner explicitly approves a cost.
+5. If a finding requires a change, disable auto-merge if enabled, convert the PR back to Draft, fix the complete set of open findings in one coherent signed commit and one push, validate locally, then mark it Ready and obtain a fresh review. Never push new work to a Ready PR.
+6. Enable squash auto-merge only after the current-head review is complete, findings have been resolved or explicitly assessed, required checks are green, and required human approvals are present. Bind auto-merge to the reviewed SHA:
+   `gh pr merge --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA"`
+   Keep auto-merge disabled while review is pending. If a new commit appears after auto-merge is enabled, disable it and repeat the review gate.
+7. Work unrelated to an open PR goes in a new Draft PR.
+8. A PR gets at most two fix rounds. If it is still wrong after the second, stop iterative pushes, perform a full re-analysis and reconsider or redesign the change on a new branch.
+9. Feature and maintenance PRs target `dev`. Never push directly to `dev` or `main`. Promotion from `dev` to `main` is owner-controlled; agents do not create or merge that promotion.
+10. Do not manually merge PRs or use merge/rebase commits. Use GitHub auto-merge with squash. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
+11. GitHub automatically deletes merged head branches. If a defect is found after merge, fix it with a new corrective PR. Never rewrite or force-push shared branch history.
 
-## Findings
+## Zensical exception
 
-- Fix a finding with a code change.
-- Resolve a thread only when the finding is fixed, or
-  shown to be wrong with evidence.
+Zensical 0.1.6 is an explicit exception to the APT-only package requirement across all five repositories. Where a repository uses Zensical, install it from PyPI in an isolated `.venv-docs` and pin it in `requirements-docs.txt`. Python and the virtual-environment base still come from Ubuntu APT. This exception applies only to Zensical; do not generalize it to other packages or tools. Repositories using MkDocs Material from Ubuntu APT do not use this exception.
+
+## Findings and repository settings
+
+- Fix findings with a code change. Resolve a review thread only when the finding is fixed or shown to be wrong with evidence.
 - Do not change GitHub repository settings or rulesets unless the owner explicitly asks. Report discrepancies; never silently weaken protections.
 
 ## Repository and documentation
 
-- Settings belong in files in the repository
-  (`wrangler.jsonc`, workflows, scripts), not in a
-  dashboard, so that a clone needs as little hand work
-  as possible.
-- Documentation explains each step in plain words for
-  readers who are not experts.
+- Keep settings in repository files and configuration rather than dashboards where possible, so a clone needs minimal manual setup.
+- Write documentation in plain language for readers who are not experts.
+- Keep repository-specific automation documentation accurate. Do not describe a workflow, labeler, assignment rule or alert process unless the corresponding implementation exists.
 
 ## Language
 
-- Code, commits, PRs and labels in English.
-- Documentation in English first, with a Swedish copy
-  in `/sv`. You make sure that the documentation
-  exists in both languages in respective places.
-- Talk to the owner in Swedish, briefly, and report
-  only what was added, changed or removed.
+- Code, commits, pull requests and labels are in English.
+- Write documentation in English first, with a Swedish copy in `/sv` where the repository maintains one.
+- Communicate with the owner in Swedish, briefly, and report only what changed, what was verified, and what remains blocked.
 
 ## Where to read more
 
-- `docs/agents/ubuntu-baseline.md` before changing a runner label, a toolchain install or the Dependabot configuration.
-- `docs/agents/repository-automation.md` for the pull-request routine, merge policy, assignees and security alert issues.
+- `docs/agents/ubuntu-baseline.md` before changing runner labels, toolchain installation, Ubuntu package pins or Dependabot configuration.
+- `docs/agents/repository-automation.md` for pull request lifecycle, branch protection, workflows, release and documentation automation.

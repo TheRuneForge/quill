@@ -20,8 +20,8 @@ Vad repot gör automatiskt och vad det behöver från ägaren. Läs detta innan 
 2. Slutför lokala tester, lintning, kodgranskning och säkerhetsgranskning. Samla fixar och pushar; använd inte CI för iterativ felsökning.
 3. När ändringen är färdig, markera PR:en Ready for review. Det kan starta automatisk CodeRabbit-granskning endast där repot är berättigat; publika repos med färre än 10 stjärnor får ingen automatisk granskning. Aktivera inte auto-merge ännu.
 4. Verifiera att CodeRabbit har granskat aktuell PR-commit. SKIPPED, Review rate limited eller en grön status utan en faktisk granskning räcker inte. I dessa publika repos med färre än 10 stjärnor startas granskningen manuellt, antingen genom kryssrutan Trigger review i CodeRabbits statuskommentar eller genom kommentaren @coderabbitai review. Kommentaren granskar commits som pushats sedan föregående granskning. Om CodeRabbit säger att senaste committen redan granskats och en fullständig ny granskning behövs, använd @coderabbitai full review. Kontrollera att granskningskvittots commit-SHA motsvarar aktuell PR-head. Vid kvotbegränsning: kontrollera med @coderabbitai rate limit, vänta tills kapacitet fyllts på och använd sedan en av metoderna en gång. Undvik upprepade begäranden och onödiga pushar. Varje ny commit efter granskning kräver en ny granskning före merge.
-5. Bedöm granskningsfynden och åtgärda dem som gäller. Hämta SHA-värdet från den senaste CodeRabbit-granskningen, kontrollera att det motsvarar aktuell PR-head och aktivera sedan auto-merge med squash och --match-head-commit "$REVIEWED_HEAD_SHA". Pusha inte efter att auto-merge aktiverats; om en ny commit tillkommer ska auto-merge stängas av och granskningsflödet göras om.
-6. GitHub väntar på återstående obligatoriska statuskontroller och mänskliga godkännanden. Låt auto-merge vara aktiverat medan dessa återstående krav inväntas. Kringgå, försvaga eller ta aldrig bort skydd i tysthet. Frys PR-head efter att auto-merge aktiverats: GitHub kan låta auto-merge vara aktivt även efter att en användare med skrivrättighet pushat en ny commit, och CodeRabbit är ingen obligatorisk GitHub-statuskontroll. Om en ny commit tillkommer, stäng av auto-merge omedelbart och gör om granskningsflödet.
+5. Bedöm alla granskningsfynd och åtgärda eller motivera dem. Hämta SHA-värdet från den senaste CodeRabbit-granskningen och kontrollera att det motsvarar aktuell PR-head. Kontrollera att samtliga obligatoriska statuskontroller är gröna och att alla obligatoriska mänskliga godkännanden finns. Aktivera först därefter auto-merge med squash och --match-head-commit "$REVIEWED_HEAD_SHA". Det binder aktiveringen till den granskade committen.
+6. När granskad head, obligatoriska kontroller och godkännanden är uppfyllda kan GitHub squash-merga PR:en omedelbart. Frys head fram till merge. Kringgå, försvaga eller ta aldrig bort skydd i tysthet. Om en ny commit tillkommer före merge ska auto-merge stängas av och granskningsflödet göras om.
 7. Om ett nytt fynd kommer eller någon pushar en ny commit före merge: stäng av auto-merge omedelbart, återför PR:en till Draft, åtgärda alla fynd i en sammanhängande ändring, validera lokalt, markera den Ready igen och invänta en ny CodeRabbit-granskning av den nya committen innan auto-merge aktiveras. Pusha inte nytt arbete till en Ready-PR utan att begära en ny granskning.
 8. Efter lyckad squash-merge tar GitHub automatiskt bort head-grenen. Om ett fel upptäcks senare, öppna en ny korrigerande PR; skriv inte om delad historik och behandla inte merge till `main` som oåterkallelig.
 
@@ -75,14 +75,16 @@ flowchart TD
     I --> F
     G -- Nej --> J[Undersök saknad eller överhoppad granskning]
     J --> F
-    F -- Ja --> K[Kräver fynden en ny commit?]
-    K -- Ja --> X[Återgå till Draft; åtgärda och validera lokalt]
-    X --> D
-    K -- Nej --> L[Aktivera auto-merge med squash]
-    L --> M[Är återstående kontroller och godkännanden klara?]
-    M -- Nej --> N[Vänta; behåll skydden]
-    N --> M
-    M -- Ja --> O[GitHub squash-mergar PR:en]
+    F -- Ja --> K[Är fynden åtgärdade eller uttryckligen bedömda?]
+    K -- Nej --> X[Återgå till Draft; åtgärda och validera lokalt]
+    X --> C
+    K -- Ja --> Y{Har en ny commit pushats efter granskningen?}
+    Y -- Ja --> X
+    Y -- Nej --> L[Är alla obligatoriska kontroller och godkännanden klara?]
+    L -- Nej --> M[Vänta; håll auto-merge avstängt]
+    M --> L
+    L -- Ja --> N[Aktivera SHA-bunden auto-merge med squash]
+    N --> O[GitHub squash-mergar PR:en]
     O --> P[GitHub tar bort den mergade grenen]
     P --> Q[Upptäcks ett fel senare?]
     Q -- Ja --> R[Öppna en ny korrigerande PR]
@@ -91,11 +93,11 @@ flowchart TD
 
 ## Etiketter
 
-Repot har inget .github/workflows/labeler.yml eller .github/labeler.yml. Etiketter på issues och pull requests hanteras manuellt av underhållarna i GitHub; inga sökvägs- eller titelbaserade etiketter synkroniseras automatiskt.
+Repot har inget .github/workflows/labeler.yml eller .github/labeler.yml. Underhållarna sätter etiketter på issues och pull requests manuellt; ingen automatisk synkronisering utifrån sökväg eller titel är konfigurerad. Dependabot-PR:er får däremot etiketten dependencies via .github/dependabot.yml.
 
 ## Ansvariga
 
-Repot har inget .github/workflows/assign.yml. Nya issues och pull requests tilldelas inte automatiskt av ett workflow. En underhållare tilldelar ansvarig manuellt i GitHub när det behövs.
+Repot har inget .github/workflows/assign.yml. Underhållarna tilldelar issues och pull requests manuellt när det behövs. Dependabot-PR:er är undantaget och tilldelas automatiskt enligt .github/dependabot.yml.
 
 ## Säkerhetslarm
 
@@ -121,4 +123,4 @@ Med Workers Builds hittar eller skapar tools/setup.mjs Cloudflare Access-applika
 
 ## GitHub Actions-referenser
 
-Använd de release-taggar för actions som redan valts för arbetsflödena (till exempel actions/checkout@v7). Kräv inte commit-SHA-pinning. Dependabot håller action-referenserna aktuella.
+Behåll GitHub Actions-referenser på valda release-taggar; upplösta commit-SHA:er dokumenteras i `.github/workflows/actions.lock`. Uppdatera låsfilen med `gh actions-lock` när en workflow-action ändras.
