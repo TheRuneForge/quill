@@ -157,7 +157,7 @@ if (isWithin(source, out)) {
   }).trim();
   if (trackedFiles) throw new Error("Refusing to delete tracked files from the output directory.");
 }
-const SKIP = new Set(["node_modules", ".wrangler", "dist", ".dev.vars", ".git", ".github"]);
+const SKIP = new Set(["node_modules", ".wrangler", "dist", ".dev.vars", ".git", ".github", ".venv-docs"]);
 const TEXT = new Set([
   ".js",
   ".mjs",

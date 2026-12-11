@@ -217,7 +217,7 @@ python -m pytest -q
 | Arbetsflöde | Utlösare | Gör |
 |---|---|---|
 | `ci.yml` | pull requests mot `dev` | Kör appens validering och tester, verktygs- och Python-tester samt täckningsrapportering |
-| `docs.yml` | `main`, manuell körning | Bygger dokumentationen med MkDocs från Ubuntus APT-arkiv och publicerar den på GitHub Pages från `main` |
+| `docs.yml` | `main`, manuell körning | Bygger dokumentationen med Zensical i en separat Python-miljö och publicerar den på GitHub Pages från `main` |
 
 Åtgärderna är fästa vid commit-SHA. Merge sker via GitHubs egen merge queue. Dependabot och repots regler beskrivs i `docs/agents/repository-automation.md`.
 

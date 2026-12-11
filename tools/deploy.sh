@@ -72,10 +72,10 @@ cd "$out/app"
 
 if [ "${SKIP_DOCS:-}" = 1 ]; then
   :
-elif python3 -c 'import ensurepip, venv' 2>/dev/null; then
+elif python3 -c 'import sys, ensurepip, venv; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
   sh tools/docs-cloudflare.sh app/public >/dev/null
 else
-  echo "python3 with venv was not found; deploying without the documentation under /docs." >&2
+  echo "python3 3.11 or newer with venv was not found; deploying without the documentation under /docs." >&2
 fi
 
 # wrangler.jsonc is at the top of the copy; wrangler runs from app, where it is installed.
