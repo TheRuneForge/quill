@@ -20,8 +20,8 @@ What the repository does by itself, and what it needs from the owner. Read this 
 2. Complete local tests, linting, code review and security review. Batch fixes and pushes; do not spend CI runs on iterative debugging.
 3. Once the change is final, mark it Ready for review. This may start automatic CodeRabbit review only where the repository is eligible; public repositories with fewer than 10 stars do not receive automatic reviews. Do not enable auto-merge yet.
 4. Verify a completed CodeRabbit review of the current PR head. SKIPPED, Review rate limited, or a green status without a completed review is insufficient. For these public repositories with fewer than 10 stars, start a manual review either with the Trigger review checkbox in CodeRabbit's status comment or by commenting @coderabbitai review. The comment reviews commits pushed since the last review. If CodeRabbit says the last commit was already reviewed and a full pass is needed, use @coderabbitai full review. Verify that the resulting review's commit SHA matches the current PR head. If rate-limited, check availability with @coderabbitai rate limit, wait for the rolling allowance to replenish, then use one trigger once. Avoid repeated review requests and pushes that consume review capacity. Any new commit after review requires a fresh review before merge.
-5. Resolve or explicitly assess the review findings. Capture the SHA from the latest CodeRabbit review, verify it equals the current PR head, then enable auto-merge with squash using gh pr merge --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA". This binds auto-merge enablement to the reviewed head. Do not push after enabling auto-merge; if a new commit appears, disable auto-merge and repeat the review gate.
-6. GitHub waits for the remaining required status checks and human approvals. Leave auto-merge enabled while waiting for those remaining requirements. Never bypass, weaken or silently remove them. Keep the PR head frozen after enabling auto-merge: GitHub can keep auto-merge enabled after a write-access user pushes a new commit, and CodeRabbit is not a required GitHub status check. If a new commit appears, disable auto-merge immediately and repeat the review gate.
+5. Resolve or explicitly assess every review finding. Capture the SHA from the latest CodeRabbit review and verify it equals the current PR head. Confirm that every required status check is green and every required human approval is present. Only then enable auto-merge with squash using gh pr merge --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA". This binds auto-merge enablement to the reviewed head.
+6. With the reviewed head, required checks and approvals all satisfied, GitHub can squash-merge the PR immediately. Keep the head frozen until merge. Never bypass, weaken or silently remove protections. If a new commit appears before merge, disable auto-merge and repeat the review gate.
 7. If a finding arrives or any new commit is pushed before merge, disable auto-merge immediately, return the PR to draft, fix the complete set of findings in a coherent batch, validate locally, then mark it ready and obtain a fresh CodeRabbit review before enabling auto-merge again. Do not push new work to a Ready PR without a new review.
 8. After a successful squash merge, GitHub deletes the head branch automatically. If a defect is discovered later, open a new corrective PR; do not rewrite shared branch history or treat main as irreversible.
 
@@ -53,7 +53,6 @@ CodeRabbit Configuration V3
 
 Do not copy a V2 YAML example and merely add `version: 3`. V3 changes the configuration layout and canonical field names; unknown or retired keys are rejected rather than translated. V3 custom pre-merge checks and path instructions are maintained as Markdown files under `.coderabbit/`, while the repository opts in through its primary `.coderabbit.yaml` or `.coderabbit.config.ts`. Migrate each repository using CodeRabbit's current V3 migration guidance and validate the effective configuration before relying on it. Do not introduce a repository configuration file solely to control the review quota: quota continuation is an organization-level billing setting, not a V3 repository YAML option.
 
-These public repositories have fewer than 10 stars, so CodeRabbit disables automatic reviews. Start a manual review with either the Trigger review checkbox in its status comment or an @coderabbitai review comment. The comment reviews only commits pushed since the previous review; use @coderabbitai full review to review the entire changeset. Do not assume that marking a PR Ready starts a review. Bind auto-merge to the reviewed SHA with --match-head-commit and do not push after enabling it. If automatic review later becomes available, avoid incremental reviews on every push so a single finished PR does not consume repeated review events. Confirm the effective settings with @coderabbitai configuration.
 
 The included allowance is per developer and refills over a rolling window. Adaptive fair-use limits can lower the available hourly refill rate; the review receipt and `@coderabbitai rate limit` report show the rate and remaining reviews for this account. For exact continuation and billing behavior, see CodeRabbit's [review rate limits](https://docs.coderabbit.ai/management/rate-limits.md) and [usage-based reviews](https://docs.coderabbit.ai/management/usage-based-addon.md) documentation.
 
@@ -75,23 +74,27 @@ flowchart TD
     I --> F
     G -- No --> J[Investigate missing or skipped review]
     J --> F
-    F -- Yes --> K{Do findings require a new commit?}
-    K -- Yes --> X[Return to Draft; fix and validate locally]
+    F -- Yes --> K{Findings resolved or explicitly assessed?}
+    K -- No --> X[Return to Draft; fix and validate locally]
     X --> D
-    K -- No --> L[Enable auto-merge with squash]
-    L --> M{Remaining required checks and approvals satisfied?}
-    M -- No --> N[Wait; keep protections in force]
-    N --> M
-    M -- Yes --> O[GitHub squash-merges PR]
+    K -- Yes --> L{All required checks and approvals satisfied?}
+    L -- No --> M[Wait; keep auto-merge disabled]
+    M --> L
+    L -- Yes --> N[Enable SHA-bound squash auto-merge]
+    N --> O[GitHub squash-merges PR]
     O --> P[GitHub deletes merged branch]
     P --> Q{Defect found later?}
     Q -- Yes --> R[Open a new corrective PR]
     Q -- No --> S[Continue development]
 ~~~
 
+## Labels
+
+There is no .github/workflows/labeler.yml or .github/labeler.yml in this repository. Maintainers apply issue and pull request labels manually; no path- or title-based label synchronization is configured. Dependabot PRs receive the dependencies label through .github/dependabot.yml.
+
 ## Assignees
 
-There is no .github/workflows/assign.yml in this repository. GitHub does not automatically assign new issues or pull requests through a repository workflow; maintainers assign them manually when needed.
+There is no .github/workflows/assign.yml in this repository. Maintainers assign issues and pull requests manually when needed. Dependabot PRs are the exception: .github/dependabot.yml assigns them to the configured owner.
 
 ## Security alerts
 
@@ -117,8 +120,4 @@ With Workers Builds, `tools/setup.mjs` finds or creates the Cloudflare Access ap
 
 ## GitHub Actions references
 
-Use the action release tags already chosen for the workflows (for example, `actions/checkout@v7`). Do not require commit-SHA pinning. Dependabot keeps the action references current.
-
-## Documentation tooling
-
-The docs workflow installs Python and venv from Ubuntu APT with major.minor pins. Zensical 0.1.6 and every resolved Python dependency are pinned in requirements-docs.txt and installed from PyPI into the ignored, repository-local .venv-docs/. This is the one documented exception to the APT-only toolchain rule. The environment is used only for documentation and is separate from the application's Python tools and dependencies.
+Pin every GitHub Actions dependency to a full commit SHA and retain the release tag in the inline comment. Keep `.github/workflows/actions.lock` in sync and inspect the workflow references after each update.
