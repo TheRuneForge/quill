@@ -21,11 +21,6 @@ const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
 
 const found = [];
 
-function findUrlPrefix(line, matchIndex) {
-  const token = line.slice(0, matchIndex).split(/[\s"\x27\x60<>]/).pop() ?? "";
-  return token.match(/(?:^|[=(\x5B])([a-z][a-z0-9+.-]*:\/\/.*)$/i)?.[1] ?? null;
-}
-
 function isRecognizedUrlHost(host) {
   if (host === "localhost") return true;
   if (host.startsWith("[") && host.endsWith("]")) {
@@ -35,14 +30,15 @@ function isRecognizedUrlHost(host) {
   return host.split(".").every((label) => /^[a-z0-9-]+$/i.test(label));
 }
 
-function isPortDelimitedAddress(authorityHost) {
-  const hostEnd = authorityHost.startsWith("[")
-    ? authorityHost.indexOf("]") + 1
-    : authorityHost.indexOf(":");
-  if (hostEnd <= 0 || authorityHost[hostEnd] !== ":") return false;
+function isPortDelimitedAddress(authorityPrefix) {
+  const hostAndPort = authorityPrefix.slice(authorityPrefix.lastIndexOf("@") + 1);
+  const hostEnd = hostAndPort.startsWith("[")
+    ? hostAndPort.indexOf("]") + 1
+    : hostAndPort.indexOf(":");
+  if (hostEnd <= 0 || hostAndPort[hostEnd] !== ":") return false;
 
-  const host = authorityHost.slice(0, hostEnd);
-  const portTail = authorityHost.slice(hostEnd + 1);
+  const host = hostAndPort.slice(0, hostEnd);
+  const portTail = hostAndPort.slice(hostEnd + 1);
   const separator = portTail.match(/^\d+[,&;]/);
   if (!separator || !isRecognizedUrlHost(host)) return false;
 
@@ -50,16 +46,34 @@ function isPortDelimitedAddress(authorityHost) {
   return remainder === "" || /^[\w-]+=[\w.%+-]*$/i.test(remainder);
 }
 
-function isUrlAuthorityAddress(line, matchIndex, urlPrefix) {
-  const urlStart = matchIndex - urlPrefix.length;
-  const authorityStart = urlStart + urlPrefix.indexOf("://") + 3;
-  const scheme = urlPrefix.slice(0, urlPrefix.indexOf("://")).toLowerCase();
+function findUserInfoMaskRange(line, urlMatch) {
+  const authorityStart = urlMatch.index + urlMatch[0].length;
+  const scheme = urlMatch[0].slice(0, urlMatch[0].indexOf("://")).toLowerCase();
   const authorityDelimiter = scheme === "http" || scheme === "https" ? /[/?#\\]/ : /[/?#]/;
   const authorityEndOffset = line.slice(authorityStart).search(authorityDelimiter);
   const authorityEnd = authorityEndOffset < 0 ? line.length : authorityStart + authorityEndOffset;
-  const authorityPrefix = line.slice(authorityStart, matchIndex);
-  const authorityHost = authorityPrefix.slice(authorityPrefix.lastIndexOf("@") + 1);
-  return matchIndex < authorityEnd && !isPortDelimitedAddress(authorityHost);
+  const authority = line.slice(authorityStart, authorityEnd);
+  const credentialSeparator = authority.lastIndexOf("@");
+  if (credentialSeparator < 0) return null;
+
+  const portDelimitedAddress = [...authority.matchAll(ADDRESS)].find((match) =>
+    isPortDelimitedAddress(authority.slice(0, match.index)),
+  );
+  if (portDelimitedAddress) {
+    return { start: authorityStart, end: authorityStart + portDelimitedAddress.index };
+  }
+  return { start: authorityStart, end: authorityStart + credentialSeparator + 1 };
+}
+
+function maskUrlUserInfo(line) {
+  const characters = line.split("");
+  const urlPrefixes = /[a-z][a-z0-9+.-]*:\/\//gi;
+  for (const urlMatch of line.matchAll(urlPrefixes)) {
+    const range = findUserInfoMaskRange(line, urlMatch);
+    if (!range) continue;
+    for (let index = range.start; index < range.end; index++) characters[index] = " ";
+  }
+  return characters.join("");
 }
 
 function isActionReference(domain, line, matchIndex) {
@@ -74,10 +88,8 @@ function isAllowedAddressDomain(domain, line, matchIndex) {
 }
 
 function checkAddressLine(path, line, index) {
-  for (const match of line.matchAll(ADDRESS)) {
-    const urlPrefix = findUrlPrefix(line, match.index);
-    if (urlPrefix && isUrlAuthorityAddress(line, match.index, urlPrefix)) continue;
-
+  const scanText = maskUrlUserInfo(line);
+  for (const match of scanText.matchAll(ADDRESS)) {
     const domain = match[1].replace(/\.$/, "");
     if (isAllowedAddressDomain(domain, line, match.index)) continue;
     found.push(path + ":" + (index + 1) + ": " + match[0]);
