@@ -169,3 +169,43 @@ test("site and wiki output resolve sponsor image URLs", (t) => {
   assert.match(wiki, /src="https:\/\/github\.com\/TheRuneForge\/quill\/blob\/main\/docs\/assets\/sponsors\/company-light\.svg"/);
   assert.match(wiki, /srcset="https:\/\/github\.com\/TheRuneForge\/quill\/blob\/main\/docs\/assets\/sponsors\/company-dark\.svg"/);
 });
+
+test("wiki navigation uses MkDocs titles and stops at the next top-level key", (t) => {
+  const root = fixture(t);
+  mkdirSync(join(root, "docs/eng"));
+  writeFileSync(join(root, "docs/eng/README.md"), "# English\n");
+  writeFileSync(join(root, "docs/extra.md"), "# Extra\n");
+  writeFileSync(join(root, "mkdocs.yml"), [
+    "repo_url: https://docs.example.com/quill-repo",
+    "nav:",
+    "  - Start: index.md",
+    "",
+    "  - System design: architecture.md",
+    "  - Overview: eng/README.md",
+    "  - Broken entry without a target",
+    "other:",
+    "  - Extra: extra.md",
+    "",
+  ].join("\n"));
+  writeFileSync(join(root, "README.md"), "[Architecture](docs/architecture.md)\n");
+
+  const result = run(root, ["--wiki", "generated/wiki"]);
+  assert.equal(result.status, 0, result.stderr);
+  const wiki = join(root, "generated/wiki");
+  assert.equal(readFileSync(join(wiki, "_Sidebar.md"), "utf8"), [
+    "- [Start](Home)",
+    "- [System design](System-design)",
+    "- [English: Overview](English-Overview)",
+    "- [Källkod på GitHub](https://docs.example.com/quill-repo#readme)",
+    "",
+  ].join("\n"));
+  assert.match(readFileSync(join(wiki, "Home.md"), "utf8"), /\[Architecture\]\(System-design\)/);
+});
+
+test("docs build reports a missing repo_url in the MkDocs configuration", (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, "mkdocs.yml"), "site_name: Quill\n");
+  const result = run(root, []);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /repo_url is missing in mkdocs\.yml/);
+});

@@ -38,6 +38,8 @@ for (const [text, expected] of [
   [["http://[::1]?mail=jane", ["quill-test", "invalidtld"].join(".")].join("@"), 1],
   [["//internal:note real.person", "gmail.com"].join("@"), 1],
   [[`{"u":"https://a.example/x","m":"person@${["quill-test", "invalidtld"].join(".")}"}`].join("@"), 1],
+  [["https://user", "realcompany.com/path"].join("@"), 0],
+  [["https://host.example/path/jane", ["quill-test", "invalidtld"].join(".")].join("@"), 1],
   [["redis://:secret", "host.example.com:6379"].join("@"), 0],
 ]) {
   test(`address check: ${text}`, () => {

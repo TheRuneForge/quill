@@ -22,8 +22,9 @@ registerHooks({
 
 const { signInAccessAdmin, accessConfigured, resetAccessCertCacheForTests } = await import("../src/access-admin.ts");
 const { default: entry } = await import("../src/access-index.ts");
-const { getSessionContext, writeSession } = await import("../src/auth.ts");
-const { hashPassword } = await import("../../shared/crypto.ts");
+const { default: app } = await import("../src/secure-index.ts");
+const { getSessionContext, sessionRemainingSeconds, setPassword, writeSession } = await import("../src/auth.ts");
+const { hashPassword, verifyPassword } = await import("../../shared/crypto.ts");
 type Env = import("../src/db.ts").Env;
 
 const TEAM = "team-name.cloudflareaccess.com";
@@ -83,9 +84,17 @@ function database() {
     sqlite,
     db: {
       prepare: (sql: string) => statement(sql),
-      async batch(statements: { run(): Promise<unknown> }[]) {
-        for (const item of statements) await item.run();
-        return [];
+      async batch(statements: { all(): Promise<unknown> }[]) {
+        sqlite.exec("BEGIN");
+        try {
+          const results = [];
+          for (const item of statements) results.push(await item.all());
+          sqlite.exec("COMMIT");
+          return results;
+        } catch (error) {
+          sqlite.exec("ROLLBACK");
+          throw error;
+        }
       },
       withSession() {
         return this;
@@ -319,4 +328,82 @@ test("the admin API and other methods never mint a session", async () => {
 test("accessConfigured accepts the ACCESS_* names written by tools/setup.mjs", () => {
   assert.equal(accessConfigured({ ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD }), true);
   assert.equal(accessConfigured({ ACCESS_TEAM_DOMAIN: TEAM }), false);
+});
+
+test("password change revokes only the owner's keys and preserves only the current session until its original expiry", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  const { sqlite, env } = setup();
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    INSERT INTO accounts (id, email, password_hash, password_salt, email_verified, created_at)
+    VALUES ('owner', 'owner@example.com', 'h', 's', 1, 1),
+           ('other', 'other@example.com', 'h', 's', 1, 1);
+    INSERT INTO api_keys (id, account_id, key_hash, name, created_at)
+    VALUES ('owner-key', 'owner', 'h1', 'Owner key', 1),
+           ('other-key', 'other', 'h2', 'Other key', 1);
+  `);
+  const readOwner = () => sqlite.prepare("SELECT * FROM accounts WHERE id = 'owner'").get()!;
+  const authenticatedAt = Date.now() - 1000;
+  const put = t.mock.method(env.SESSIONS, "put");
+  await writeSession(env, "current", readOwner(), authenticatedAt, 7);
+  await writeSession(env, "other", readOwner(), authenticatedAt, 60);
+  assert.equal(await sessionRemainingSeconds(env, "current"), 7);
+  assert.deepEqual(put.mock.calls.slice(0, 2).map(({ arguments: args }) => args[2]), [
+    { expirationTtl: 60 }, { expirationTtl: 60 },
+  ]);
+
+  // Pretend a read immediately after the write sees the previous account snapshot.
+  const staleOwner = readOwner();
+  const prepare = env.DB.prepare.bind(env.DB);
+  let passwordWritten = false;
+  const batch = env.DB.batch.bind(env.DB);
+  t.mock.method(env.DB, "batch", async (statements: D1PreparedStatement[]) => {
+    const result = await batch(statements);
+    passwordWritten = true;
+    return result;
+  });
+  const staleRead = t.mock.method(env.DB, "prepare", (sql: string) => {
+    if (passwordWritten && sql === "SELECT * FROM accounts WHERE id = ?") {
+      return { bind: () => ({ first: async () => staleOwner }) };
+    }
+    return prepare(sql);
+  });
+  const response = await app.fetch(new Request("https://example.com/api/set-password", {
+    method: "POST",
+    headers: { Cookie: "session=current", Origin: "https://example.com", "Content-Type": "application/json" },
+    body: JSON.stringify({ newPassword: "new-password-123" }),
+  }), env, { waitUntil() {} } as unknown as ExecutionContext);
+  staleRead.mock.restore();
+  assert.equal(response.status, 200, await response.text());
+  const owner = readOwner();
+  assert.equal(owner.password_set_by_user, 1);
+  assert.ok(await verifyPassword("new-password-123", String(owner.password_hash), String(owner.password_salt)));
+  assert.deepEqual(sqlite.prepare("SELECT id FROM api_keys ORDER BY id").all().map((key) => key.id), ["other-key"]);
+  assert.equal(await getSessionContext(env, "other"), null);
+  assert.equal((await getSessionContext(env, "current"))?.authenticatedAt, authenticatedAt);
+
+  t.mock.timers.tick(6999);
+  assert.equal(await sessionRemainingSeconds(env, "current"), 1);
+  assert.ok(await getSessionContext(env, "current"));
+  t.mock.timers.tick(1);
+  assert.equal(await sessionRemainingSeconds(env, "current"), 0);
+  assert.equal(await getSessionContext(env, "current"), null);
+  assert.equal(await env.SESSIONS.get("session:current"), "owner", "KV can retain an expired session");
+});
+
+test("a missing session binding has no time left, while legacy bindings retain their fallback", async () => {
+  const { sqlite, env } = setup();
+  try {
+    assert.equal(await sessionRemainingSeconds(env, "missing"), 0);
+    await env.SESSIONS.put("sessionbind:legacy", JSON.stringify({ accountId: "owner" }));
+    assert.equal(await sessionRemainingSeconds(env, "legacy"), 24 * 60 * 60);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("updating a missing account cannot report a successful password change", async (t) => {
+  const { sqlite, env } = setup();
+  t.after(() => sqlite.close());
+  await assert.rejects(setPassword(env, "missing", "new-password-123"), /Konto saknas/);
 });
