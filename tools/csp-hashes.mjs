@@ -65,6 +65,50 @@ const hasSrcAttribute = (attributes) => {
   const names = attributes.replace(/=\s*(?:"[^"]*"|'[^']*')/g, "");
   return /(?:^|\s)src(?:\s|=|$)/i.test(names);
 };
+function findOpeningTagEnd(html, start) {
+  let quote = null;
+  let awaitingValue = false;
+  for (let index = start; index < html.length; index++) {
+    const character = html[index];
+    if (quote) {
+      if (character === quote) quote = null;
+      continue;
+    }
+    if (awaitingValue) {
+      if (/\s/.test(character)) continue;
+      if (character === "\"" || character === "'") {
+        quote = character;
+        awaitingValue = false;
+        continue;
+      }
+      awaitingValue = false;
+    }
+    if (character === "=") {
+      awaitingValue = true;
+      continue;
+    }
+    if (character === ">") return index;
+  }
+  return -1;
+}
+
+function* inlineScriptBodies(html) {
+  const openingTags = /<script(?=[\s/>])/gi;
+  for (const match of html.matchAll(openingTags)) {
+    const attributesStart = match.index + match[0].length;
+    const openingTagEnd = findOpeningTagEnd(html, attributesStart);
+    if (openingTagEnd < 0) continue;
+    const closingTag = /<\/script(?=[\s>])/gi;
+    closingTag.lastIndex = openingTagEnd + 1;
+    const closingMatch = closingTag.exec(html);
+    if (!closingMatch) continue;
+    yield {
+      attributes: html.slice(attributesStart, openingTagEnd),
+      code: html.slice(openingTagEnd + 1, closingMatch.index),
+    };
+  }
+}
+
 const scanRoot = resolveWithin(scanArg);
 const hashes = new Set();
 const scan = (dir) => {
@@ -72,9 +116,7 @@ const scan = (dir) => {
     const path = posix.join(dir, entry.name);
     if (entry.isDirectory()) scan(path);
     else if (entry.isFile() && path.endsWith(".html")) {
-      for (const [, attributes, code] of readFileSync(path, "utf8").matchAll(
-        /<script(?=[\s/>])([^>]*)>([\s\S]*?)<\/script(?=[\s>])[^>]*>/gi,
-      )) {
+      for (const { attributes, code } of inlineScriptBodies(readFileSync(path, "utf8"))) {
         if (!hasSrcAttribute(attributes) && code) hashes.add("'sha256-" + createHash("sha256").update(code).digest("base64") + "'");
       }
     }

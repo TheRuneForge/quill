@@ -18,6 +18,7 @@ test("CSP hashes only complete inline script elements", (t) => {
   const apostrophe = "window.ok=1";
   const closingText = 'const x="</script-not>";window.ok=2';
   const quotedAttribute = "window.ok=3";
+  const greaterThanAttribute = "window.ok=4";
   writeFileSync(join(html, "index.html"), [
     "<script data-x=it's>" + apostrophe + "</script>",
     "<script>" + closingText + "</script>",
@@ -25,9 +26,10 @@ test("CSP hashes only complete inline script elements", (t) => {
     "<SCRIPT src data-x>alert(1)</SCRIPT>",
     '<script src="external.js">not inline</script>',
     '<ScRiPt data-note="like src = external.js" data-src="example">' + quotedAttribute + "</sCrIpT >",
+    '<script data-note="a>b">' + greaterThanAttribute + "</script>",
     "<SCRIPT SRC = external.js>also not inline</SCRIPT>",
   ].join("\n"));
   const result = spawnSync(process.execPath, [script, "html"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.stdout.trim().split(/\s+/).sort(), [digest(apostrophe), digest(closingText), digest(quotedAttribute)].sort());
+  assert.deepEqual(result.stdout.trim().split(/\s+/).sort(), [digest(apostrophe), digest(closingText), digest(quotedAttribute), digest(greaterThanAttribute)].sort());
 });

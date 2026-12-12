@@ -38,11 +38,14 @@ for (const path of files) {
       if (urlPrefix) {
         const urlStart = match.index - urlPrefix.length;
         const authorityStart = urlStart + urlPrefix.indexOf("://") + 3;
-        const authorityEndOffset = line.slice(authorityStart).search(/[/?#]/);
+        const scheme = urlPrefix.slice(0, urlPrefix.indexOf("://")).toLowerCase();
+        const authorityDelimiter = scheme === "http" || scheme === "https" ? /[/?#\\]/ : /[/?#]/;
+        const authorityEndOffset = line.slice(authorityStart).search(authorityDelimiter);
         const authorityEnd = authorityEndOffset < 0 ? line.length : authorityStart + authorityEndOffset;
         const authorityPrefix = line.slice(authorityStart, match.index);
         // Punctuation after a port separates a following address from URL userinfo.
-        const hostPortTail = /:\d+[,&;]/.test(authorityPrefix);
+        const authorityHost = authorityPrefix.slice(authorityPrefix.lastIndexOf("@") + 1);
+        const hostPortTail = /^(?:localhost|(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|\[[^\]]+\]):\d+[,&;](?:[A-Za-z0-9_-]+=[A-Za-z0-9._%+-]*)?$/i.test(authorityHost);
         if (match.index < authorityEnd && !hostPortTail) continue;
       }
       const domain = match[1].replace(/\.$/, "");

@@ -216,7 +216,7 @@ python -m pytest -q
 
 | Arbetsflöde | Utlösare | Gör |
 |---|---|---|
-| `ci.yml` | pull requests mot `dev` | Kör appens validering och tester, verktygs- och Python-tester samt täckningsrapportering |
+| `ci.yml` | pull requests mot `dev` och `main` | Kör appens validering och tester, verktygs- och Python-tester samt täckningsrapportering |
 | `docs.yml` | `main`, manuell körning | Bygger dokumentationen med Zensical i en separat Python-miljö och publicerar den på GitHub Pages från `main` |
 
 Workflow-actions använder valda release-taggar; upplösta commit-SHA:er dokumenteras i `.github/workflows/actions.lock`. Merge sker med GitHubs squash-auto-merge; ingen merge-kö används. Dependabot och repots regler beskrivs i `docs/agents/repository-automation.md`.

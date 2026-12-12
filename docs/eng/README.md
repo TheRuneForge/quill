@@ -216,7 +216,7 @@ python -m pytest -q
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `ci.yml` | pull requests targeting `dev` | Runs app validation and tests, tool and Python tests, and coverage reporting |
+| `ci.yml` | pull requests targeting `dev` and `main` | Runs app validation and tests, tool and Python tests, and coverage reporting |
 | `docs.yml` | `main`, manual run | Builds the documentation with Zensical in an isolated Python environment and publishes it to GitHub Pages from `main` |
 
 Workflow action references use their selected release tags; resolved commit SHAs are recorded in `.github/workflows/actions.lock`. Merging uses GitHub squash auto-merge; no merge queue is used. Dependabot and repository rules are described in `docs/agents/repository-automation.md`.
