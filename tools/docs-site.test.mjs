@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -137,4 +137,35 @@ test("a directory inside a Git work tree is checked even without a .git entry of
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /could not check the output directory against Git/);
   assert.equal(readFileSync(sentinel, "utf8"), "keep");
+});
+
+
+test("site and wiki output resolve sponsor image URLs", (t) => {
+  const root = fixture(t);
+  const assets = join(root, "docs/assets/sponsors");
+  mkdirSync(assets, { recursive: true });
+  writeFileSync(join(assets, "company-light.svg"), "<svg/>\n");
+  writeFileSync(join(assets, "company-dark.svg"), "<svg/>\n");
+  writeFileSync(join(root, "README.md"), [
+    "# Home",
+    "<picture>",
+    '  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/company-dark.svg">',
+    '  <img src="docs/assets/sponsors/company-light.svg" alt="Company sponsor">',
+    "</picture>",
+    "",
+  ].join("\n"));
+
+  const site = run(root, []);
+  assert.equal(site.status, 0, site.stderr);
+  const page = readFileSync(join(root, "site-docs/index.md"), "utf8");
+  assert.match(page, /src="assets\/sponsors\/company-light\.svg"/);
+  assert.match(page, /srcset="assets\/sponsors\/company-dark\.svg"/);
+  assert.ok(existsSync(join(root, "site-docs/assets/sponsors/company-light.svg")));
+  assert.ok(existsSync(join(root, "site-docs/assets/sponsors/company-dark.svg")));
+
+  const wikiBuild = run(root, ["--wiki", "generated/wiki"]);
+  assert.equal(wikiBuild.status, 0, wikiBuild.stderr);
+  const wiki = readFileSync(join(root, "generated/wiki/Home.md"), "utf8");
+  assert.match(wiki, /src="https:\/\/github\.com\/TheRuneForge\/quill\/blob\/main\/docs\/assets\/sponsors\/company-light\.svg"/);
+  assert.match(wiki, /srcset="https:\/\/github\.com\/TheRuneForge\/quill\/blob\/main\/docs\/assets\/sponsors\/company-dark\.svg"/);
 });
