@@ -1,0 +1,21 @@
+# .github/workflows/no-suppressions.yml
+name: no-suppressions
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Stoppa nya tystningsdirektiv
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          diff=$(git diff -U0 "$BASE...HEAD" -- . ':!.github/workflows/no-suppressions.yml')
+          if grep -Ei '^\+.*(codeql\[|lgtm\[|nosemgrep|noqa|eslint-disable|@ts-ignore|@ts-nocheck|@ts-expect-error|type: *ignore)' <<<"$diff"; then
+            echo "Nya tystningsdirektiv hittades. Åtgärda orsaken."
+            exit 1
+          fi
