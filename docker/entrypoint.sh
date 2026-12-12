@@ -96,9 +96,9 @@ emit_var() {
       exit 1
       ;;
   esac
-  case "$value" in *'\' ) echo "$name must not end with a backslash." >&2; exit 1 ;; esac
+  case "$value" in *'\' ) echo "$name must not end with a backslash." >&2; exit 1 ;; *) : ;; esac
   if [ "$name" = ADMIN_PASSWORD ]; then
-    case "$value" in *'\'* ) echo "ADMIN_PASSWORD must not contain backslashes." >&2; exit 1 ;; esac
+    case "$value" in *'\'* ) echo "ADMIN_PASSWORD must not contain backslashes." >&2; exit 1 ;; *) : ;; esac
   fi
   printf "%s='%s'\n" "$name" "$value"
 }
