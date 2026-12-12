@@ -126,6 +126,13 @@ function openAddCredential() {
     }
   };
 }
+let totpMutationRevision = 0;
+
+function setTotpEnabled(enabled) {
+  state.me.totpEnabled = enabled;
+  totpMutationRevision++;
+}
+
 function renderAccountSettings() {
   const p = $("#settings-panel");
   p.innerHTML = `<div class="stack"><section class="card"><div class="card__eyebrow">Konto</div><h2>${esc(state.me.email)}</h2></section><section class="card"><h3>Lösenord</h3><button class="button button--secondary" id="change-pw">Byt lösenord</button></section><section class="card"><h3>Radera konto</h3><p class="muted">Radering är permanent.</p><button class="button button--danger" id="delete-account">Radera konto</button></section></div>`;
@@ -141,10 +148,31 @@ function renderAccountSettings() {
           method: "POST",
           body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
         });
-        closeModal();
-        notice("Lösenordet är uppdaterat.", "success");
       } catch (err) {
         notice(err.message, "error");
+        return;
+      }
+
+      closeModal();
+      notice("Lösenordet är uppdaterat.", "success");
+      const accountBeforeRefresh = state.me;
+      const accountSnapshot = accountBeforeRefresh ? { ...accountBeforeRefresh } : null;
+      const totpRevisionBeforeRefresh = totpMutationRevision;
+      try {
+        const refreshedAccount = await api("/api/me");
+        if (state.me === accountBeforeRefresh) {
+          const latestAccount = state.me;
+          const mergedAccount = { ...refreshedAccount };
+          for (const [key, value] of Object.entries(latestAccount || {})) {
+            if (value !== accountSnapshot?.[key]) mergedAccount[key] = value;
+          }
+          if (totpMutationRevision !== totpRevisionBeforeRefresh) {
+            mergedAccount.totpEnabled = latestAccount.totpEnabled;
+          }
+          state.me = mergedAccount;
+        }
+      } catch {
+        notice("Lösenordet är sparat, men kontouppgifterna kunde inte uppdateras. Ladda om sidan för att hämta dem.", "warning");
       }
     };
   };
@@ -189,7 +217,7 @@ async function renderSecuritySettings() {
               method: "POST",
               body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
             });
-            state.me.totpEnabled = false;
+            setTotpEnabled(false);
             closeModal();
             renderSecuritySettings();
           } catch (err) {
@@ -257,7 +285,7 @@ async function startTotp() {
           method: "POST",
           body: JSON.stringify({ code: new FormData(e.currentTarget).get("code") }),
         });
-        state.me.totpEnabled = true;
+        setTotpEnabled(true);
         closeModal();
         renderSecuritySettings();
       } catch (err) {

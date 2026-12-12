@@ -24,7 +24,12 @@ fi
 # Kontaktlistor och källkataloger ligger utanför repot (se ../sources.example/).
 : "${CONTACT_SOURCES_DIR:?Sätt CONTACT_SOURCES_DIR till katalogen med dina källfiler.}"
 # A relative path means relative to where the script was started, in every step.
-case "$CONTACT_SOURCES_DIR" in /*) ;; *) CONTACT_SOURCES_DIR="$caller_dir/$CONTACT_SOURCES_DIR" ;; esac
+case "$CONTACT_SOURCES_DIR" in
+  "~") CONTACT_SOURCES_DIR="$HOME" ;;
+  "~/"*) CONTACT_SOURCES_DIR="$HOME/${CONTACT_SOURCES_DIR#\~/}" ;;
+  /*) ;;
+  *) CONTACT_SOURCES_DIR="$caller_dir/$CONTACT_SOURCES_DIR" ;;
+esac
 export CONTACT_SOURCES_DIR
 
 echo "=== $(date -Iseconds) Startar kvartalsvis uppdatering ==="
@@ -42,6 +47,10 @@ echo "--- Synkar kommun/region till D1 ---"
 python3 sync_to_d1.py
 
 echo "--- Hämtar nämnder/styrelser från Troman ---"
+if [[ ! -x ../../app/node_modules/.bin/wrangler ]]; then
+  echo "Installerar låsta app-beroenden för D1-backfill..."
+  npm --prefix ../../app ci --ignore-scripts --no-audit --no-fund
+fi
 python3 backfill_assignments.py
 
 echo "--- Hämtar Sveriges EU-parlamentariker ---"

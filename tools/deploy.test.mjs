@@ -15,8 +15,8 @@ const declared = [
 
 // Runs deploy.sh with stand-ins for npm and npx, so nothing is installed or
 // uploaded. The npx stand-in records where and how wrangler was called. The
-// documentation build is left out; it needs the network.
-function deploy(args, env = {}) {
+// documentation build is skipped; an optional Python stand-in exercises the probe.
+function deploy(args, env = {}, pythonVersion) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-test-"));
   const log = join(dir, "log");
   writeFileSync(join(dir, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -25,13 +25,22 @@ function deploy(args, env = {}) {
     '#!/bin/sh\n{ pwd; echo "$*"; } >>"$DEPLOY_LOG"\ncp ../wrangler.jsonc "$DEPLOY_LOG.jsonc"\necho "${CLOUDFLARE_ACCOUNT_ID:-}" >"$DEPLOY_LOG.account"\n',
     { mode: 0o755 },
   );
+  if (pythonVersion) {
+    // Run the caller's Python probe with a synthetic interpreter version.
+    const python = 'import sys, types; sys.version_info = (' + pythonVersion.join(", ") + '); '
+      + 'sys.modules["ensurepip"] = types.ModuleType("ensurepip"); '
+      + 'sys.modules["venv"] = types.ModuleType("venv"); exec(sys.argv[1])';
+    writeFileSync(join(dir, "python3"),
+      `#!/bin/sh\n[ "$1" = -c ] || exit 99\nexec /usr/bin/python3 -c '${python}' "$2"\n`,
+      { mode: 0o755 });
+  }
   const clean = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !declared.includes(name) && !name.startsWith("CLOUDFLARE_")),
   );
   const result = spawnSync("sh", [join(root, "tools/deploy.sh"), ...args], {
     cwd: root,
     encoding: "utf8",
-    env: { ...clean, ...env, SKIP_DOCS: "1", PATH: `${dir}:${process.env.PATH}`, DEPLOY_LOG: log },
+    env: { ...clean, SKIP_DOCS: "1", ...env, PATH: `${dir}:${process.env.PATH}`, DEPLOY_LOG: log },
   });
   const called = existsSync(log);
   const lines = called ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
@@ -113,4 +122,12 @@ test("hands the Cloudflare account in a values file, or in a file it names, to w
   const named = valuesFile(t, "CLOUDFLARE_ACCOUNT_ID=@account.txt");
   writeFileSync(join(dirname(named), "account.txt"), `${"3".repeat(32)}\r\n`);
   assert.equal(deploy([named, "--dry-run"]).account, "3".repeat(32));
+});
+
+test("deployment skips documentation on Python 3.10 even when venv and ensurepip are available", (t) => {
+  if (!existsSync("/usr/bin/python3")) return t.skip("system Python is required to evaluate the probe");
+  const result = deploy(["cloudflare.example.env", "--dry-run"], { SKIP_DOCS: "0" }, [3, 10]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /python3 3\.11 or newer with venv was not found/);
+  assert.deepEqual(result.commands, ["--no-install wrangler deploy --config ../wrangler.jsonc --dry-run"]);
 });

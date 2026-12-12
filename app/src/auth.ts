@@ -131,10 +131,10 @@ export async function writeSession(
   // session. The binding is stored separately and written first, so a visible
   // session always has its binding.
   await env.SESSIONS.put(`${SESSION_BINDING_PREFIX}${sessionToken}`, JSON.stringify(envelope), {
-    expirationTtl: ttlSeconds,
+    expirationTtl: Math.max(60, ttlSeconds),
   });
   await env.SESSIONS.put(`session:${sessionToken}`, envelope.accountId, {
-    expirationTtl: ttlSeconds,
+    expirationTtl: Math.max(60, ttlSeconds),
   });
 }
 
@@ -151,11 +151,13 @@ export async function sessionRemainingSeconds(
   } catch {
     expiresAt = undefined;
   }
-  // A session from before `expiresAt` existed may be a 24-hour Access session, so assume the short one.
+  // A missing binding means the session no longer exists. Only an existing legacy
+  // binding without expiresAt gets the conservative 24-hour fallback.
+  if (!raw) return 0;
   if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return 24 * 60 * 60;
   const left = Math.ceil((expiresAt - Date.now()) / 1000);
   // 0 means the session has run out; KV needs at least 60 seconds for one that has not.
-  return left <= 0 ? 0 : Math.min(SESSION_TTL_SECONDS, Math.max(60, left));
+  return left <= 0 ? 0 : Math.min(SESSION_TTL_SECONDS, left);
 }
 
 export async function getSessionContext(
@@ -179,6 +181,7 @@ export async function getSessionContext(
   }
   // Logout deletes `session:<token>`; the binding alone is never enough.
   if (session.accountId !== accountId) return null;
+  if (typeof session.expiresAt === "number" && Date.now() >= session.expiresAt) return null;
   if (!session.accountId || !session.credentialVersion || !Number.isFinite(session.authenticatedAt))
     return null;
 
@@ -500,16 +503,18 @@ export async function confirmTotpSetup(env: Env, accountId: string, code: string
   await env.SESSIONS.delete(`totp-pending:${accountId}`);
 }
 
-export async function setPassword(env: Env, accountId: string, newPassword: string): Promise<void> {
+export async function setPassword(env: Env, accountId: string, newPassword: string): Promise<Record<string, unknown>> {
   if (newPassword.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
   const { hash, salt } = await hashPassword(newPassword);
-  // One batch, so the keys are never left behind by a half-finished change (as in the reset flow).
-  await env.DB.batch([
+  const [accountResult] = await env.DB.batch([
     env.DB.prepare(
-      "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1 WHERE id = ?",
+      "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1 WHERE id = ? RETURNING *",
     ).bind(hash, salt, accountId),
     env.DB.prepare("DELETE FROM api_keys WHERE account_id = ?").bind(accountId),
   ]);
+  const updated = accountResult.results?.[0] as Record<string, unknown> | undefined;
+  if (!updated) throw new Error("Konto saknas");
+  return updated;
 }
 
 export async function disableTotp(env: Env, accountId: string): Promise<void> {
