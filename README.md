@@ -223,8 +223,36 @@ Workflow-actions använder valda release-taggar; upplösta commit-SHA:er dokumen
 
 English: see [docs/eng/README.md](docs/eng/README.md).
 
-## Tools & open-source support
+## Sponsors & open-source support
 
-The organization uses a range of developer tools and services from [GitHub](https://github.com/), [Cloudflare](https://www.cloudflare.com/), [CodeRabbit](https://www.coderabbit.ai/oss), [DeepSource](https://deepsource.com/), [Mend Renovate](https://github.com/apps/renovate), [Semgrep](https://semgrep.dev/), [Slack](https://slack.com/), [Socket](https://socket.dev/), [SonarSource](https://www.sonarsource.com/open-source/), [Docker](https://www.docker.com/), [OpenAI](https://openai.com/) and [Anthropic](https://www.anthropic.com/). Their public open-source offers, free tiers and eligibility conditions are summarized
+<p align="center">
+  <a href="https://www.coderabbit.ai/oss">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://www.coderabbit.ai/content/assets/white-typemark.svg">
+      <img src="https://www.coderabbit.ai/content/assets/orange-typemark.svg" width="280" alt="CodeRabbit">
+    </picture>
+  </a>
+</p>
 
-See [SPONSORS.md](SPONSORS.md) for official programme links, details and eligibility. This acknowledgement distinguishes free product access from confirmed cash sponsorships.
+<p align="center"><strong>CodeRabbit · Open-source code review support</strong><br>
+AI-powered pull-request reviews through CodeRabbit's open-source program for eligible public repositories.</p>
+
+> **Transparency:** Product access, free plans and eligibility for open-source programs are not the same as direct financial sponsorship. This section does not imply a cash contribution or endorsement unless explicitly stated.
+
+### Tools & services
+
+| Area | Provider | Support or offering |
+| --- | --- | --- |
+| Code review & AI | [DeepSource](https://deepsource.com/pricing/) | Open-source plan for public repositories; AI Review and Autofix are usage-priced. |
+| Code review & AI | [OpenAI / Codex](https://developers.openai.com/community/codex-for-oss) | Codex for Open Source accepts maintainer applications; benefits depend on selection. |
+| Code review & AI | [Anthropic / Claude](https://claude.com/contact-sales/claude-for-oss) | Claude for Open Source offers benefits to selected eligible maintainers. |
+| Security & quality | [Semgrep](https://semgrep.dev/pricing/) | Free Edition for code and supply-chain scanning; plan limits apply. |
+| Security & quality | [Socket](https://socket.dev/use-case/open-source-security) | Open-source dependency risk analysis, with an optional local firewall product. |
+| Security & quality | [SonarSource](https://www.sonarsource.com/open-source/) | SonarQube Cloud open-source offering for eligible projects. |
+| Security & quality | [Mend / Renovate](https://github.com/apps/renovate) | Free Renovate GitHub app for public and private repositories; can also be self-hosted. |
+| Infrastructure | [Cloudflare](https://www.cloudflare.com/lp/project-alexandria/) | Project Alexandria credits for qualifying projects; Workers Builds also has a free-plan allowance. |
+| Infrastructure | [Docker](https://www.docker.com/community/open-source/-application/) | Sponsored Open Source program for eligible projects; approval is required. |
+| Infrastructure & collaboration | [GitHub](https://github.com/) | Hosts the repositories and collaboration tools. GitHub Sponsors is a funding platform, not a sponsorship from GitHub. |
+| Collaboration | [Slack](https://slack.com/pricing) | Free plan for team collaboration; a general free tier, not a dedicated open-source sponsorship. |
+
+The tools and offers above are organization-wide acknowledgements; availability, eligibility and limits vary by provider and may change. Not every product is necessarily enabled in every repository.
