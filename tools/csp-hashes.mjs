@@ -65,29 +65,31 @@ const hasSrcAttribute = (attributes) => {
   const names = attributes.replace(/=\s*(?:"[^"]*"|'[^']*')/g, "");
   return /(?:^|\s)src(?:\s|=|$)/i.test(names);
 };
+function advanceOpeningTagState(character, state) {
+  if (state.quote !== null) {
+    if (character === state.quote) state.quote = null;
+    return false;
+  }
+  if (state.awaitingValue) {
+    if (/\s/.test(character)) return false;
+    if (character === "\"" || character === "'") {
+      state.quote = character;
+      state.awaitingValue = false;
+      return false;
+    }
+    state.awaitingValue = false;
+  }
+  if (character === "=") {
+    state.awaitingValue = true;
+    return false;
+  }
+  return character === ">";
+}
+
 function findOpeningTagEnd(html, start) {
-  let quote = null;
-  let awaitingValue = false;
+  const state = { quote: null, awaitingValue: false };
   for (let index = start; index < html.length; index++) {
-    const character = html[index];
-    if (quote) {
-      if (character === quote) quote = null;
-      continue;
-    }
-    if (awaitingValue) {
-      if (/\s/.test(character)) continue;
-      if (character === "\"" || character === "'") {
-        quote = character;
-        awaitingValue = false;
-        continue;
-      }
-      awaitingValue = false;
-    }
-    if (character === "=") {
-      awaitingValue = true;
-      continue;
-    }
-    if (character === ">") return index;
+    if (advanceOpeningTagState(html[index], state)) return index;
   }
   return -1;
 }

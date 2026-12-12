@@ -20,6 +20,70 @@ const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
   );
 
 const found = [];
+
+function findUrlPrefix(line, matchIndex) {
+  const token = line.slice(0, matchIndex).split(/[\s"\x27\x60<>]/).pop() ?? "";
+  return token.match(/(?:^|[=(\x5B])([a-z][a-z0-9+.-]*:\/\/.*)$/i)?.[1] ?? null;
+}
+
+function isRecognizedUrlHost(host) {
+  if (host === "localhost") return true;
+  if (host.startsWith("[") && host.endsWith("]")) {
+    return /^[0-9a-f:.]+$/i.test(host.slice(1, -1));
+  }
+  if (!host.includes(".")) return false;
+  return host.split(".").every((label) => /^[a-z0-9-]+$/i.test(label));
+}
+
+function isPortDelimitedAddress(authorityHost) {
+  const hostEnd = authorityHost.startsWith("[")
+    ? authorityHost.indexOf("]") + 1
+    : authorityHost.indexOf(":");
+  if (hostEnd <= 0 || authorityHost[hostEnd] !== ":") return false;
+
+  const host = authorityHost.slice(0, hostEnd);
+  const portTail = authorityHost.slice(hostEnd + 1);
+  const separator = portTail.match(/^\d+[,&;]/);
+  if (!separator || !isRecognizedUrlHost(host)) return false;
+
+  const remainder = portTail.slice(separator[0].length);
+  return remainder === "" || /^[\w-]+=[\w.%+-]*$/i.test(remainder);
+}
+
+function isUrlAuthorityAddress(line, matchIndex, urlPrefix) {
+  const urlStart = matchIndex - urlPrefix.length;
+  const authorityStart = urlStart + urlPrefix.indexOf("://") + 3;
+  const scheme = urlPrefix.slice(0, urlPrefix.indexOf("://")).toLowerCase();
+  const authorityDelimiter = scheme === "http" || scheme === "https" ? /[/?#\\]/ : /[/?#]/;
+  const authorityEndOffset = line.slice(authorityStart).search(authorityDelimiter);
+  const authorityEnd = authorityEndOffset < 0 ? line.length : authorityStart + authorityEndOffset;
+  const authorityPrefix = line.slice(authorityStart, matchIndex);
+  const authorityHost = authorityPrefix.slice(authorityPrefix.lastIndexOf("@") + 1);
+  return matchIndex < authorityEnd && !isPortDelimitedAddress(authorityHost);
+}
+
+function isActionReference(domain, line, matchIndex) {
+  return /^v\d+(?:\.\d+)*$/i.test(domain) &&
+    /(?:^|[\s"\x27\x60(\x5B])[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*$/.test(
+      line.slice(0, matchIndex),
+    );
+}
+
+function isAllowedAddressDomain(domain, line, matchIndex) {
+  return RESERVED.test(domain) || NOT_AN_ADDRESS.test(domain) || isActionReference(domain, line, matchIndex);
+}
+
+function checkAddressLine(path, line, index) {
+  for (const match of line.matchAll(ADDRESS)) {
+    const urlPrefix = findUrlPrefix(line, match.index);
+    if (urlPrefix && isUrlAuthorityAddress(line, match.index, urlPrefix)) continue;
+
+    const domain = match[1].replace(/\.$/, "");
+    if (isAllowedAddressDomain(domain, line, match.index)) continue;
+    found.push(path + ":" + (index + 1) + ": " + match[0]);
+  }
+}
+
 for (const path of files) {
   let text;
   try {
@@ -28,35 +92,7 @@ for (const path of files) {
     continue;
   }
   if (text.includes("\0")) continue; // binary
-  text.split("\n").forEach((line, index) => {
-    for (const match of line.matchAll(ADDRESS)) {
-      // user:password@host in a URL; a bare colon (mailto:name@host, Email:name@host) is no such thing.
-      // Only the token that touches the match counts, so a JSON line with a URL elsewhere is still checked.
-      // A port followed by ?query or #fragment (host:3000?mail=...) is not a password.
-      const token = line.slice(0, match.index).split(/[\s"\x27\x60<>]/).pop() ?? "";
-      const urlPrefix = token.match(/(?:^|[=(\x5B])([a-z][a-z0-9+.-]*:\/\/.*)$/i)?.[1];
-      if (urlPrefix) {
-        const urlStart = match.index - urlPrefix.length;
-        const authorityStart = urlStart + urlPrefix.indexOf("://") + 3;
-        const scheme = urlPrefix.slice(0, urlPrefix.indexOf("://")).toLowerCase();
-        const authorityDelimiter = scheme === "http" || scheme === "https" ? /[/?#\\]/ : /[/?#]/;
-        const authorityEndOffset = line.slice(authorityStart).search(authorityDelimiter);
-        const authorityEnd = authorityEndOffset < 0 ? line.length : authorityStart + authorityEndOffset;
-        const authorityPrefix = line.slice(authorityStart, match.index);
-        // Punctuation after a port separates a following address from URL userinfo.
-        const authorityHost = authorityPrefix.slice(authorityPrefix.lastIndexOf("@") + 1);
-        const hostPortTail = /^(?:localhost|(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|\[[^\]]+\]):\d+[,&;](?:[A-Za-z0-9_-]+=[A-Za-z0-9._%+-]*)?$/i.test(authorityHost);
-        if (match.index < authorityEnd && !hostPortTail) continue;
-      }
-      const domain = match[1].replace(/\.$/, "");
-      const actionReference = /^v\d+(?:\.\d+)*$/i.test(domain) &&
-        /(?:^|[\s"'`(\[])[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*$/.test(
-          line.slice(0, match.index),
-        );
-      if (!RESERVED.test(domain) && !NOT_AN_ADDRESS.test(domain) && !actionReference)
-        found.push(`${path}:${index + 1}: ${match[0]}`);
-    }
-  });
+  text.split("\n").forEach((line, index) => checkAddressLine(path, line, index));
 }
 
 if (found.length) {
