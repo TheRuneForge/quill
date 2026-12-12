@@ -66,14 +66,22 @@ function findUserInfoMaskRange(line, urlMatch) {
 }
 
 function maskUrlUserInfo(line) {
-  const characters = line.split("");
-  const urlPrefixes = /[a-z][a-z0-9+.-]*:\/\//gi;
+  const ranges = [];
+  const urlPrefixes = /\b[a-z][a-z0-9+.-]{0,31}:\/\//gi;
   for (const urlMatch of line.matchAll(urlPrefixes)) {
     const range = findUserInfoMaskRange(line, urlMatch);
-    if (!range) continue;
-    for (let index = range.start; index < range.end; index++) characters[index] = " ";
+    if (range) ranges.push(range);
   }
-  return characters.join("");
+
+  let masked = line;
+  ranges.sort((left, right) => right.start - left.start);
+  for (const range of ranges) {
+    masked =
+      masked.slice(0, range.start) +
+      " ".repeat(range.end - range.start) +
+      masked.slice(range.end);
+  }
+  return masked;
 }
 
 function isActionReference(domain, line, matchIndex) {
