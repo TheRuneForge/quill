@@ -506,11 +506,14 @@ export async function confirmTotpSetup(env: Env, accountId: string, code: string
 export async function setPassword(env: Env, accountId: string, newPassword: string): Promise<Record<string, unknown>> {
   if (newPassword.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
   const { hash, salt } = await hashPassword(newPassword);
-  const updated = await env.DB.prepare(
-    "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1 WHERE id = ? RETURNING *",
-  ).bind(hash, salt, accountId).first<Record<string, unknown>>();
+  const [accountResult] = await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1 WHERE id = ? RETURNING *",
+    ).bind(hash, salt, accountId),
+    env.DB.prepare("DELETE FROM api_keys WHERE account_id = ?").bind(accountId),
+  ]);
+  const updated = accountResult.results?.[0] as Record<string, unknown> | undefined;
   if (!updated) throw new Error("Konto saknas");
-  await env.DB.prepare("DELETE FROM api_keys WHERE account_id = ?").bind(accountId).run();
   return updated;
 }
 

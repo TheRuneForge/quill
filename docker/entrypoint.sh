@@ -102,40 +102,6 @@ emit_var() {
   fi
   printf "%s='%s'\n" "$name" "$value"
 }
-  for name in MAIL_CRED_KEY SYSTEM_FROM_ADDRESS TURNSTILE_SECRET TURNSTILE_HOSTNAMES; do
-    value=$(printenv "$name" || true)
-    case "$value" in
-      *"'"* | *'$'* | *'\'*) echo "$name contains a character that cannot be passed safely." >&2; exit 1 ;;
-    esac
-    printf "%s='%s'\n" "$name" "$value"
-  done
-  for name in ADMIN_EMAIL ADMIN_PASSWORD SYSTEM_SMTP_HOST SYSTEM_SMTP_PORT SYSTEM_SMTP_USER SYSTEM_SMTP_PASSWORD \
-    FEEDBACK_NOTIFY_EMAIL RESEND_API_KEY LETTER_DATA_KEY VISITOR_SALT OAUTH_GOOGLE_CLIENT_ID \
-    OAUTH_GOOGLE_CLIENT_SECRET OAUTH_MICROSOFT_CLIENT_ID OAUTH_MICROSOFT_CLIENT_SECRET; do
-    emit_var "$name"
-  done
-} >>"$vars"
-
-cd "$site"
-npx wrangler d1 migrations apply DB --local --persist-to /data
-
-node docker/scheduler.mjs &
-scheduler_pid=$!
-# The health check (docker/healthcheck.mjs) probes the port wrangler binds to, which can
-# come from /data/settings.env.
-printf '%s\n' "${PORT:-8787}" >/tmp/wrangler-port
-npx wrangler dev --local --persist-to /data --test-scheduled \
-  --ip 0.0.0.0 --port "${PORT:-8787}" \
-  --env-file "$vars" --show-interactive-dev-session=false &
-worker_pid=$!
-wait "$worker_pid"
-* | *"$nl"* | *"$cr"*)
-      echo "$name contains a character that cannot be passed safely (single quote, \$, backslash or newline)." >&2
-      exit 1
-      ;;
-  esac
-  printf "%s='%s'\n" "$name" "$value"
-}
 {
   for name in MAIL_CRED_KEY SYSTEM_FROM_ADDRESS TURNSTILE_SECRET TURNSTILE_HOSTNAMES; do
     value=$(printenv "$name" || true)
@@ -152,14 +118,14 @@ wait "$worker_pid"
 } >>"$vars"
 
 cd "$site"
-npx wrangler d1 migrations apply DB --local --persist-to /data
+"$site/node_modules/.bin/wrangler" d1 migrations apply DB --local --persist-to /data
 
 node docker/scheduler.mjs &
 scheduler_pid=$!
 # The health check (docker/healthcheck.mjs) probes the port wrangler binds to, which can
 # come from /data/settings.env.
 printf '%s\n' "${PORT:-8787}" >/tmp/wrangler-port
-npx wrangler dev --local --persist-to /data --test-scheduled \
+"$site/node_modules/.bin/wrangler" dev --local --persist-to /data --test-scheduled \
   --ip 0.0.0.0 --port "${PORT:-8787}" \
   --env-file "$vars" --show-interactive-dev-session=false &
 worker_pid=$!

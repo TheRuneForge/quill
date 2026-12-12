@@ -52,7 +52,7 @@ Do not transfer project coordination, test management, security follow-up or rem
 6. Merge only after the owner explicitly approves that specific PR. If auto-merge is explicitly approved, enable it only after the current-head review is complete, findings have been resolved or explicitly assessed, required checks are green, and required human approvals are present. Bind it to the reviewed SHA. Never bypass or weaken required protections.
 7. Work unrelated to an open PR goes in a new Draft PR. Do not create a new PR merely to move unfinished work elsewhere.
 8. A PR gets at most two fix rounds. If it is still wrong after the second, stop iterative pushes, perform a full re-analysis and reconsider or redesign the change on a new branch.
-9. Feature and maintenance PRs target `dev`. Never push directly to `dev` or `main`. Promotion from `dev` to `main` is owner-controlled; agents do not create or merge that promotion.
+9. After dev is retired, feature and maintenance PRs target main. Never push directly to a protected branch or merge an owner-controlled PR.
 10. Do not manually merge PRs or use merge/rebase commits. Use squash when the owner has approved the merge. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
 11. Never rewrite or force-push shared branch history. If a defect is found after merge, fix it with a new corrective PR.
 

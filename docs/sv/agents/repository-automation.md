@@ -6,11 +6,11 @@ Vad repot gör automatiskt och vad det behöver från ägaren. Läs detta innan 
 
 ### Grenar och skydd
 
-- `dev` är integrationsgrenen. Feature- och underhålls-PR:er riktas mot `dev`.
-- `main` är releasegrenen. Befordran från `dev` till `main` styrs av ägaren; agenter skapar eller mergar inte den PR:en.
-- Pusha aldrig direkt till `dev` eller `main`. Båda grenarna skyddas av aktiva rulesets. De aktuella reglerna i GitHub styr vilka kontroller och godkännanden som krävs; kontrollera målgrenen i stället för att anta att alla repos har identiska krav.
+- dev tas bort efter den här synkroniseringen. När grenen är borttagen riktas feature- och underhålls-PR:er mot main.
+- main blir den skyddade integrations- och releasegrenen när dev har tagits bort. Den pågående synkroniseringen från dev till main styrs av ägaren.
+- Pusha aldrig direkt till en skyddad gren. Det aktiva main-rulesetet gäller standardgrenen; API:t för tillämpliga regler returnerar inga regler för dev. Klassisk branch protection har inte verifierats. Kontrollera alltid reglerna för målgrenen.
 - Rulesets tillåter endast squash, kräver linjär historik och skyddar grenarna mot borttagning och icke-fast-forward-uppdateringar. `main` kräver CodeQL och eventuella projektspecifika byggkontroller. CodeRabbit hanteras som ett separat krav på genomförd granskning, inte som en obligatorisk GitHub-statuskontroll: SKIPPED och Review rate limited kan passera utan att någon granskning har genomförts.
-- På `main` krävs godkännande från utsedd granskargrupp för ändringar i `CODEOWNERS`, `AGENTS.md`, `CLAUDE.md`, `CODEX.md`, `REPO.md` eller `SECURITY.md`. `CODEOWNERS` kräver också ägargranskning av `.github/workflows/`, `.github/scripts/` och själva `CODEOWNERS`.
+- Det finns ingen CODEOWNERS-fil i repot, så CODEOWNERS tillämpar inga sökvägsbaserade ägarkrav. Följ det aktiva GitHub-rulesetet och de vanliga granskningskraven för workflow- och säkerhetskänsliga ändringar.
 - Alla fem repos tillåter auto-merge och squash, inaktiverar merge- och rebase-commits och tar automatiskt bort mergade head-grenar. Auto-merge måste ändå aktiveras separat för varje PR.
 - Ingen merge-kö används. Lägg inte till en kö eller `merge_group`-triggers utan uttrycklig begäran från ägaren.
 
@@ -63,7 +63,7 @@ Status- och förloppsmeddelanden är endast information. De gör inte en överho
 
 ~~~mermaid
 flowchart TD
-    A[Featuregren] --> B[Draft-PR mot dev]
+    A[Featuregren] --> B[Draft-PR mot main]
     B --> C[Lokala tester samt kod- och säkerhetsgranskning]
     C --> D{Är fynden åtgärdade?}
     D -- Nej --> C

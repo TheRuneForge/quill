@@ -6,11 +6,11 @@ What the repository does by itself, and what it needs from the owner. Read this 
 
 ### Branches and protections
 
-- `dev` is the integration branch. Feature and maintenance pull requests target `dev`.
-- `main` is the release branch. Promotion from `dev` to `main` is owner-controlled; agents do not create or merge that promotion.
-- Never push directly to `dev` or `main`. Both branches are protected by active rulesets. Treat the live rulesets as authoritative for required checks and approvals; check the target branch rather than assuming every repository has identical checks.
+- dev is being retired after this synchronization. Once it is removed, feature and maintenance pull requests target main.
+- main becomes the protected integration and release branch after dev is retired. Until then, the current dev-to-main synchronization remains owner-controlled.
+- Never push directly to a protected branch. The active main ruleset applies to the default branch; the applicable-rules API returns no rules for dev. Classic branch protection has not been verified. Inspect live rules for the target branch.
 - The rulesets permit squash only, require linear history, and protect the branch against deletion and non-fast-forward updates. The main ruleset requires CodeQL and any repository-specific build checks configured there. CodeRabbit is handled as a separate review-completion gate, not a required GitHub status check: SKIPPED and Review rate limited can pass without a completed review.
-- On `main`, an approval from the designated reviewer team is required for changes to `CODEOWNERS`, `AGENTS.md`, `CLAUDE.md`, `CODEX.md`, `REPO.md` or `SECURITY.md`. `CODEOWNERS` also requires owner review for `.github/workflows/`, `.github/scripts/` and `CODEOWNERS` itself.
+- This repository has no CODEOWNERS file, so no path-based owner review is enforced by CODEOWNERS. Follow the active GitHub ruleset and normal review requirements for workflow and security-sensitive changes.
 - All five repositories allow auto-merge and squash, disable merge commits and rebase merges, and automatically delete merged head branches. Auto-merge must still be explicitly enabled on each individual PR.
 - There is no merge queue. Do not add a queue or `merge_group` triggers unless the owner explicitly requests one.
 
@@ -62,7 +62,7 @@ Progress reporting is informational: it does not turn skipped or rate-limited re
 
 ~~~mermaid
 flowchart TD
-    A[Feature branch] --> B[Draft PR to dev]
+    A[Feature branch] --> B[Draft PR to main]
     B --> C[Local tests and code/security review]
     C --> D{Findings resolved?}
     D -- No --> C

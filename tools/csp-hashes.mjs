@@ -61,6 +61,31 @@ const resolveWithin = (candidate) => {
   return canonical;
 };
 
+const hasSrcAttribute = (attributes) => {
+  let index = 0;
+  while (index < attributes.length) {
+    while (/\s/.test(attributes[index] ?? "")) index++;
+    if (index >= attributes.length) break;
+    const start = index;
+    while (index < attributes.length && !/[\s=/>]/.test(attributes[index])) index++;
+    const name = attributes.slice(start, index).toLowerCase();
+    if (name === "src") return true;
+    while (/\s/.test(attributes[index] ?? "")) index++;
+    if (attributes[index] !== "=") continue;
+    index++;
+    while (/\s/.test(attributes[index] ?? "")) index++;
+    const quote = attributes[index];
+    if (quote === '"' || quote === "'") {
+      index++;
+      while (index < attributes.length && attributes[index] !== quote) index++;
+      if (attributes[index] === quote) index++;
+    } else {
+      while (index < attributes.length && !/[\s>]/.test(attributes[index])) index++;
+    }
+  }
+  return false;
+};
+
 const scanRoot = resolveWithin(scanArg);
 const hashes = new Set();
 const scan = (dir) => {
@@ -69,9 +94,9 @@ const scan = (dir) => {
     if (entry.isDirectory()) scan(path);
     else if (entry.isFile() && path.endsWith(".html")) {
       for (const [, attributes, code] of readFileSync(path, "utf8").matchAll(
-        /<script\b((?:"[^"]*"|\x27[^\x27]*\x27|[^\x27">])*)>([\s\S]*?)<\/script\b(?:"[^"]*"|\x27[^\x27]*\x27|[^\x27">])*>/gi,
+        /<script(?=[\s/>])((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*\s*)>([\s\S]*?)<\/script(?=[\s>])[^>]*>/gi,
       )) {
-        if (!/(?:^|\s)src\s*(?:=|$)/i.test(attributes.replace(/"[^"]*"|\x27[^\x27]*\x27/g, "")) && code) hashes.add("'sha256-" + createHash("sha256").update(code).digest("base64") + "'");
+        if (!hasSrcAttribute(attributes) && code) hashes.add("'sha256-" + createHash("sha256").update(code).digest("base64") + "'");
       }
     }
   }

@@ -141,11 +141,27 @@ function renderAccountSettings() {
           method: "POST",
           body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
         });
-        state.me = await api("/api/me");
-        closeModal();
-        notice("Lösenordet är uppdaterat.", "success");
       } catch (err) {
         notice(err.message, "error");
+        return;
+      }
+
+      closeModal();
+      notice("Lösenordet är uppdaterat.", "success");
+      const accountBeforeRefresh = state.me;
+      const accountSnapshot = accountBeforeRefresh ? { ...accountBeforeRefresh } : null;
+      try {
+        const refreshedAccount = await api("/api/me");
+        if (state.me === accountBeforeRefresh) {
+          const latestAccount = state.me;
+          const mergedAccount = { ...refreshedAccount };
+          for (const [key, value] of Object.entries(latestAccount || {})) {
+            if (value !== accountSnapshot?.[key]) mergedAccount[key] = value;
+          }
+          state.me = mergedAccount;
+        }
+      } catch {
+        notice("Lösenordet är sparat, men kontouppgifterna kunde inte uppdateras. Ladda om sidan för att hämta dem.", "warning");
       }
     };
   };

@@ -10,6 +10,7 @@ on:
       - 'mkdocs.yml'
       - 'requirements-docs.txt'
       - 'tools/docs-site.mjs'
+      - 'overrides/**'
       - '.github/workflows/docs.yml'
   push:
     branches: [main]
@@ -20,6 +21,7 @@ on:
       - 'mkdocs.yml'
       - 'requirements-docs.txt'
       - 'tools/docs-site.mjs'
+      - 'overrides/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 

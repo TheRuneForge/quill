@@ -36,13 +36,14 @@ for (const path of files) {
       const token = line.slice(0, match.index).split(/[\s"\x27\x60<>]/).pop() ?? "";
       const urlPrefix = token.match(/(?:^|[=(\[])([a-z][a-z0-9+.-]*:\/\/.*)$/i)?.[1];
       if (urlPrefix) {
-        try {
-          const candidate = new URL(urlPrefix + "@" + match[0]);
-          // A host:port followed by punctuation is not URL userinfo:
-          // http://localhost:3000,jane@domain and http://host:8080&mail=jane@domain.
-          const hostPortTail = /^\d+[,&]/.test(candidate.password);
-          if ((candidate.username || candidate.password) && !hostPortTail) continue;
-        } catch {}
+        const urlStart = match.index - urlPrefix.length;
+        const authorityStart = urlStart + urlPrefix.indexOf("://") + 3;
+        const authorityEndOffset = line.slice(authorityStart).search(/[/?#]/);
+        const authorityEnd = authorityEndOffset < 0 ? line.length : authorityStart + authorityEndOffset;
+        const authorityPrefix = line.slice(authorityStart, match.index);
+        // Punctuation after a port separates a following address from URL userinfo.
+        const hostPortTail = /:\d+[,&;]/.test(authorityPrefix);
+        if (match.index < authorityEnd && !hostPortTail) continue;
       }
       const domain = match[1].replace(/\.$/, "");
       const actionReference = /^v\d+(?:\.\d+)*$/i.test(domain) &&
