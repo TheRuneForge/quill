@@ -1,6 +1,6 @@
 # Open-source support, tools and services
 
-The projects in this repository use or benefit from tools and services provided by the companies below. Some providers make products available at no cost to public repositories or eligible open-source maintainers; others provide a free tier. **A free product tier, an installed GitHub/Slack app, or eligibility to apply for a program is not the same as a cash sponsorship.** We only describe a provider as a cash sponsor if a sponsorship has actually been awarded.
+The organization uses or benefits from tools and services provided by the companies below. Some providers make products available at no cost to public repositories or eligible open-source maintainers; others provide a free tier. **A free product tier, an installed GitHub/Slack app, or eligibility to apply for a program is not the same as a cash sponsorship.** We only describe a provider as a cash sponsor if a sponsorship has actually been awarded.
 
 Availability, eligibility, limits and program terms can change. Links below point to the providers' own product, pricing or open-source program information.
 
