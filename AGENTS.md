@@ -2,7 +2,15 @@
 
 ## Mindset
 
-Automated reviews and code scanning run only after "Ready for review". They confirm finished work; they are not a debugging environment. Find and fix defects locally while the pull request is a Draft.
+Automated reviews and code scanning run only after a pull request is Ready for review. They confirm finished work; they are not a debugging environment. Find and fix defects locally while the pull request is a Draft.
+
+## Delivery ownership
+
+Own the complete delivery lifecycle, not only the code edit. Track the repository's open pull requests, drafts, dependencies and remaining work. Review the full change, relevant CI, a real code review of the exact current commit, security and dependency findings, configuration and repository-level risks. Fix findings, validate locally, follow up until requested reviews actually arrive, and verify the final pull-request state.
+
+A push, a green check, an approval on an older commit, or a request for review does not make a delivery complete. Completion requires the full scope to be reviewed, relevant local validation to pass, current-head review to be present, security and dependency findings to be resolved or explicitly assessed with evidence, required checks to pass, and the final GitHub state to be verified. Check the repository beyond the immediate pull request when the task calls for it.
+
+Do not transfer project coordination, test management, security follow-up or reminder work to the owner. Report only what is verified and state any genuine blocker precisely.
 
 ## Principles
 
@@ -11,6 +19,7 @@ Automated reviews and code scanning run only after "Ready for review". They conf
 - Understand the complete change and its purpose before reviewing individual lines.
 - Never authorize CodeRabbit or another bot to auto-fix, commit, push, open pull requests, or change repository settings unless the owner explicitly approves it.
 - Never enable or use paid, usage-based or on-demand review credits, or purchase add-ons, without the owner's explicit approval.
+- Do not create duplicate or unnecessary pull requests, commits, CI runs, notifications or review requests.
 - Do not forward notifications or create unnecessary noise.
 
 ## Resource efficiency
@@ -32,26 +41,24 @@ Automated reviews and code scanning run only after "Ready for review". They conf
 
 1. Open every change as a Draft pull request. Draft is the active work state.
 2. While it is Draft, inspect the complete change and run relevant local tests, linters, code review and security review. Fix findings locally and batch related changes.
-3. When implementation is complete and local validation passes, mark the PR Ready for review. Do not enable auto-merge yet. Public open-source repositories may require a manual CodeRabbit trigger; marking a PR Ready does not prove a review has started.
+3. When implementation is complete and local validation passes, mark the PR Ready for review. Do not enable auto-merge or merge unless the owner explicitly approves that specific PR.
 4. **CodeRabbit review gate:**
    - Require a completed CodeRabbit review of the current PR head before considering review complete. A `SKIPPED` result, rate-limit reply, or green check without a review submission is not a review.
    - If automatic review does not start, use the Trigger review checkbox in CodeRabbit's status comment or comment `@coderabbitai review`. Use `@coderabbitai full review` only when CodeRabbit says the latest commit was already reviewed and a full pass is needed.
    - Verify that the CodeRabbit review's commit SHA exactly matches the current PR head SHA. Any later commit makes that review stale.
-   - If rate-limited, check availability once, wait for the included allowance to replenish, then issue one review trigger. Follow up until a real review is published. Do not repeatedly trigger reviews or push commits to consume the allowance.
+   - If rate-limited, check availability once, wait for the included allowance to replenish, then issue one review trigger. Follow up until an actual review is published. Do not repeatedly trigger reviews or push commits to consume the allowance.
    - Do not use paid or on-demand review credits. Wait for the included allowance unless the owner explicitly approves a cost.
-5. If a finding requires a change, disable auto-merge if enabled, convert the PR back to Draft, fix the complete set of open findings in one coherent signed commit and one push, validate locally, then mark it Ready and obtain a fresh review. Never push new work to a Ready PR.
-6. Enable squash auto-merge only after the current-head review is complete, findings have been resolved or explicitly assessed, required checks are green, and required human approvals are present. Bind auto-merge to the reviewed SHA:
-   `gh pr merge --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA"`
-   Keep auto-merge disabled while review is pending. If a new commit appears after auto-merge is enabled, disable it and repeat the review gate.
-7. Work unrelated to an open PR goes in a new Draft PR.
+5. If a finding requires a change, return the PR to Draft, fix the complete set of open findings in one coherent signed commit and one push, validate locally, then mark it Ready and obtain a fresh review. Never push new work to a Ready PR.
+6. Merge only after the owner explicitly approves that specific PR. If auto-merge is explicitly approved, enable it only after the current-head review is complete, findings have been resolved or explicitly assessed, required checks are green, and required human approvals are present. Bind it to the reviewed SHA. Never bypass or weaken required protections.
+7. Work unrelated to an open PR goes in a new Draft PR. Do not create a new PR merely to move unfinished work elsewhere.
 8. A PR gets at most two fix rounds. If it is still wrong after the second, stop iterative pushes, perform a full re-analysis and reconsider or redesign the change on a new branch.
 9. Feature and maintenance PRs target `dev`. Never push directly to `dev` or `main`. Promotion from `dev` to `main` is owner-controlled; agents do not create or merge that promotion.
-10. Do not manually merge PRs or use merge/rebase commits. Use GitHub auto-merge with squash. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
-11. GitHub automatically deletes merged head branches. If a defect is found after merge, fix it with a new corrective PR. Never rewrite or force-push shared branch history.
+10. Do not manually merge PRs or use merge/rebase commits. Use squash when the owner has approved the merge. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
+11. Never rewrite or force-push shared branch history. If a defect is found after merge, fix it with a new corrective PR.
 
 ## Zensical exception
 
-Zensical 0.1.6 is an explicit exception to the APT-only package requirement across all five repositories. Where a repository uses Zensical, install it from PyPI in an isolated `.venv-docs` and pin it in `requirements-docs.txt`. Python and the virtual-environment base still come from Ubuntu APT. This exception applies only to Zensical; do not generalize it to other packages or tools. Repositories using MkDocs Material from Ubuntu APT do not use this exception.
+Zensical 0.1.6 is an explicit exception to the APT-only package requirement across all five repositories. Where a repository uses Zensical, install it from PyPI in an isolated `.venv-docs` and pin it in `requirements-docs.txt`. Python and the virtual-environment base still come from Ubuntu APT. This exception applies only to Zensical; do not generalize it to other packages or tools. Repositories using MkDocs Material from Ubuntu APT do not use this exception. Never bypass a dependency, license or security policy finding; report it and wait for an owner decision when an exception is required.
 
 ## Findings and repository settings
 
