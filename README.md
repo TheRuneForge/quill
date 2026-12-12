@@ -226,3 +226,115 @@ python -m pytest -q
 Åtgärderna är fästa vid commit-SHA. Merge sker via GitHubs egen merge queue. Tilldelning, säkerhetslarm och beroendeverktyg beskrivs i `docs/agents/repository-automation.md`.
 
 English: see [docs/eng/README.md](docs/eng/README.md).
+
+## Sponsorer och stöd för öppen källkod
+
+<p align="center">
+  <a href="https://coderabbit.link/er-kam">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/company-dark.svg">
+      <img src="docs/assets/sponsors/company-light.svg" width="800" alt="Företagssponsor: CodeRabbit">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://deepsource.com/pricing/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/deepsource-dark.svg">
+      <img src="docs/assets/sponsors/deepsource-light.svg" width="800" alt="Stöd för öppen källkod: DeepSource">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://developers.openai.com/community/codex-for-oss">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/openai-dark.svg">
+      <img src="docs/assets/sponsors/openai-light.svg" width="800" alt="Stöd för öppen källkod: OpenAI / Codex">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://claude.com/contact-sales/claude-for-oss">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/anthropic-dark.svg">
+      <img src="docs/assets/sponsors/anthropic-light.svg" width="800" alt="Stöd för öppen källkod: Anthropic / Claude">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://semgrep.dev/pricing/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/semgrep-dark.svg">
+      <img src="docs/assets/sponsors/semgrep-light.svg" width="800" alt="Stöd för öppen källkod: Semgrep">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://socket.dev/use-case/open-source-security">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/socket-dark.svg">
+      <img src="docs/assets/sponsors/socket-light.svg" width="800" alt="Stöd för öppen källkod: Socket">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.sonarsource.com/open-source/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/sonarsource-dark.svg">
+      <img src="docs/assets/sponsors/sonarsource-light.svg" width="800" alt="Stöd för öppen källkod: SonarSource">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/apps/renovate">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/renovate-dark.svg">
+      <img src="docs/assets/sponsors/renovate-light.svg" width="800" alt="Stöd för öppen källkod: Renovate">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.cloudflare.com/lp/project-alexandria/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/cloudflare-dark.svg">
+      <img src="docs/assets/sponsors/cloudflare-light.svg" width="800" alt="Stöd för öppen källkod: Cloudflare">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.docker.com/community/open-source/-application/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/docker-dark.svg">
+      <img src="docs/assets/sponsors/docker-light.svg" width="800" alt="Stöd för öppen källkod: Docker">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/github-dark.svg">
+      <img src="docs/assets/sponsors/github-light.svg" width="800" alt="Stöd för öppen källkod: GitHub">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://slack.com/pricing">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/slack-dark.svg">
+      <img src="docs/assets/sponsors/slack-light.svg" width="800" alt="Stöd för öppen källkod: Slack">
+    </picture>
+  </a>
+</p>
+
+<p align="center"><sub>Gratisplaner och tillgång till program för öppen källkod innebär inte direkt ekonomisk sponsring eller stöd för projektet.</sub></p>
