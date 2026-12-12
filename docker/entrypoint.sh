@@ -107,6 +107,7 @@ emit_var() {
     value=$(printenv "$name" || true)
     case "$value" in
       *"'"* | *'$'* | *'\'*) echo "$name contains a character that cannot be passed safely." >&2; exit 1 ;;
+      *) : ;;
     esac
     printf "%s='%s'\n" "$name" "$value"
   done
