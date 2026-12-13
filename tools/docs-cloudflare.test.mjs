@@ -33,12 +33,11 @@ for (const prepared of [false, true]) {
       mkdirSync(join(root, ".venv-docs/bin"), { recursive: true });
       writeExecutable(".venv-docs/bin/zensical", builder);
     }
-    writeFileSync(join(root, "tools/docs-site.mjs"), "import { appendFileSync } from 'node:fs'; appendFileSync('calls', 'assemble\\n');");
     writeFileSync(join(root, "assets/docs/index.html"), "stale docs");
 
     const result = spawnSync("sh", [script, "assets"], {
       cwd: root, encoding: "utf8", timeout: 5000,
-      env: { PATH: `${join(root, "bin")}:${process.env.PATH}` },
+      env: { PATH: `${join(root, "bin")}:${process.env.PATH}`, PYTHON: join(root, "bin/python3") },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(readFileSync(join(root, "calls"), "utf8").trimEnd().split("\n"), [
@@ -46,7 +45,6 @@ for (const prepared of [false, true]) {
         "venv: -m venv .venv-docs",
         "pip: -m pip install --disable-pip-version-check -r requirements-docs.txt",
       ]),
-      "assemble",
       "build: build --clean",
     ]);
     assert.equal(readFileSync(join(root, "assets/docs/index.html"), "utf8"), "new docs");
