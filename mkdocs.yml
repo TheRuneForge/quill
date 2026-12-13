@@ -28,11 +28,11 @@ theme:
       accent: teal
       toggle:
         icon: lucide/sun
-        name: Switch to dark mode
+        name: Byt till mörkt läge
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
       primary: indigo
       accent: teal
       toggle:
         icon: lucide/moon
-        name: Switch to light mode
+        name: Byt till ljust läge

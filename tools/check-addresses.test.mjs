@@ -27,6 +27,7 @@ for (const [text, expected] of [
   [["https://user:12,secret", "realcompany.com/path"].join("@"), 0],
   [["https://example.com\\jane", "realcompany.com/path"].join("@"), 1],
   [["https://user:pa$wo", "host.example.com/path"].join("@"), 0],
+  ["https://user:(secret)@realcompany.com/path", 0],
   [["postgres://user:pa=ss", "db.example.com"].join("@"), 0],
   [["postgres://user:p?s#w&d", "db.example.com"].join("@"), 0],
   [["http://localhost:3000,jane", ["quill-test", "invalidtld"].join(".")].join("@"), 1],

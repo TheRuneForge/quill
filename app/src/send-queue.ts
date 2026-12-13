@@ -408,12 +408,14 @@ async function recordBlockingSendError(env: Env, m: SendJobMessage, error: strin
   await markJobAborted(env, m.sendJobId, error, m.mailCredentialId);
 }
 async function markJobAborted(env: Env, sendJobId: string, reason: string, credentialId: string): Promise<void> {
-  await env.DB.prepare(
-    "UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=? AND mail_credential_id=? AND status IN ('pending','sending')",
-  ).bind(Date.now(), sendJobId, credentialId).run();
-  await env.DB.prepare(
-    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued' AND EXISTS (SELECT 1 FROM send_jobs WHERE id=? AND mail_credential_id=? AND status='aborted')",
-  ).bind(reason.slice(0, 300), sendJobId, sendJobId, credentialId).run();
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=? AND mail_credential_id=? AND status IN ('pending','sending')",
+    ).bind(Date.now(), sendJobId, credentialId),
+    env.DB.prepare(
+      "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued' AND EXISTS (SELECT 1 FROM send_jobs WHERE id=? AND mail_credential_id=? AND status='aborted')",
+    ).bind(reason.slice(0, 300), sendJobId, sendJobId, credentialId),
+  ]);
 }
 async function maybeFinishJob(env: Env, sendJobId: string): Promise<void> {
   const job = await env.DB.prepare(

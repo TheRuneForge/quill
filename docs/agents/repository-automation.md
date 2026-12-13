@@ -20,7 +20,7 @@ What the repository does by itself, and what it needs from the owner. Read this 
 2. Complete local tests, linting, code review and security review. Batch fixes and pushes; do not spend CI runs on iterative debugging.
 3. Once the change is final, mark it Ready for review. This may start automatic CodeRabbit review only where the repository is eligible; public repositories with fewer than 10 stars do not receive automatic reviews. Do not enable auto-merge yet.
 4. Verify a completed CodeRabbit review of the current PR head. SKIPPED, Review rate limited, or a green status without a completed review is insufficient. For these public repositories with fewer than 10 stars, start a manual review either with the Trigger review checkbox in CodeRabbit's status comment or by commenting @coderabbitai review. The comment reviews commits pushed since the last review. If CodeRabbit says the last commit was already reviewed and a full pass is needed, use @coderabbitai full review. Verify that the resulting review's commit SHA matches the current PR head. If rate-limited, check availability with @coderabbitai rate limit, wait for the rolling allowance to replenish, then use one trigger once. Avoid repeated review requests and pushes that consume review capacity. Any new commit after review requires a fresh review before merge.
-5. Resolve or explicitly assess every review finding. Capture the SHA from the latest CodeRabbit review and verify it equals the current PR head. Confirm that every required status check is green and every required human approval is present. Only then enable auto-merge with squash using gh pr merge --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA". This binds auto-merge enablement to the reviewed head.
+5. Resolve or explicitly assess every review finding. The owner must explicitly approve this specific PR; a team approval or the ruleset's required approvals do not substitute for that decision. Capture the SHA from the latest CodeRabbit review and verify it equals the current PR head. Confirm that every required status check is green and every required human approval is present. Only then enable auto-merge with squash using gh pr merge --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA". This binds auto-merge enablement to the reviewed head.
 6. With the reviewed head, required checks and approvals all satisfied, GitHub can squash-merge the PR immediately. Keep the head frozen until merge. Never bypass, weaken or silently remove protections. If a new commit appears before merge, disable auto-merge and repeat the review gate.
 7. If a finding arrives or any new commit is pushed before merge, disable auto-merge immediately, return the PR to draft, fix the complete set of findings in a coherent batch, validate locally, then mark it ready and obtain a fresh CodeRabbit review before enabling auto-merge again. Do not push new work to a Ready PR without a new review.
 8. After a successful squash merge, GitHub deletes the head branch automatically. If a defect is discovered later, open a new corrective PR; do not rewrite shared branch history or treat main as irreversible.
@@ -36,10 +36,12 @@ REVIEWED_HEAD_SHA="$(gh pr view "$PR" --json reviews --jq '[.reviews[] | select(
 CURRENT_HEAD_SHA="$(gh pr view "$PR" --json headRefOid --jq '.headRefOid')"
 test -n "$REVIEWED_HEAD_SHA"
 test "$REVIEWED_HEAD_SHA" = "$CURRENT_HEAD_SHA"
+# Set this only after the owner explicitly approves this specific PR.
+test "${OWNER_APPROVED:-}" = "yes"
 gh pr merge "$PR" --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA"
 ~~~
 
-This prevents enabling auto-merge against a head different from the one reviewed. Do not push after enabling auto-merge. If a new commit appears, disable auto-merge and repeat the review gate.
+Set OWNER_APPROVED=yes only after the owner has explicitly approved this specific PR; a team approval is not a substitute. This prevents enabling auto-merge against a head different from the one reviewed. Do not push after enabling auto-merge. If a new commit appears, disable auto-merge and repeat the review gate.
 
 ### CodeRabbit review and rate limits
 

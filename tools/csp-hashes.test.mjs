@@ -22,8 +22,13 @@ test("CSP hashes only complete inline script elements", (t) => {
   const unquotedValueNamedSrc = "window.ok=5";
   const scriptLiteral = 'const template = "<script>"; window.ok=6;';
   const followingScript = "window.ok=7";
+  const unquotedEqualsApostrophe = "window.ok=8";
+  const afterCommentedOpener = "window.ok=9";
   writeFileSync(join(html, "index.html"), [
     "<script data-x=it's>" + apostrophe + "</script>",
+    "<script data-x=a='>" + unquotedEqualsApostrophe + "</script>",
+    '<!-- <script src="later.js"> -->',
+    "<script>" + afterCommentedOpener + "</script>",
     "<script>" + closingText + "</script>",
     "<script-data>not an inline script</script-data>",
     "<SCRIPT src data-x>alert(1)</SCRIPT>",
@@ -37,5 +42,5 @@ test("CSP hashes only complete inline script elements", (t) => {
   ].join("\n"));
   const result = spawnSync(process.execPath, [script, "html"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.stdout.trim().split(/\s+/).sort(), [digest(apostrophe), digest(closingText), digest(quotedAttribute), digest(greaterThanAttribute), digest(unquotedValueNamedSrc), digest(scriptLiteral), digest(followingScript)].sort());
+  assert.deepEqual(result.stdout.trim().split(/\s+/).sort(), [digest(apostrophe), digest(closingText), digest(quotedAttribute), digest(greaterThanAttribute), digest(unquotedValueNamedSrc), digest(scriptLiteral), digest(followingScript), digest(unquotedEqualsApostrophe), digest(afterCommentedOpener)].sort());
 });

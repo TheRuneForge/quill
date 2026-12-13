@@ -53,6 +53,16 @@ function fixture(t: TestContext, status = "sending", reassign = false) {
         },
       };
     },
+    async batch(statements: Array<{ run(): Promise<unknown> }>) {
+      sql.exec("BEGIN");
+      try {
+        for (const statement of statements) await statement.run();
+        sql.exec("COMMIT");
+      } catch (error) {
+        sql.exec("ROLLBACK");
+        throw error;
+      }
+    },
   };
   const env = { DB: db } as unknown as Env;
   const run = (ack: () => void) => handleSendQueue({
@@ -109,6 +119,8 @@ test("queue leaves the batch unacknowledged when saving abort details fails", as
   `);
   const ack = t.mock.fn();
   await assert.rejects(f.run(ack), /recipient update failed/);
+  assert.equal(f.job().status, "sending", "the failed batch must roll back the abort status");
+  assert.deepEqual(f.errors(), [null, null, null]);
   assert.equal(ack.mock.callCount(), 0);
   f.sql.exec("DROP TRIGGER fail_error_write");
   await f.run(ack);

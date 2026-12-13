@@ -109,14 +109,24 @@ function advanceOpeningTagState(character, state) {
     if (character === state.quote) state.quote = null;
     return false;
   }
+  if (state.unquotedValue) {
+    if (character === ">") {
+      state.unquotedValue = false;
+      return true;
+    }
+    if (/\s/.test(character)) state.unquotedValue = false;
+    else return false;
+  }
   if (state.awaitingValue) {
     if (/\s/.test(character)) return false;
+    state.awaitingValue = false;
     if (character === "\"" || character === "'") {
       state.quote = character;
-      state.awaitingValue = false;
       return false;
     }
-    state.awaitingValue = false;
+    if (character === ">") return true;
+    state.unquotedValue = true;
+    return false;
   }
   if (character === "=") {
     state.awaitingValue = true;
@@ -126,7 +136,7 @@ function advanceOpeningTagState(character, state) {
 }
 
 function findOpeningTagEnd(html, start) {
-  const state = { quote: null, awaitingValue: false };
+  const state = { quote: null, awaitingValue: false, unquotedValue: false };
   for (let index = start; index < html.length; index++) {
     if (advanceOpeningTagState(html[index], state)) return index;
   }
@@ -135,11 +145,24 @@ function findOpeningTagEnd(html, start) {
 
 function* inlineScriptBodies(html) {
   const openingTags = /<script(?=[\s/>])/gi;
-  let match;
-  while ((match = openingTags.exec(html)) !== null) {
+  let cursor = 0;
+  while (true) {
+    openingTags.lastIndex = cursor;
+    const match = openingTags.exec(html);
+    if (!match) return;
+    const commentStart = html.indexOf("<!--", cursor);
+    if (commentStart >= 0 && commentStart < match.index) {
+      const commentEnd = html.indexOf("-->", commentStart + 4);
+      if (commentEnd < 0) return;
+      cursor = commentEnd + 3;
+      continue;
+    }
     const attributesStart = match.index + match[0].length;
     const openingTagEnd = findOpeningTagEnd(html, attributesStart);
-    if (openingTagEnd < 0) continue;
+    if (openingTagEnd < 0) {
+      cursor = attributesStart;
+      continue;
+    }
     const closingTag = /<\/script(?=[\s>])/gi;
     closingTag.lastIndex = openingTagEnd + 1;
     const closingMatch = closingTag.exec(html);
@@ -148,7 +171,7 @@ function* inlineScriptBodies(html) {
       attributes: html.slice(attributesStart, openingTagEnd),
       code: html.slice(openingTagEnd + 1, closingMatch.index),
     };
-    openingTags.lastIndex = closingTag.lastIndex;
+    cursor = closingTag.lastIndex;
   }
 }
 

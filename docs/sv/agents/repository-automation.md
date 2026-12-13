@@ -20,7 +20,7 @@ Vad repot gör automatiskt och vad det behöver från ägaren. Läs detta innan 
 2. Slutför lokala tester, lintning, kodgranskning och säkerhetsgranskning. Samla fixar och pushar; använd inte CI för iterativ felsökning.
 3. När ändringen är färdig, markera PR:en Ready for review. Det kan starta automatisk CodeRabbit-granskning endast där repot är berättigat; publika repos med färre än 10 stjärnor får ingen automatisk granskning. Aktivera inte auto-merge ännu.
 4. Verifiera att CodeRabbit har granskat aktuell PR-commit. SKIPPED, Review rate limited eller en grön status utan en faktisk granskning räcker inte. I dessa publika repos med färre än 10 stjärnor startas granskningen manuellt, antingen genom kryssrutan Trigger review i CodeRabbits statuskommentar eller genom kommentaren @coderabbitai review. Kommentaren granskar commits som pushats sedan föregående granskning. Om CodeRabbit säger att senaste committen redan granskats och en fullständig ny granskning behövs, använd @coderabbitai full review. Kontrollera att granskningskvittots commit-SHA motsvarar aktuell PR-head. Vid kvotbegränsning: kontrollera med @coderabbitai rate limit, vänta tills kapacitet fyllts på och använd sedan en av metoderna en gång. Undvik upprepade begäranden och onödiga pushar. Varje ny commit efter granskning kräver en ny granskning före merge.
-5. Bedöm alla granskningsfynd och åtgärda eller motivera dem. Hämta SHA-värdet från den senaste CodeRabbit-granskningen och kontrollera att det motsvarar aktuell PR-head. Kontrollera att samtliga obligatoriska statuskontroller är gröna och att alla obligatoriska mänskliga godkännanden finns. Aktivera först därefter auto-merge med squash och --match-head-commit "$REVIEWED_HEAD_SHA". Det binder aktiveringen till den granskade committen.
+5. Bedöm alla granskningsfynd och åtgärda eller motivera dem. Ägaren måste uttryckligen godkänna just denna PR; ett teamgodkännande eller rulesetets obligatoriska godkännanden ersätter inte det beslutet. Hämta SHA-värdet från den senaste CodeRabbit-granskningen och kontrollera att det motsvarar aktuell PR-head. Kontrollera att samtliga obligatoriska statuskontroller är gröna och att alla obligatoriska mänskliga godkännanden finns. Aktivera först därefter auto-merge med squash och --match-head-commit "$REVIEWED_HEAD_SHA". Det binder aktiveringen till den granskade committen.
 6. När granskad head, obligatoriska kontroller och godkännanden är uppfyllda kan GitHub squash-merga PR:en omedelbart. Frys head fram till merge. Kringgå, försvaga eller ta aldrig bort skydd i tysthet. Om en ny commit tillkommer före merge ska auto-merge stängas av och granskningsflödet göras om.
 7. Om ett nytt fynd kommer eller någon pushar en ny commit före merge: stäng av auto-merge omedelbart, återför PR:en till Draft, åtgärda alla fynd i en sammanhängande ändring, validera lokalt, markera den Ready igen och invänta en ny CodeRabbit-granskning av den nya committen innan auto-merge aktiveras. Pusha inte nytt arbete till en Ready-PR utan att begära en ny granskning.
 8. Efter lyckad squash-merge tar GitHub automatiskt bort head-grenen. Om ett fel upptäcks senare, öppna en ny korrigerande PR; skriv inte om delad historik och behandla inte merge till `main` som oåterkallelig.
@@ -36,10 +36,12 @@ REVIEWED_HEAD_SHA="$(gh pr view "$PR" --json reviews --jq '[.reviews[] | select(
 CURRENT_HEAD_SHA="$(gh pr view "$PR" --json headRefOid --jq '.headRefOid')"
 test -n "$REVIEWED_HEAD_SHA"
 test "$REVIEWED_HEAD_SHA" = "$CURRENT_HEAD_SHA"
+# Sätt endast efter att ägaren uttryckligen godkänt just denna PR.
+test "${OWNER_APPROVED:-}" = "yes"
 gh pr merge "$PR" --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA"
 ~~~
 
-Detta hindrar auto-merge från att aktiveras för en annan head än den som granskades. Pusha inte efter att auto-merge aktiverats. Om en ny commit tillkommer, stäng av auto-merge och gör om granskningsflödet.
+Sätt OWNER_APPROVED=yes först när ägaren uttryckligen har godkänt just denna PR; ett teamgodkännande ersätter inte det. Detta hindrar auto-merge från att aktiveras för en annan head än den som granskades. Pusha inte efter att auto-merge aktiverats. Om en ny commit tillkommer, stäng av auto-merge och gör om granskningsflödet.
 
 ### CodeRabbit och granskningskvoter
 
