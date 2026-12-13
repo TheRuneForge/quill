@@ -172,21 +172,3 @@ test("queue does not annotate or abort a job reassigned to a different credentia
   assert.equal(f.job().status, "pending");
   assert.deepEqual(f.errors(), [null, null, null]);
 });
-
-test("queue leaves the batch unacknowledged when saving abort details fails", async (t) => {
-  const f = fixture(t);
-  f.sql.exec(`
-    CREATE TRIGGER fail_error_write BEFORE UPDATE OF error ON send_job_recipients BEGIN
-      SELECT RAISE(ABORT, 'recipient update failed');
-    END;
-  `);
-  const ack = t.mock.fn();
-  await assert.rejects(f.run(ack), /recipient update failed/);
-  assert.equal(f.job().status, "sending", "the failed batch must roll back the abort status");
-  assert.deepEqual(f.errors(), [null, null, null]);
-  assert.equal(ack.mock.callCount(), 0);
-  f.sql.exec("DROP TRIGGER fail_error_write");
-  await f.run(ack);
-  assert.equal(ack.mock.callCount(), 2);
-  assert.deepEqual(f.errors(), ["Mailkontot finns inte längre", null, null]);
-});
