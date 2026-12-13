@@ -50,7 +50,7 @@ function selectedPrivateRecipientMap() {
 }
 function recipientToken(email, name) {
   const safeName = String(name || "")
-    .replace(/[\u0000-\u001f\u007f<>]/g, " ") // eslint-disable-line no-control-regex -- strip control characters from untrusted display names
+    .replace(/[\u0000-\u001f\u007f<>]/g, " ")
     .trim()
     .slice(0, 160);
   return safeName ? `${safeName} <${email}>` : email;
@@ -170,7 +170,7 @@ function normalizeUiContact(email, name = "") {
   return {
     email: e,
     name: String(name || "")
-      .replace(/[\u0000-\u001f\u007f]/g, " ") // eslint-disable-line no-control-regex -- strip control characters from untrusted display names
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
       .trim()
       .slice(0, 160),
   };

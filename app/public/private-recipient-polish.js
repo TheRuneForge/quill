@@ -5,7 +5,7 @@
 
   function cleanImportedName(value) {
     return String(value || "")
-      .replace(/[\u0000-\u001f\u007f<>]/g, " ") // eslint-disable-line no-control-regex -- strip control characters from imported names
+      .replace(/[\u0000-\u001f\u007f<>]/g, " ")
       .replace(/^[\s,;|"']+|[\s,;|"']+$/g, "")
       .replace(/\s+/g, " ")
       .trim()

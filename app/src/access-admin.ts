@@ -115,7 +115,7 @@ export async function verifiedAccessEmail(
     typeof email !== "string" ||
     !email ||
     email.length > 320 ||
-    /[\u0000-\u001f\u007f]/.test(email) // eslint-disable-line no-control-regex -- reject control characters in identity claims
+    /[\u0000-\u001f\u007f]/.test(email)
   ) {
     return null;
   }

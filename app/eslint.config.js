@@ -42,4 +42,20 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
+  {
+    files: [
+      "public/app-send.js",
+      "public/letter-import.js",
+      "public/private-recipient-polish.js",
+      "src/access-admin.ts",
+      "src/letter-intro-presets.ts",
+      "src/private-contacts.ts",
+      "src/recipient-address.ts",
+      "src/send.ts",
+    ],
+    rules: {
+      // These files intentionally inspect or sanitize control characters in untrusted input.
+      "no-control-regex": "off",
+    },
+  },
 );

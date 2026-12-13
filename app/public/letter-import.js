@@ -70,7 +70,7 @@
       throw new Error(
         "Texten innehåller trasiga ersättningstecken (�). Rätta texten innan du fortsätter.",
       );
-    if (/[\u0000\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(text)) // eslint-disable-line no-control-regex -- reject control characters in imported text
+    if (/[\u0000\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(text))
       throw new Error("Texten innehåller ogiltiga kontrolltecken och kan inte användas säkert.");
     if (COMMON_MOJIBAKE.test(text))
       throw new Error(

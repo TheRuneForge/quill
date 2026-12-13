@@ -62,7 +62,7 @@ export function validateLetterContent(letterHtml: string): void {
     );
   if (COMMON_MOJIBAKE.test(letterHtml))
     throw new Error("Brevtexten ser felkodad ut. Rätta texten eller importera dokumentet på nytt.");
-  if (/[\u0000\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(letterHtml)) // eslint-disable-line no-control-regex -- reject control characters in submitted letter HTML
+  if (/[\u0000\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(letterHtml))
     throw new Error("Brevtexten innehåller ogiltiga kontrolltecken");
 }
 
