@@ -124,25 +124,36 @@ for (const provider of ["missing", "microsoft_graph"]) {
   });
 }
 
-test("queue retries an empty-letter abort when the atomic reason write fails", async (t) => {
+async function assertRetryableAbortAfterWriteFailure(
+  t: TestContext,
+  { credentialProvider, reason }: { credentialProvider?: string; reason: string },
+): Promise<void> {
   const f = fixture(t);
-  f.sql.exec("INSERT INTO mail_credentials (id, provider) VALUES ('credential', 'generic')");
-  f.sql.exec(`
-    CREATE TRIGGER fail_error_write BEFORE UPDATE OF error ON send_job_recipients BEGIN
-      SELECT RAISE(ABORT, 'recipient update failed');
-    END;
-  `);
+  if (credentialProvider) {
+    f.sql.prepare("INSERT INTO mail_credentials (id, provider) VALUES ('credential', ?)").run(credentialProvider);
+  }
+  f.sql.exec("CREATE TRIGGER fail_error_write BEFORE UPDATE OF error ON send_job_recipients BEGIN SELECT RAISE(ABORT, 'recipient update failed'); END;");
   const ack = t.mock.fn();
   await assert.rejects(f.run(ack), /recipient update failed/);
   assert.equal(f.job().status, "sending", "the failed atomic batch must leave the job retryable");
   assert.deepEqual(f.errors(), [null, null, null]);
   assert.equal(ack.mock.callCount(), 0);
-
   f.sql.exec("DROP TRIGGER fail_error_write");
   await f.run(ack);
   assert.equal(ack.mock.callCount(), 2);
   assert.equal(f.job().status, "aborted");
-  assert.deepEqual(f.errors(), ["Brevets innehåll har raderats", null, null]);
+  assert.deepEqual(f.errors(), [reason, null, null]);
+}
+
+test("queue retries an empty-letter abort when the atomic reason write fails", async (t) => {
+  await assertRetryableAbortAfterWriteFailure(t, {
+    credentialProvider: "generic",
+    reason: "Brevets innehåll har raderats",
+  });
+});
+
+test("queue leaves the batch unacknowledged when saving abort details fails", async (t) => {
+  await assertRetryableAbortAfterWriteFailure(t, { reason: "Mailkontot finns inte längre" });
 });
 
 test("queue leaves a finished job and its recipient errors alone when credentials are missing", async (t) => {
