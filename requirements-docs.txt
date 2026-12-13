@@ -11,5 +11,5 @@ pygments==2.21.0
 pymdown-extensions==13.1.2
 pyyaml==6.0.4
 tomli==2.5.0
-zensical==0.1.4
-zensical-ui==0.0.44
+zensical==0.1.6
+zensical-ui==0.0.45
