@@ -13,7 +13,7 @@ workflows:
     '.github/workflows/no-suppressions.yml':
         - 'actions/checkout@v4.4.0'
     '.github/workflows/release-please.yml':
-        - 'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7'
+        - 'googleapis/release-please-action@v5.0.0'
 dependencies:
     'actions/checkout@v4.4.0':
         ref: 'v4.4.0'
@@ -47,7 +47,7 @@ dependencies:
         repo_id: 496012378
         uses:
             - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
-    'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7':
+    'googleapis/release-please-action@v5.0.0':
         ref: 'v5.0.0'
         commit: 'sha1-45996ed1f6d02564a971a2fa1b5860e934307cf7'
         owner_id: 16785467
