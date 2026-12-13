@@ -61,31 +61,46 @@ const resolveWithin = (candidate) => {
   return canonical;
 };
 
+const skipAttributeSeparators = (attributes, index) => {
+  while (index < attributes.length && (/\s/.test(attributes[index]) || attributes[index] === "/")) {
+    index++;
+  }
+  return index;
+};
+
+const readAttributeNameEnd = (attributes, start) => {
+  let end = start;
+  while (end < attributes.length && !/[\s=/>]/.test(attributes[end])) end++;
+  return end;
+};
+
+const skipAttributeValue = (attributes, index) => {
+  while (index < attributes.length && /\s/.test(attributes[index])) index++;
+  if (attributes[index] !== "=") return index;
+  index++;
+  while (index < attributes.length && /\s/.test(attributes[index])) index++;
+  const quote = attributes[index];
+  if (quote === '"' || quote === "'") {
+    index++;
+    while (index < attributes.length && attributes[index] !== quote) index++;
+    return index < attributes.length ? index + 1 : index;
+  }
+  while (index < attributes.length && !/[\s>]/.test(attributes[index])) index++;
+  return index;
+};
+
 const hasSrcAttribute = (attributes) => {
   let index = 0;
   while (index < attributes.length) {
-    while (index < attributes.length && (/\s/.test(attributes[index]) || attributes[index] === "/")) {
-      index++;
-    }
-    const start = index;
-    while (index < attributes.length && !/[\s=/>]/.test(attributes[index])) index++;
-    if (index === start) {
+    index = skipAttributeSeparators(attributes, index);
+    if (index >= attributes.length) break;
+    const nameEnd = readAttributeNameEnd(attributes, index);
+    if (nameEnd === index) {
       index++;
       continue;
     }
-    if (attributes.slice(start, index).toLowerCase() === "src") return true;
-    while (index < attributes.length && /\s/.test(attributes[index])) index++;
-    if (attributes[index] !== "=") continue;
-    index++;
-    while (index < attributes.length && /\s/.test(attributes[index])) index++;
-    const quote = attributes[index];
-    if (quote === '"' || quote === "'") {
-      index++;
-      while (index < attributes.length && attributes[index] !== quote) index++;
-      if (index < attributes.length) index++;
-    } else {
-      while (index < attributes.length && !/[\s>]/.test(attributes[index])) index++;
-    }
+    if (attributes.slice(index, nameEnd).toLowerCase() === "src") return true;
+    index = skipAttributeValue(attributes, nameEnd);
   }
   return false;
 };

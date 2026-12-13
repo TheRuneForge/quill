@@ -54,8 +54,8 @@ function findUserInfoMaskRange(line, urlMatch) {
   const authorityStart = urlMatch.index + urlMatch[0].length;
   const scheme = urlMatch[0].slice(0, urlMatch[0].indexOf("://")).toLowerCase();
   const authorityDelimiter = scheme === "http" || scheme === "https"
-    ? /[/?#\\\s"'\x60(){}\[\]<>]/
-    : /[/?#\s"'\x60(){}\[\]<>]/;
+    ? /[/?#\\\s"'\x60(){}\x5B\x5D<>]/
+    : /[/?#\s"'\x60(){}\x5B\x5D<>]/;
   const authorityEndOffset = line.slice(authorityStart).search(authorityDelimiter);
   const authorityEnd = authorityEndOffset < 0 ? line.length : authorityStart + authorityEndOffset;
   const authority = line.slice(authorityStart, authorityEnd);
