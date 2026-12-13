@@ -115,3 +115,17 @@ test("render refuses /run/secrets as output even when the working directory is /
     assert.match(result.stderr, /Output path must be inside the repo, the working directory, the temp directory or \/srv\./);
   }
 });
+
+test("render excludes a prepared documentation environment from the output", (t) => {
+  const { root, values, output } = fixture(t);
+  writeFileSync(values, "TOKEN=example\n");
+  mkdirSync(join(root, ".venv-docs", "bin"), { recursive: true });
+  writeFileSync(join(root, ".venv-docs", "bin", "zensical"), "local executable");
+  writeFileSync(join(root, "requirements-docs.txt"), "zensical==0.1.6\n");
+
+  const result = run(root, values, output);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(join(output, ".venv-docs")), false);
+  assert.ok(existsSync(join(output, "requirements-docs.txt")));
+  assert.ok(existsSync(join(root, ".venv-docs", "bin", "zensical")));
+});

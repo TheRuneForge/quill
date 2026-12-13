@@ -208,10 +208,10 @@ async function runRoutes(routes: RouteDef[], c: RouteCtx): Promise<Response | nu
 
 // Changing the password or the two-factor setting revokes every session. The session that made
 // the change stays signed in; any other one has to sign in again.
-async function keepCurrentSession(c: RouteCtx, authenticatedAt: number): Promise<void> {
+async function keepCurrentSession(c: RouteCtx, authenticatedAt: number, changedAccount?: Record<string, unknown>): Promise<void> {
   if (!c.sessionToken) return;
   try {
-    const account = await getAccountById(c.env.DB, c.accountId);
+    const account = changedAccount ?? await getAccountById(c.env.DB, c.accountId);
     if (!account) return;
     const ttl = await sessionRemainingSeconds(c.env, c.sessionToken);
     if (ttl > 0) await writeSession(c.env, c.sessionToken, account, authenticatedAt, ttl);
@@ -278,8 +278,8 @@ const AUTHED_ROUTES: RouteDef[] = [
       // An account with its own password or 2FA must prove it before changing it.
       const proved = Boolean(account?.password_set_by_user || account?.totp_enabled);
       if (proved) await reauthenticateAccount(c.env, c.accountId, currentPassword, totpCode);
-      await setPassword(c.env, c.accountId, newPassword);
-      if (session) await keepCurrentSession(c, proved ? Date.now() : session.authenticatedAt);
+      const changedAccount = await setPassword(c.env, c.accountId, newPassword);
+      if (session) await keepCurrentSession(c, proved ? Date.now() : session.authenticatedAt, changedAccount);
       return json({ ok: true });
     },
   },

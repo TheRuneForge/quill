@@ -61,6 +61,132 @@ const resolveWithin = (candidate) => {
   return canonical;
 };
 
+const skipAttributeSeparators = (attributes, index) => {
+  while (index < attributes.length && (/\s/.test(attributes[index]) || attributes[index] === "/")) {
+    index++;
+  }
+  return index;
+};
+
+const readAttributeNameEnd = (attributes, start) => {
+  let end = start;
+  while (end < attributes.length && !/[\s=/>]/.test(attributes[end])) end++;
+  return end;
+};
+
+const skipAttributeValue = (attributes, index) => {
+  while (index < attributes.length && /\s/.test(attributes[index])) index++;
+  if (attributes[index] !== "=") return index;
+  index++;
+  while (index < attributes.length && /\s/.test(attributes[index])) index++;
+  const quote = attributes[index];
+  if (quote === '"' || quote === "'") {
+    index++;
+    while (index < attributes.length && attributes[index] !== quote) index++;
+    return index < attributes.length ? index + 1 : index;
+  }
+  while (index < attributes.length && !/[\s>]/.test(attributes[index])) index++;
+  return index;
+};
+
+const hasSrcAttribute = (attributes) => {
+  let index = 0;
+  while (index < attributes.length) {
+    index = skipAttributeSeparators(attributes, index);
+    if (index >= attributes.length) break;
+    const nameEnd = readAttributeNameEnd(attributes, index);
+    if (nameEnd === index) {
+      index++;
+      continue;
+    }
+    if (attributes.slice(index, nameEnd).toLowerCase() === "src") return true;
+    index = skipAttributeValue(attributes, nameEnd);
+  }
+  return false;
+};
+function advanceQuotedValue(character, state) {
+  if (character === state.quote) state.quote = null;
+  return false;
+}
+
+function advanceUnquotedValue(character, state) {
+  if (character === ">") {
+    state.unquotedValue = false;
+    return true;
+  }
+  if (/\s/.test(character)) {
+    state.unquotedValue = false;
+    return null;
+  }
+  return false;
+}
+
+function advanceAwaitingValue(character, state) {
+  if (/\s/.test(character)) return false;
+  state.awaitingValue = false;
+  if (character === "\"" || character === "'") {
+    state.quote = character;
+    return false;
+  }
+  if (character === ">") return true;
+  state.unquotedValue = true;
+  return false;
+}
+
+function advanceOpeningTagState(character, state) {
+  if (state.quote !== null) return advanceQuotedValue(character, state);
+  if (state.unquotedValue) {
+    const result = advanceUnquotedValue(character, state);
+    if (result !== null) return result;
+  }
+  if (state.awaitingValue) return advanceAwaitingValue(character, state);
+  if (character === "=") {
+    state.awaitingValue = true;
+    return false;
+  }
+  return character === ">";
+}
+
+function findOpeningTagEnd(html, start) {
+  const state = { quote: null, awaitingValue: false, unquotedValue: false };
+  for (let index = start; index < html.length; index++) {
+    if (advanceOpeningTagState(html[index], state)) return index;
+  }
+  return -1;
+}
+
+function* inlineScriptBodies(html) {
+  const openingTags = /<script(?=[\s/>])/gi;
+  let cursor = 0;
+  while (true) {
+    openingTags.lastIndex = cursor;
+    const match = openingTags.exec(html);
+    if (!match) return;
+    const commentStart = html.indexOf("<!--", cursor);
+    if (commentStart >= 0 && commentStart < match.index) {
+      const commentEnd = html.indexOf("-->", commentStart + 4);
+      if (commentEnd < 0) return;
+      cursor = commentEnd + 3;
+      continue;
+    }
+    const attributesStart = match.index + match[0].length;
+    const openingTagEnd = findOpeningTagEnd(html, attributesStart);
+    if (openingTagEnd < 0) {
+      cursor = attributesStart;
+      continue;
+    }
+    const closingTag = /<\/script(?=[\s>])/gi;
+    closingTag.lastIndex = openingTagEnd + 1;
+    const closingMatch = closingTag.exec(html);
+    if (!closingMatch) return;
+    yield {
+      attributes: html.slice(attributesStart, openingTagEnd),
+      code: html.slice(openingTagEnd + 1, closingMatch.index),
+    };
+    cursor = closingTag.lastIndex;
+  }
+}
+
 const scanRoot = resolveWithin(scanArg);
 const hashes = new Set();
 const scan = (dir) => {
@@ -68,10 +194,8 @@ const scan = (dir) => {
     const path = posix.join(dir, entry.name);
     if (entry.isDirectory()) scan(path);
     else if (entry.isFile() && path.endsWith(".html")) {
-      for (const [, code] of readFileSync(path, "utf8").matchAll(
-        /<script(?![^>]*\ssrc\s*=)[^>]*>([\s\S]*?)<\/script>/g,
-      )) {
-        if (code) hashes.add("'sha256-" + createHash("sha256").update(code).digest("base64") + "'");
+      for (const { attributes, code } of inlineScriptBodies(readFileSync(path, "utf8"))) {
+        if (!hasSrcAttribute(attributes) && code) hashes.add("'sha256-" + createHash("sha256").update(code).digest("base64") + "'");
       }
     }
   }
