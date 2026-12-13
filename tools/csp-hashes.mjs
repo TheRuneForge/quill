@@ -62,8 +62,32 @@ const resolveWithin = (candidate) => {
 };
 
 const hasSrcAttribute = (attributes) => {
-  const names = attributes.replace(/=\s*(?:"[^"]*"|'[^']*')/g, "");
-  return /(?:^|\s)src(?:\s|=|$)/i.test(names);
+  let index = 0;
+  while (index < attributes.length) {
+    while (index < attributes.length && (/\s/.test(attributes[index]) || attributes[index] === "/")) {
+      index++;
+    }
+    const start = index;
+    while (index < attributes.length && !/[\s=/>]/.test(attributes[index])) index++;
+    if (index === start) {
+      index++;
+      continue;
+    }
+    if (attributes.slice(start, index).toLowerCase() === "src") return true;
+    while (index < attributes.length && /\s/.test(attributes[index])) index++;
+    if (attributes[index] !== "=") continue;
+    index++;
+    while (index < attributes.length && /\s/.test(attributes[index])) index++;
+    const quote = attributes[index];
+    if (quote === '"' || quote === "'") {
+      index++;
+      while (index < attributes.length && attributes[index] !== quote) index++;
+      if (index < attributes.length) index++;
+    } else {
+      while (index < attributes.length && !/[\s>]/.test(attributes[index])) index++;
+    }
+  }
+  return false;
 };
 function advanceOpeningTagState(character, state) {
   if (state.quote !== null) {
@@ -96,18 +120,20 @@ function findOpeningTagEnd(html, start) {
 
 function* inlineScriptBodies(html) {
   const openingTags = /<script(?=[\s/>])/gi;
-  for (const match of html.matchAll(openingTags)) {
+  let match;
+  while ((match = openingTags.exec(html)) !== null) {
     const attributesStart = match.index + match[0].length;
     const openingTagEnd = findOpeningTagEnd(html, attributesStart);
     if (openingTagEnd < 0) continue;
     const closingTag = /<\/script(?=[\s>])/gi;
     closingTag.lastIndex = openingTagEnd + 1;
     const closingMatch = closingTag.exec(html);
-    if (!closingMatch) continue;
+    if (!closingMatch) return;
     yield {
       attributes: html.slice(attributesStart, openingTagEnd),
       code: html.slice(openingTagEnd + 1, closingMatch.index),
     };
+    openingTags.lastIndex = closingTag.lastIndex;
   }
 }
 

@@ -40,16 +40,22 @@ function isPortDelimitedAddress(authorityPrefix) {
   const host = hostAndPort.slice(0, hostEnd);
   const portTail = hostAndPort.slice(hostEnd + 1);
   const separator = portTail.match(/^\d+[,&;]/);
-  if (!separator || !isRecognizedUrlHost(host)) return false;
+  if (!separator) return false;
 
   const remainder = portTail.slice(separator[0].length);
-  return remainder === "" || /^[\w-]+=[\w.%+-]*$/i.test(remainder);
+  const keyValueTail = /^[\w-]+=[\w.%+-]*$/i.test(remainder);
+  const singleLabelHost = /^[a-z0-9-]+$/i.test(host);
+  const recognizedHost = isRecognizedUrlHost(host);
+  if (!recognizedHost && !(singleLabelHost && keyValueTail)) return false;
+  return keyValueTail || (remainder === "" && recognizedHost);
 }
 
 function findUserInfoMaskRange(line, urlMatch) {
   const authorityStart = urlMatch.index + urlMatch[0].length;
   const scheme = urlMatch[0].slice(0, urlMatch[0].indexOf("://")).toLowerCase();
-  const authorityDelimiter = scheme === "http" || scheme === "https" ? /[/?#\\]/ : /[/?#]/;
+  const authorityDelimiter = scheme === "http" || scheme === "https"
+    ? /[/?#\\\s"'\x60(){}\[\]<>]/
+    : /[/?#\s"'\x60(){}\[\]<>]/;
   const authorityEndOffset = line.slice(authorityStart).search(authorityDelimiter);
   const authorityEnd = authorityEndOffset < 0 ? line.length : authorityStart + authorityEndOffset;
   const authority = line.slice(authorityStart, authorityEnd);
