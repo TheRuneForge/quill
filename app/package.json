@@ -12,11 +12,16 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261129.1",
+    "@eslint/js": "^10.0.1",
     "@types/node": "26.6.11",
+    "@typescript/native": "npm:typescript@^7.0.2",
     "c8": "12.0.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "tsx": "4.23.15",
-    "typescript": "7.0.2",
-    "wrangler": "4.169.1"
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-eslint": "^8.75.0",
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
     "mammoth": "^1.13.0",
