@@ -618,6 +618,4 @@ statusline.sh
 
 # Temporary scraper test output
 kontakter/scraper/.test-output/
-
-# Isolated documentation tooling
 .venv-docs/
