@@ -104,30 +104,42 @@ const hasSrcAttribute = (attributes) => {
   }
   return false;
 };
+function advanceQuotedValue(character, state) {
+  if (character === state.quote) state.quote = null;
+  return false;
+}
+
+function advanceUnquotedValue(character, state) {
+  if (character === ">") {
+    state.unquotedValue = false;
+    return true;
+  }
+  if (/\s/.test(character)) {
+    state.unquotedValue = false;
+    return null;
+  }
+  return false;
+}
+
+function advanceAwaitingValue(character, state) {
+  if (/\s/.test(character)) return false;
+  state.awaitingValue = false;
+  if (character === "\"" || character === "'") {
+    state.quote = character;
+    return false;
+  }
+  if (character === ">") return true;
+  state.unquotedValue = true;
+  return false;
+}
+
 function advanceOpeningTagState(character, state) {
-  if (state.quote !== null) {
-    if (character === state.quote) state.quote = null;
-    return false;
-  }
+  if (state.quote !== null) return advanceQuotedValue(character, state);
   if (state.unquotedValue) {
-    if (character === ">") {
-      state.unquotedValue = false;
-      return true;
-    }
-    if (/\s/.test(character)) state.unquotedValue = false;
-    else return false;
+    const result = advanceUnquotedValue(character, state);
+    if (result !== null) return result;
   }
-  if (state.awaitingValue) {
-    if (/\s/.test(character)) return false;
-    state.awaitingValue = false;
-    if (character === "\"" || character === "'") {
-      state.quote = character;
-      return false;
-    }
-    if (character === ">") return true;
-    state.unquotedValue = true;
-    return false;
-  }
+  if (state.awaitingValue) return advanceAwaitingValue(character, state);
   if (character === "=") {
     state.awaitingValue = true;
     return false;
