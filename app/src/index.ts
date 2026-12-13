@@ -170,7 +170,9 @@ export default {
             Date.now(),
           )
           .run();
-      } catch {}
+      } catch {
+        // Error logging must never replace the response being returned to the caller.
+      }
     }
     return new Response(resp.body, { status: resp.status, headers });
   },

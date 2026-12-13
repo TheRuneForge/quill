@@ -6,7 +6,7 @@ const MAX_PRESETS = 50;
 const MAX_TITLE_LENGTH = 80;
 const MAX_BODY_LENGTH = 4000;
 const MAX_SELECTED_INTRO_LENGTH = 20_000;
-const INVALID_BODY_CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+const INVALID_BODY_CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/; // eslint-disable-line no-control-regex -- reject control characters in user-authored text
 const PRESET_FIELDS = "id, title, body_text AS body, created_at, updated_at";
 
 export interface LetterIntroPresetInput {
@@ -40,7 +40,7 @@ export function normalizeLetterIntroPresetInput(
 ): LetterIntroPresetInput {
   const title =
     typeof input?.title === "string"
-      ? input.title.replace(/[\u0000-\u001f\u007f]/g, " ").trim()
+      ? input.title.replace(/[\u0000-\u001f\u007f]/g, " ").trim() // eslint-disable-line no-control-regex -- strip control characters from preset titles
       : "";
   const body = typeof input?.body === "string" ? input.body.replace(/\r\n?/g, "\n").trim() : "";
   if (!title) throw new Error("Rubrik krävs");

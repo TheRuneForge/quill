@@ -18,6 +18,6 @@ test("external identities can only be linked to the currently authenticated acco
   assert.match(indexSource, /oauthstate:\$\{state\}.*link:/s);
   assert.match(indexSource, /account\.id as string\) !== linkAccountId/);
   assert.match(indexSource, /req\.method !== "POST"/);
-  assert.match(settingsSource, /api\(\`\/api\/oauth-link\/\$\{provider\}\/start\`, \{ method: "POST" \}\)/);
+  assert.match(settingsSource, /api\(`\/api\/oauth-link\/\$\{provider\}\/start`, \{ method: "POST" \}\)/);
 });
 

@@ -101,7 +101,7 @@ export async function processAttachments(
       }
     }
     if (!cleanupComplete)
-      throw new Error("Bilagorna kunde inte behandlas och R2-städningen misslyckades. Försök igen senare.");
+      throw new Error("Bilagorna kunde inte behandlas och R2-städningen misslyckades. Försök igen senare.", { cause: error });
     throw error;
   }
 

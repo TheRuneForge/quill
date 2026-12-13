@@ -9,13 +9,13 @@ export interface RecipientAddressInput {
 
 function cleanText(value: unknown, maxLength: number): string {
   return String(value ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\u0000-\u001f\u007f]/g, " ") // eslint-disable-line no-control-regex -- strip control characters from user-supplied names
     .trim()
     .slice(0, maxLength);
 }
 function cleanEmail(value: unknown): string {
   return String(value ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\u0000-\u001f\u007f]/g, " ") // eslint-disable-line no-control-regex -- strip control characters from email input
     .trim()
     .toLocaleLowerCase("sv-SE");
 }

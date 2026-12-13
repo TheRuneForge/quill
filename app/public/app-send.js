@@ -50,7 +50,7 @@ function selectedPrivateRecipientMap() {
 }
 function recipientToken(email, name) {
   const safeName = String(name || "")
-    .replace(/[\u0000-\u001f\u007f<>]/g, " ")
+    .replace(/[\u0000-\u001f\u007f<>]/g, " ") // eslint-disable-line no-control-regex -- strip control characters from untrusted display names
     .trim()
     .slice(0, 160);
   return safeName ? `${safeName} <${email}>` : email;
@@ -137,8 +137,10 @@ function renderRecipients() {
     b.setAttribute("aria-pressed", all ? "true" : "false");
     b.innerHTML = `<span><strong>${esc(labels[type] || type)}</strong><br><span class="muted">${num(arr.reduce((s, a) => s + Number(a.count || 0), 0))} poster</span></span>`;
     b.onclick = () => {
-      for (const a of arr)
-        all ? state.selectedAreas.delete(a.area_name) : state.selectedAreas.add(a.area_name);
+      for (const a of arr) {
+        if (all) state.selectedAreas.delete(a.area_name);
+        else state.selectedAreas.add(a.area_name);
+      }
       renderRecipients();
     };
     $("#area-groups").append(b);
@@ -168,7 +170,7 @@ function normalizeUiContact(email, name = "") {
   return {
     email: e,
     name: String(name || "")
-      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/[\u0000-\u001f\u007f]/g, " ") // eslint-disable-line no-control-regex -- strip control characters from untrusted display names
       .trim()
       .slice(0, 160),
   };
@@ -215,8 +217,7 @@ function parseContactText(text) {
     const line = rawLine.trim();
     if (!line) continue;
     const display = line.match(/^(.*?)\s*<([^<>]+)>$/);
-    let email = "",
-      name = "";
+    let email, name;
     if (display) {
       name = display[1];
       email = display[2];
@@ -326,9 +327,8 @@ function renderPrivateRecipients() {
     row.className = "card";
     row.innerHTML = `<div class="row row--between"><label class="check"><input type="checkbox" ${state.privateSelectedListIds.has(list.id) ? "checked" : ""}><span>${esc(list.name)} <span class="muted">(${num((list.contactIds || []).length)})</span></span></label><button class="button button--quiet delete" type="button">Radera</button></div>`;
     $("input", row).onchange = (e) => {
-      e.target.checked
-        ? state.privateSelectedListIds.add(list.id)
-        : state.privateSelectedListIds.delete(list.id);
+      if (e.target.checked) state.privateSelectedListIds.add(list.id);
+      else state.privateSelectedListIds.delete(list.id);
       updatePrivateSelectedCount();
       recipientCount();
     };
@@ -372,9 +372,8 @@ function renderPrivateRecipients() {
       row.className = "card";
       row.innerHTML = `<div class="row row--between"><label class="check"><input type="checkbox" ${state.privateSelectedContactIds.has(c.id) ? "checked" : ""}><span>${esc(c.name || c.email)}${c.name ? `<br><span class="muted">${esc(c.email)}</span>` : ""}</span></label><button class="button button--quiet delete" type="button">Radera</button></div>`;
       $("input", row).onchange = (e) => {
-        e.target.checked
-          ? state.privateSelectedContactIds.add(c.id)
-          : state.privateSelectedContactIds.delete(c.id);
+        if (e.target.checked) state.privateSelectedContactIds.add(c.id);
+        else state.privateSelectedContactIds.delete(c.id);
         updatePrivateSelectedCount();
         recipientCount();
       };
@@ -418,7 +417,8 @@ function checklist(host, rows, set, onchange = recipientCount) {
     l.className = "check";
     l.innerHTML = `<input type="checkbox" ${set.has(key) ? "checked" : ""}><span>${esc(label)}</span>`;
     $("input", l).onchange = (e) => {
-      e.target.checked ? set.add(key) : set.delete(key);
+      if (e.target.checked) set.add(key);
+      else set.delete(key);
       onchange();
     };
     host.append(l);
@@ -435,9 +435,8 @@ function renderAdvanced() {
       l.className = "check";
       l.innerHTML = `<input type="checkbox" ${state.selectedAreas.has(a.area_name) ? "checked" : ""}><span>${esc(a.area_name)} <span class="muted">(${num(a.count)})</span></span>`;
       $("input", l).onchange = (e) => {
-        e.target.checked
-          ? state.selectedAreas.add(a.area_name)
-          : state.selectedAreas.delete(a.area_name);
+        if (e.target.checked) state.selectedAreas.add(a.area_name);
+        else state.selectedAreas.delete(a.area_name);
         renderAdvanced();
         recipientCount();
       };

@@ -20,7 +20,7 @@ export interface PrivateContactRow {
 
 function normalizeListName(value: unknown): string {
   const name = String(value ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\u0000-\u001f\u007f]/g, " ") // eslint-disable-line no-control-regex -- strip control characters from list names
     .trim()
     .slice(0, MAX_LIST_NAME_LENGTH);
   if (!name) throw new Error("Listnamn krävs");

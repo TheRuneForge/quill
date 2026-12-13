@@ -34,7 +34,9 @@ async function writeCache(env: Env, key: string, value: unknown): Promise<void> 
     await env.SESSIONS.put(`cache:${key}`, JSON.stringify(value), {
       expirationTtl: CACHE_TTL_SECONDS,
     });
-  } catch {}
+  } catch {
+    // Cache writes are best-effort; statistics can be recalculated on the next request.
+  }
 }
 
 export async function getAdminStats(env: Env): Promise<AdminStats> {

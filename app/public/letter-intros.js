@@ -115,9 +115,8 @@
           preset.body,
           state.selectedIntroIds.has(preset.id),
           (checked) => {
-            checked
-              ? state.selectedIntroIds.add(preset.id)
-              : state.selectedIntroIds.delete(preset.id);
+            if (checked) state.selectedIntroIds.add(preset.id);
+            else state.selectedIntroIds.delete(preset.id);
             persistSelection();
           },
         ),

@@ -108,7 +108,9 @@ async function rawApi(path, opts = {}) {
   let d = {};
   try {
     d = await r.json();
-  } catch {}
+  } catch {
+    // Non-JSON response bodies use the default empty response object.
+  }
   if (!r.ok) {
     const err = new Error(d.error || `HTTP ${r.status}`);
     err.code = d.code;
@@ -235,7 +237,9 @@ function renderNotice() {
   let x = null;
   try {
     x = JSON.parse(sessionStorage.getItem("ui:lastNotice") || "null");
-  } catch {}
+  } catch {
+    // Session storage can be unavailable; render without the persisted notice.
+  }
   if (!x || Date.now() - x.ts > 86400000) {
     sessionStorage.removeItem("ui:lastNotice");
     return;

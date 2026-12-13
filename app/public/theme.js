@@ -11,14 +11,18 @@
     if (themes.has(value)) return value;
     try {
       value = localStorage.getItem(storageKey) || "";
-    } catch {}
+    } catch {
+      // The cookie remains the fallback when local storage is unavailable.
+    }
     return themes.has(value) ? value : "";
   }
 
   function persistTheme(theme) {
     try {
       localStorage.setItem(storageKey, theme);
-    } catch {}
+    } catch {
+      // Persisting the local preference is best-effort; the cookie is still written below.
+    }
     // A shared parent domain (set at deploy) lets sibling sites share the theme.
     const sharedDomain = "__THEME_COOKIE_DOMAIN__";
     const shared =

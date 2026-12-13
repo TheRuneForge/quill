@@ -65,7 +65,7 @@ test("account deletion requires a fresh web session and cookie mutations fail cl
 test("authentication attempt limits are atomic and fail closed through Durable Objects", () => {
   const limiterSource = readFileSync(new URL("../src/rate-limiter.ts", import.meta.url), "utf8");
   const rateLimitSource = readFileSync(new URL("../src/rate-limit.ts", import.meta.url), "utf8");
-  assertSourceMatch(rateLimitSource, /RATE_LIMITER\.idFromName\(\`auth-attempt:/);
+  assertSourceMatch(rateLimitSource, /RATE_LIMITER\.idFromName\(`auth-attempt:/);
   assertSourceMatch(rateLimitSource, /\/attempt/);
   assertSourceMatch(limiterSource, /pathname === "\/attempt"/);
   assertSourceMatch(limiterSource, /count \+ 1/);

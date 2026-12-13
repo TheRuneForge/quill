@@ -14,7 +14,7 @@ import { normalizeSelectedLetterIntroText } from "./letter-intro-presets";
 const STAGE_CHUNK_SIZE = 500;
 const MAX_LETTER_HTML_BYTES = 1024 * 1024;
 const STALE_QUEUED_MS = 2 * 60 * 60 * 1000;
-const COMMON_MOJIBAKE = /(?:Ã¥|Ã¤|Ã¶|Ã…|Ã„|Ã–|Ã©|Ã¨|Ã¼|Ã±|â€“|â€”|â€™|â€œ|â€|â€¦|Â |ï¿½)/;
+const COMMON_MOJIBAKE = /(?:Ã¥|Ã¤|Ã¶|Ã…|Ã„|Ã–|Ã©|Ã¨|Ã¼|Ã±|â€“|â€”|â€™|â€œ|â€\u009d|â€¦|Â\u00a0|ï¿½)/;
 type SendJobAction = "cancel" | "retry" | "delete";
 
 interface StagedRecipient {
@@ -62,7 +62,7 @@ export function validateLetterContent(letterHtml: string): void {
     );
   if (COMMON_MOJIBAKE.test(letterHtml))
     throw new Error("Brevtexten ser felkodad ut. Rätta texten eller importera dokumentet på nytt.");
-  if (/[\u0000\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(letterHtml))
+  if (/[\u0000\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(letterHtml)) // eslint-disable-line no-control-regex -- reject control characters in submitted letter HTML
     throw new Error("Brevtexten innehåller ogiltiga kontrolltecken");
 }
 

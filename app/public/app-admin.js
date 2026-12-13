@@ -51,8 +51,7 @@ async function renderAdmin(root) {
     l.append(i, s);
     $("#admin-tabs").append(l);
   }
-  await { accounts: adminAccounts, sends: adminSends, stats: adminStats, feedback: adminFeedback }
-    [state.admin]()
+  await ({ accounts: adminAccounts, sends: adminSends, stats: adminStats, feedback: adminFeedback })[state.admin]()
     .catch((err) => {
       $("#admin-panel").innerHTML = `<div class="notice notice--error">${esc(err.message)}</div>`;
     });

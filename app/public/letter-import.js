@@ -1,5 +1,5 @@
 (function installLetterImport(global) {
-  const COMMON_MOJIBAKE = /(?:Ã¥|Ã¤|Ã¶|Ã…|Ã„|Ã–|Ã©|Ã¨|Ã¼|Ã±|â€“|â€”|â€™|â€œ|â€|â€¦|Â |ï¿½)/;
+  const COMMON_MOJIBAKE = /(?:Ã¥|Ã¤|Ã¶|Ã…|Ã„|Ã–|Ã©|Ã¨|Ã¼|Ã±|â€“|â€”|â€™|â€œ|â€\u009d|â€¦|Â\u00a0|ï¿½)/;
   const SAFE_TAGS = new Set([
     "p",
     "br",
@@ -70,7 +70,7 @@
       throw new Error(
         "Texten innehåller trasiga ersättningstecken (�). Rätta texten innan du fortsätter.",
       );
-    if (/[\u0000\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(text))
+    if (/[\u0000\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(text)) // eslint-disable-line no-control-regex -- reject control characters in imported text
       throw new Error("Texten innehåller ogiltiga kontrolltecken och kan inte användas säkert.");
     if (COMMON_MOJIBAKE.test(text))
       throw new Error(

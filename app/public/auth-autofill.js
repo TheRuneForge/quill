@@ -7,7 +7,9 @@
   function isAutofilled(input) {
     try {
       if (input.matches(":autofill")) return true;
-    } catch {}
+    } catch {
+      // Ignore unsupported :autofill selectors and try the WebKit selector.
+    }
     try {
       return input.matches(":-webkit-autofill");
     } catch {

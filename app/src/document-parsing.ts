@@ -27,7 +27,9 @@ function safeHref(value: string): string | null {
     const url = new URL(href, "https://__PUBLIC_HOST__/");
     if (url.protocol === "https:" || url.protocol === "http:" || url.protocol === "mailto:")
       return href;
-  } catch {}
+  } catch {
+    // Invalid URLs are not safe links.
+  }
   return null;
 }
 
