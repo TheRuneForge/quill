@@ -19,8 +19,8 @@
     "wrangler": "4.171.1"
   },
   "dependencies": {
-    "mammoth": "^1.13.1",
-    "unpdf": "^2.2.3"
+    "mammoth": "^1.13.0",
+    "unpdf": "^3.0.0"
   },
   "overrides": {
     "minimatch": "^11.0.4",
