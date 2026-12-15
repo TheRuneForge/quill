@@ -1,6 +1,6 @@
 # Quill
 
-A web tool for writing letters to politicians, agencies and newsrooms from your own e-mail account. Letters go out through SMTP, Microsoft Graph or Resend, and recipient data and credentials are encrypted.
+A web tool for writing letters to politicians, agencies and newsrooms from your own e-mail account. Letters go out through SMTP, Microsoft Graph or Resend. Mail-account credentials are encrypted; recipient names and addresses are stored as ordinary D1 values and are not application-encrypted.
 
 The app is a Cloudflare Worker (in `app/`) with D1, KV, R2, queues and Durable Objects. All settings are `__NAME__` placeholders, so nothing specific to an environment is committed: your own values stay in a file git ignores or in Cloudflare build variables. `kontakter/` holds Python tools that maintain the contact registry.
 
@@ -28,7 +28,7 @@ The port is published on this machine only. To reach the app from other machines
 
 ### Your values on Cloudflare
 
-The two Cloudflare ways use the same values. They are listed in `cloudflare.example.env`:
+The two Cloudflare ways use the same non-secret values. They are listed in `cloudflare.example.env`; secrets are set separately:
 
 | Name | Value |
 |---|---|
@@ -38,15 +38,16 @@ The two Cloudflare ways use the same values. They are listed in `cloudflare.exam
 | `TURNSTILE_SITE_KEY` | Site key of a Turnstile widget. |
 | `TURNSTILE_HOSTNAMES` | The host names the widget is allowed on, comma separated; normally the same as `PUBLIC_HOST`. |
 | `SYSTEM_FROM_ADDRESS` | The sender of verification and password mails. |
-| `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER` | Optional. The SMTP server those mails go through; leave empty when you use Resend. |
+| `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER` | Optional runtime/build variables for SMTP. Leave them unset when you use Resend or the setup wizard to configure mail. |
+| `SYSTEM_SMTP_PASSWORD` | Worker secret, not a build variable or a value-file entry. Set it with `wrangler secret put SYSTEM_SMTP_PASSWORD --name quill`. |
 | `FEEDBACK_NOTIFY_EMAIL` | Optional. Where feedback from users is sent. |
 | `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID` | Optional. Client IDs that let users connect a Google or Microsoft mail account. |
 | `THEME_KEY_PREFIX` | Name used for the theme setting in the browser, for example `quill`. |
 | `THEME_COOKIE_DOMAIN` | Optional. A parent domain to share the theme setting with your other sites. |
 | `SITE_FAMILY` | Name shown for the default theme. |
 | `DONATION_HTML` | Optional. HTML shown where the app asks for support. |
-| `ADMIN_EMAIL` | The address allowed through Cloudflare Access to `/admin` and the setup wizard, and the only one that can become the first administrator (comma separated for several). A deploy from your computer creates no Access application: create one yourself for `/admin` (and `/setup`) with an allow policy for that address, and put its team domain and audience tag in `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in the values file. |
-| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Written by `tools/setup.mjs` when it creates the Access application. Leave them empty; without them the setup wizard is off. |
+| `ADMIN_EMAIL` | The address allowed through Cloudflare Access to `/admin` and the setup wizard, and the only one that can become the first administrator (comma separated for several). A deploy from your computer creates no Access application: create one yourself with an allow policy for that address covering `/admin`, `/admin/*`, `/setup`, `/setup.html`, `/setup.js` and `/api/setup/*`, then put its team domain and audience tag in `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in the values file. |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | For Workers Builds, `tools/setup.mjs` writes these when it creates the Access application. For a deploy from your computer, set both to the values from the Access application you created. Leave them empty only when Workers Builds creates the application; without them the setup wizard and Access sign-in are off. |
 
 The commands below are only for deploying from your computer; Workers Builds creates what is missing by itself (see [below](#cloudflare-workers-builds)). They need Node.js, and each step can also be done in the Cloudflare dashboard.
 
@@ -82,6 +83,12 @@ npx wrangler secret put TURNSTILE_SECRET --name quill
 
 ```sh
 npx wrangler secret put RESEND_API_KEY --name quill
+```
+
+If you use SMTP instead of Resend:
+
+```sh
+npx wrangler secret put SYSTEM_SMTP_PASSWORD --name quill
 ```
 
 `MAIL_CRED_KEY` encrypts the stored mail credentials; create it with `openssl rand -base64 32`, keep a copy and never change it. `TURNSTILE_SECRET` is the secret key of the widget. For mail, set either `RESEND_API_KEY` or `SYSTEM_SMTP_PASSWORD`. `OAUTH_GOOGLE_CLIENT_SECRET` and `OAUTH_MICROSOFT_CLIENT_SECRET` are set the same way if you use them.
@@ -122,7 +129,7 @@ Cloudflare builds and publishes the app by itself every time something lands on 
 2. Under Settings → Builds, type these two commands (copy them exactly):
    - Build command: `npm ci --ignore-scripts --prefix app && npm test --prefix app`
    - Deploy command: `node tools/setup.mjs`
-3. Under Settings → Builds → Variables add `PUBLIC_HOST` (the address people will visit, for example `letters.example.com`) and `ADMIN_EMAIL` (your own address; it is the only one let in to `/admin` and the setup wizard). Add `NODE_VERSION` = `26` so the tests run on the same Node version as CI. Add the other names from the table above only if you use them: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. None of these values is secret.
+3. Under Settings → Builds → Variables add `PUBLIC_HOST` (the address people will visit, for example `letters.example.com`) and `ADMIN_EMAIL` (your own address; it is the only one let in to `/admin` and the setup wizard). Add `NODE_VERSION` = `26` so the tests run on the same Node version as CI. Add the other non-secret names from the table above only if you use them: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY` and `DONATION_HTML`. Do not add `SYSTEM_SMTP_PASSWORD` as a build variable; set it as a Worker secret. Leave the SMTP variables unset if you want to configure mail through the setup wizard.
 4. Under Settings → Builds → API token pick your own **user** token (My Profile → API Tokens; account-owned tokens do not work with Workers Builds) with Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit and, for the custom domain, Workers Routes: Edit (zone). The token Cloudflare creates by itself lacks D1 and Queues, so the build would stop at the first resource.
 5. Under Settings → Builds → Branch control turn on Enable Preview Builds, so every pull request gets a test build. Give previews a separate build token with read permissions only, because the code of a preview comes from the pushed branch.
 6. Switch on R2 once in the dashboard (R2). That cannot be done through the API.
@@ -131,7 +138,7 @@ Cloudflare builds and publishes the app by itself every time something lands on 
 
 - The settings of the Worker itself, such as the database, queue, schedule, logs, traces and error reports (Observability), the Preview settings and the custom domain, are written in `wrangler.jsonc` at the top of the repository. Every deploy and every Preview applies that file, so you never click them together in the dashboard, and a copy of the repository behaves exactly like the original. Each setting in the file has a short comment and a link to Cloudflare's manual. To change one, edit the file and let it land on `main`; a change made by hand in the dashboard is overwritten by the next deploy.
 - `package.json` and `package-lock.json` at the top hold nothing but a start-up step: on a branch other than `main`, Workers Builds runs it to install the app's packages, so a Preview can be built without any command typed in the dashboard.
-- The `previews` block applies to Worker Previews (test copies of the Worker for a branch). A Preview has no database, bucket or queue and cannot touch production data. It still builds and starts, which is what the status check "Workers Builds: quill" on a pull request verifies. It has its own logs and traces under its Observability tab.
+- The `previews` block contains runtime settings for a Worker Preview created explicitly with `npx wrangler preview`. The configured Workers Builds command for non-production branches runs `tools/setup.mjs`, which performs `wrangler deploy --dry-run`; it does not invoke `wrangler preview`. The pull-request check verifies the build and dry run only. It does not start a Worker Preview or produce a Preview URL.
 - On any branch other than `main` (pull requests) the script only does a dry run: it reads, builds with `wrangler deploy --dry-run` and creates, migrates and deploys nothing. The build fails if the dry run fails, so Cloudflare can be a required status check (see `docs/agents/repository-automation.md`).
 - On every build the script makes the build command and the deploy command (`node tools/setup.mjs`) the same for production and for previews, through the Builds API (see below). So steps 2 and 5 are only needed the first time; after that the script keeps the commands in line.
 
@@ -139,7 +146,7 @@ What the Deploy command does (`tools/setup.mjs`; Workers Builds supplies the tok
 
 1. Finds the account through the API (set `CLOUDFLARE_ACCOUNT_ID` if the token sees several accounts and none holds the Worker yet).
 2. Looks up each resource by name and reuses it: D1 database `D1_DATABASE_NAME` (default `quill`), KV namespace titled `quill-SESSIONS` (the title `wrangler kv namespace create SESSIONS` gives), R2 bucket `quill-attachments` and queue `quill-send-jobs`. The last two names are fixed on purpose: they are conventions of the app, written in `wrangler.jsonc`, not values tied to an account, and a test checks that the script and the config agree. Only what does not exist is created. Nothing is ever deleted, renamed, emptied or recreated.
-3. Finds or creates the Cloudflare Access application `quill-setup`, which lets only `ADMIN_EMAIL` reach `/admin`, `/setup`, `/setup.html`, `/setup.js` and `/api/setup/*`, and writes its team domain and audience tag into the Worker's variables (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`). If Zero Trust is not set up, `ADMIN_EMAIL` is missing, an existing `quill-setup` has a policy that is not an allowlist of `ADMIN_EMAIL`, the step is skipped with a message and the setup wizard and the Access sign-in to `/admin` stay off. If an existing `quill-setup` with a correct policy lacks the paths for `/admin` or the wizard, they are added (that needs Access write permission). A destination that is the bare host, or a wildcard destination that matches a path (for example `host/*` for every path of the host), counts as covering it, so nothing is added for that path; a lone `*` never counts as covering. If paths are missing and the policies have no ids, nothing is added and the wizard stays off. If the token lacks the Access permissions or the Access API cannot be reached, the step is skipped with a message. Existing Worker variables are preserved only when the script can recover them from the Worker settings API; if that request also fails and the build values are empty, deployment may write empty values instead. The wizard and the Access sign-in to `/admin` stay off if those values are missing; if valid values remain, the wizard stays on. This does not mean the Access application protects every required URL: if `/setup.html`, `/setup.js` or `/api/setup/*` is missing and not covered by an existing destination, the wizard cannot be completed until those paths are added or otherwise covered. The Worker still checks the Access token itself. The deploy goes on in every case.
+3. Finds or creates the Cloudflare Access application `quill-setup`, which lets only `ADMIN_EMAIL` reach `/admin`, `/admin/*`, `/setup`, `/setup.html`, `/setup.js` and `/api/setup/*`, and writes its team domain and audience tag into the Worker's variables (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`). If Zero Trust is not set up, `ADMIN_EMAIL` is missing, an existing `quill-setup` has a policy that is not an allowlist of `ADMIN_EMAIL`, the step is skipped with a message and the setup wizard and the Access sign-in to `/admin` stay off. If an existing `quill-setup` with a correct policy lacks the paths for `/admin` or the wizard, they are added (that needs Access write permission). A destination that is the bare host, or a wildcard destination that matches a path (for example `host/*` for every path of the host), counts as covering it, so nothing is added for that path; a lone `*` never counts as covering. If paths are missing and the policies have no ids, nothing is added and the wizard stays off. If the token lacks the Access permissions or the Access API cannot be reached, the step is skipped with a message. Existing Worker variables are preserved only when the script can recover them from the Worker settings API; if that request also fails and the build values are empty, deployment may write empty values instead. The wizard and the Access sign-in to `/admin` stay off if those values are missing; if valid values remain, the wizard stays on. This does not mean the Access application protects every required URL: if `/setup.html`, `/setup.js` or `/api/setup/*` is missing and not covered by an existing destination, the wizard cannot be completed until those paths are added or otherwise covered. The Worker still checks the Access token itself. The deploy goes on in every case.
 4. Hands the IDs it found to `tools/deploy.sh`, which fills every `__NAME__` placeholder (through `tools/render.mjs`) into a temporary copy, builds `/docs`, applies pending D1 migrations with `wrangler d1 migrations apply DB --remote` against that copy's database, deploys it and removes it. If python3 with venv is missing in the build image the site is deployed without `/docs`.
 5. After the deploy, makes the Workers Builds commands match this page (build command and `node tools/setup.mjs` as deploy command, for production and for previews), changing only what differs. A missing permission only prints a message. Whether previews are on stays your choice; the script says when they are off.
 6. Creates the Worker secret `MAIL_CRED_KEY` (32 random bytes) if it does not exist. An existing key is never replaced or printed.
@@ -214,13 +221,11 @@ python -m pytest -q
 
 ## Continuous integration
 
-| Workflow | Runs on | What it does |
+| Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | the merge queue | `npm ci` and `npm run validate` in `app/`, a dry run of `tools/deploy.sh`, the tool tests and `tools/check-addresses.mjs`, and the Python tests in `kontakter/`; the coverage (c8 and pytest-cov) is uploaded as Cobertura to GitHub Code Quality |
-| `pr-ci.yml` | when a pull request is marked ready for review, and on pushes to Dependabot branches | the same jobs as `ci.yml`, so the ruleset's required checks also report on the pull request head; the coverage upload is skipped for forks and Dependabot |
-| `docs.yml` | `main`, manual run | builds the documentation and publishes it to GitHub Pages from `main`; also built on pull requests |
-| `security.yml` | the merge queue, weekly | Semgrep and Trivy (filesystem scan) with SARIF upload to code scanning; pull requests from forks upload no SARIF and get a text summary in the job log instead |
-| `pr-security.yml` | when a pull request is marked ready for review, and on pushes to Dependabot branches | the same jobs and SARIF categories as `security.yml`; forks and Dependabot upload no SARIF and get a text summary in the job log instead |
-| `claude.yml` | comments, reviews and new issues | Claude Code answers requests in issues and pull requests |
+| `ci.yml` | Pull requests targeting `dev` or `main`: opened, synchronized, reopened or marked ready | Validates the app, dry-runs deployment, runs tool tests and address checks, runs the Python contact-tool tests, and uploads coverage reports when the PR is not from a fork. |
+| `docs.yml` | Pull requests targeting `main`, pushes to `main`, or manual dispatch | Builds the Zensical documentation with strict checks. On non-PR runs on `main`, it also publishes the site to GitHub Pages. |
+| `no-suppressions.yml` | Pull requests | Rejects newly added code-analysis or lint suppression directives in the diff. |
+| `release-please.yml` | Pushes to `main` or manual dispatch | Creates or updates the Release Please pull request. |
 
-Actions are pinned by commit SHA. Merging goes through GitHub's native merge queue. Assignees, security alerts and the dependency tools are described in `docs/agents/repository-automation.md`.
+Workflow actions use selected release tags. `.github/workflows/actions.lock` records their resolved commit SHAs for reference; it does not change the action references in the workflow files. The owner must explicitly approve the specific PR before it is merged. Use squash. Do not enable auto-merge without explicit approval for that PR. This repository does not use a merge queue. See `docs/agents/repository-automation.md` for Dependabot and repository rules.

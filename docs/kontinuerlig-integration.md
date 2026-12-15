@@ -2,13 +2,17 @@
 
 | Arbetsflöde | Utlösare | Gör |
 |---|---|---|
-| `ci.yml` | merge queue | `npm ci` och `npm run validate` i `app/`, torrkörning av `tools/deploy.sh`, verktygstesterna och `tools/check-addresses.mjs`, samt Python-testerna i `kontakter/`; täckningen (c8 och pytest-cov) laddas upp som Cobertura till GitHub Code Quality |
-| `pr-ci.yml` | när en pull request markeras redo, och vid push till Dependabots grenar | samma jobb som `ci.yml`, så att rulesetets krävda kontroller också rapporterar på pull requestens huvud; täckningsuppladdningen hoppas över för forks och Dependabot |
-| `docs.yml` | `main`, manuell körning | bygger dokumentationen och publicerar den på GitHub Pages från `main`; byggs även på pull requests |
-| `security.yml` | merge queue, varje vecka | Semgrep och Trivy (filsystemsskanning) med SARIF-uppladdning till kodskanningen; pull requests från forks laddar inte upp SARIF utan får en textsammanfattning i jobbloggen |
-| `pr-security.yml` | när en pull request markeras redo, och vid push till Dependabots grenar | samma jobb och SARIF-kategorier som `security.yml`; forks och Dependabot laddar inte upp SARIF utan får en textsammanfattning i jobbloggen |
-| `claude.yml` | kommentarer, granskningar och nya ärenden | Claude Code svarar på förfrågningar i ärenden och pull requests |
+| `ci.yml` | Pull requests mot `dev` eller `main`: öppnad, ny push, återöppnad eller markerad som redo | Validerar appen, torrkör driftsättningen, kör verktygstester och adresskontroller, kör Python-testerna för kontaktverktygen och laddar upp täckningsrapporter när PR:en inte kommer från en fork. |
+| `docs.yml` | Pull requests mot `main`, pushar till `main` eller manuell körning | Bygger Zensical-dokumentationen med strikta kontroller. Vid körningar på `main` som inte är pull requests publiceras den även på GitHub Pages. |
+| `no-suppressions.yml` | Pull requests | Stoppar nya direktiv som tystar kodanalys eller lintning i ändringsdiffen. |
+| `release-please.yml` | Pushar till `main` eller manuell körning | Skapar eller uppdaterar Release Please-pull requesten. |
 
-Åtgärderna är fästa vid commit-SHA. Merge sker via GitHubs egen merge queue. Tilldelning, säkerhetslarm och beroendeverktyg beskrivs i `docs/agents/repository-automation.md`.
+Det finns inga incheckade arbetsflöden för `security.yml`, `pr-security.yml`, `claude.yml`, `assign.yml` eller `security-alert-issues.yml`. GitHub Actions kör alltså inga Semgrep- eller Trivy-skanningar i det här repot. Beskriv inte sådana skanningar, automatisk ärendetilldelning, automatiska säkerhetsärenden eller Claude Code-hantering som aktiv automation.
 
-English: see [docs/eng/README.md](https://github.com/TheRuneForge/quill/blob/main/docs/eng/README.md).
+Workflow-actions använder valda release-taggar. `.github/workflows/actions.lock` dokumenterar deras upplösta commit-SHA:er men ändrar inte referenserna i workflow-filerna. Uppdatera låsfilen när en action-referens ändras.
+
+Pull requests hålls som Draft medan arbetet pågår. En färdig CodeRabbit-granskning av exakt aktuell commit krävs; en grön kontroll eller en överhoppad granskning räcker inte. Ändras PR:en efter granskningen krävs en ny granskning. Ägaren måste uttryckligen godkänna den specifika PR:en före merge. Använd squash. Aktivera inte auto-merge utan uttryckligt godkännande för just den PR:en. Repot använder ingen merge-kö. Ändra inte regler eller skydd i GitHub som del av en kodändring.
+
+Beroendeuppdateringar och granskningsreglerna för pull requests underhålls i `.github/dependabot.yml` och repots `AGENTS.md`.
+
+English: see [Continuous integration](english/continuous-integration.md).

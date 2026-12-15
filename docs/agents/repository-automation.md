@@ -1,39 +1,48 @@
 # Repository automation
 
-What the repository does by itself, and what it needs from the owner. Read this before changing an assignee rule, the alert issues, the merge process or a dependency tool.
+This page describes what the repository actually runs. The delivery rules in `AGENTS.md` take precedence.
 
-## Merging
+## Pull requests and merging
 
-- When a pull request is ready, enable auto-merge on it (`gh pr merge --auto --squash`). The queue updates the branch against `main`, runs the checks on the merge group and merges when everything is green.
-- A pull request that changes `.github/workflows/`, the scripts they run in `.github/scripts/` or `.github/CODEOWNERS` itself needs a review by the owner named in `.github/CODEOWNERS`. Nothing else is covered, so other changes need no code-owner review.
-- The ruleset lives in the repository settings, not in a file. A workflow that gates a merge must also trigger on `merge_group`, or the queue never sees its result. `ci.yml` and `security.yml` only run there, so `pr-ci.yml` and `pr-security.yml` are copies that run on pull requests; change a job in one and in its copy. The copies run only where the ruleset needs a check on the head of a pull request, and the trigger filters them, never a job `if`: GitHub counts a job skipped by `if` as passed, but leaves the checks of a workflow that did not start pending, which blocks the merge. They run when a pull request is marked ready for review (a draft gets none) and on pushes to `dependabot/**` branches (those pull requests are never drafts and the bot rebases them; a push to such a branch with no open pull request wastes one run and is harmless). Coverage and SARIF uploads are skipped for forks and for Dependabot pull requests, because their token can be read-only. A push to any other pull request, a pull request that is opened or reopened ready, and a pull request whose base branch is changed to `main` start nothing: their required checks stay pending until the pull request is converted to a draft and marked ready again, so every pull request is opened as a draft. `docs.yml` runs only on `main`, so a broken docs build shows up after the merge, not on the pull request.
+- Keep a pull request in Draft while work is in progress. Run the relevant tests, checks and reviews locally before marking it ready.
+- A completed CodeRabbit review of the exact current head commit is required. A green check, skipped review or rate-limit response is not a review. Verify the review commit SHA; any later push requires a fresh review.
+- If a finding needs a change, return the PR to Draft, fix the complete set of findings in one coherent signed commit, validate locally, then mark it ready and obtain a fresh review.
+- The owner must explicitly approve the specific PR before it is merged. Use squash. Auto-merge is off by default. If the owner explicitly approves auto-merge for that PR, enable it only after the current-head review, findings, required checks and human approvals are complete; bind it to the reviewed commit with `gh pr merge --auto --squash --match-head-commit <reviewed-sha>`.
+- This repository does not use a merge queue. Never bypass or weaken branch protections, and do not change GitHub rulesets or repository settings as part of a code change.
 
-## Assignees
+## GitHub Actions
 
-There is no .github/workflows/assign.yml in this repository. Maintainers assign issues and pull requests manually when needed. Dependabot PRs are the exception: .github/dependabot.yml assigns them to the configured owner.
+| Workflow | Trigger | What it does |
+|---|---|---|
+| `ci.yml` | Pull requests targeting `dev` or `main`: opened, synchronized, reopened or marked ready | Validates the app, dry-runs deployment, runs tool tests and address checks, runs the Python contact-tool tests, and uploads coverage reports when the PR is not from a fork. |
+| `docs.yml` | Pull requests targeting `main`, pushes to `main`, or manual dispatch | Builds the Zensical site with strict checks. On non-PR runs on `main`, it also publishes the site to GitHub Pages. |
+| `no-suppressions.yml` | Pull requests | Rejects newly added code-analysis or lint suppression directives in the diff. |
+| `release-please.yml` | Pushes to `main` or manual dispatch | Creates or updates the Release Please pull request. |
 
-## Security alerts
+There are no checked-in `security.yml`, `pr-security.yml`, `claude.yml`, `assign.yml` or `security-alert-issues.yml` workflows. Semgrep and Trivy scans are not run by this repository's GitHub Actions. Do not describe those scans, automatic issue assignment, automatic security-alert issues or Claude Code issue handling as active automation.
 
-There is no .github/workflows/security-alert-issues.yml in this repository. Monitor Dependabot, code-scanning and secret-scanning alerts in the repository's Security tab and GitHub notifications; do not expect an alert issue to be created, assigned, reopened or closed automatically.
+Workflow actions use selected release tags. `.github/workflows/actions.lock` records their resolved commit SHAs for reference; it does not change the action references in the workflow files. Refresh the lock file when an action reference changes.
 
 ## Dependencies
 
-Dependabot (`.github/dependabot.yml`) is the only dependency tool. It updates the workflow actions, the npm packages of `app/`, the Docker base image digest and compose images, and the Python requirements in the repository root and under `kontakter/`. It runs weekly, waits 7 days after a release (cooldown), groups minor and patch updates, labels the pull requests `dependencies`, assigns the owner and titles them `chore(deps)`. The Dependabot workflow does not enable auto-merge itself; after validation, enable auto-merge with squash for its pull requests just as for any other PR.
+Dependabot (`.github/dependabot.yml`) is the only dependency update tool. It checks GitHub Actions, npm packages in `app/`, Docker and Docker Compose images, and Python requirements in the repository root and under `kontakter/`. Updates run weekly on Monday with a seven-day cooldown. Minor and patch updates are grouped; pull requests receive the `dependencies` label, are assigned to `DataRunesmith`, and use the `chore` commit prefix. Dependabot does not merge its own pull requests. Apply the same review, local-validation and owner-approval rules as for other PRs.
 
 ## Code coverage
 
-`ci.yml` uploads two Cobertura XML reports to GitHub Code Quality with `actions/upload-code-coverage`: `app/coverage/cobertura-coverage.xml` from `npm run test:coverage` (c8, label `code-coverage/c8`) and `kontakter/coverage.xml` from `pytest --cov` (label `code-coverage/pytest`). The jobs that upload have `code-quality: write`, and the upload is skipped for pull requests from forks, which get a read-only token. A bot comments coverage only on pull requests targeting dev that are not documentation-only. The "Restrict code coverage" rule is not on: it would have to be set in the ruleset, together with each coverage job as a required status check.
+`ci.yml` uploads the app's Cobertura report from `npm run test:coverage` and the contact tools' Cobertura report from `pytest --cov` to GitHub Code Quality. Uploads are skipped for pull requests from forks because their token is read-only. The workflow does not post a coverage comment or enforce a coverage threshold.
 
-## Cloudflare status check
+## Cloudflare Workers Builds
 
-Workers Builds reports a check on branches it builds. On `main` it deploys; on other branches, including pull-request branches, `tools/setup.mjs` performs a read-only dry run and fails the build if it fails. `wrangler.jsonc` at the repository root holds every Worker setting (resources, logs, traces, Issues and the `previews` block), so none is set in the dashboard; `tools/setup.mjs` keeps the production and preview build commands and the production deploy command in line through the Builds API. Enable Preview Builds so pull-request branches receive the check. Before making the check required, confirm it reports on a test PR. This repository does not use a merge queue and has no queue branches.
+The production branch is `main`. On `main`, Workers Builds runs `tools/setup.mjs`, which resolves the Cloudflare resources, configures the Access application, deploys the Worker and creates the `MAIL_CRED_KEY` Worker secret if it is missing.
 
-A preview build runs the repository's own code (`npm ci`, the tests, the script) from the pushed branch. Give previews their own build token (Settings → Builds → API token for previews) with read permissions only; the preview step reads and dry-runs, and the script hides the token from the dry-run itself. Never reuse the production token there, and keep branch pushes to people you trust.
+On every non-production branch, including pull-request branches, `tools/setup.mjs` performs read-only resource lookups and runs `wrangler deploy --dry-run`. It does not create resources, apply migrations, deploy the Worker or invoke `wrangler preview`. The pull-request check therefore verifies the build and dry run only; it does not start a Worker Preview or produce a Preview URL.
 
-## Setup wizard
+The `previews` block in `wrangler.jsonc` contains runtime settings for a Worker Preview if one is explicitly created with `npx wrangler preview`. It is not a Preview deployment command. Workers Builds commands and build-time variables are configured in Cloudflare; `tools/setup.mjs` keeps the production and non-production commands aligned. Preview Builds must be enabled in Cloudflare for non-production branch checks to run. The preview build token should be read-only because the branch code is executed during the build.
 
-With Workers Builds, `tools/setup.mjs` finds or creates the Cloudflare Access application `quill-setup` (only `ADMIN_EMAIL` may open `/admin`, `/setup`, `/setup.html`, `/setup.js` and `/api/setup/*`; missing paths are added to an existing application whose policy is an allowlist of that address), writes its team domain and audience tag into the Worker's variables `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, and creates the Worker secret `MAIL_CRED_KEY` once. A bare host or a wildcard destination that matches a path (for example `host/*`) counts as covering it, so nothing is added for it; a lone `*` never counts. The Worker checks the Access token itself (`app/src/access-jwt.ts`), so the wizard is off when those variables are empty. If the update fails, deployment continues. Existing Worker variables are preserved only when `tools/setup.mjs` can recover them from the Worker settings API; if that request also fails and the build values are empty, deployment may write empty values instead. The wizard stays on only when valid Access values are available; if no valid values can be recovered and the bindings are empty, the wizard is off. Existing values do not add missing paths to the Access application, so the wizard's URLs may remain inaccessible until those paths are added or otherwise covered. Until an administrator exists, `/` redirects to `/setup`; afterwards only a signed-in administrator can open it again. The wizard saves mail settings encrypted in the `app_settings` table, and values set at build time win over them. The build token needs the Access permissions listed in the README. Docker and `tools/deploy.sh` create no Access application, so the wizard is off there.
+## Setup and secrets
 
-## GitHub Actions references
+With Workers Builds, `tools/setup.mjs` finds or creates the Cloudflare Access application `quill-setup` and allows only the addresses in `ADMIN_EMAIL`. It protects `/admin`, `/admin/*`, `/setup`, `/setup.html`, `/setup.js` and `/api/setup/*`, and writes the Access team domain and audience tag to the Worker variables `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`.
 
-Keep GitHub Actions references on their selected release tags; resolved commit SHAs are recorded in `.github/workflows/actions.lock`. Refresh the lock file with `gh actions-lock` when a workflow action changes.
+A direct deployment with `tools/deploy.sh` does not create an Access application. Create and configure the application yourself, protect the same paths with an allow policy for `ADMIN_EMAIL`, and set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in the values file. If those values are empty, the Worker disables Access sign-in and the setup wizard.
+
+`MAIL_CRED_KEY` is created once as a Worker secret by Workers Builds. Other secrets, including `SYSTEM_SMTP_PASSWORD`, `RESEND_API_KEY`, `TURNSTILE_SECRET` and OAuth client secrets, must be set as Worker secrets; never put them in build variables or the values file. If SMTP is configured through build-time variables, set only `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT` and `SYSTEM_SMTP_USER` there, and set the password separately as a Worker secret. A configured build-time mail provider takes precedence over mail settings saved through the setup wizard.

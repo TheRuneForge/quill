@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const script = fileURLToPath(new URL("./docs-cloudflare.sh", import.meta.url));
 
 for (const prepared of [false, true]) {
-  test(`docs build ${prepared ? "reuses Zensical" : "installs dependencies in the new virtual environment"}`, (t) => {
+  test(`docs build ${prepared ? "honours PYTHON override and reuses Zensical" : "uses python3 from PATH and installs dependencies"}`, (t) => {
     const root = mkdtempSync(join(tmpdir(), "quill-docs-build-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     for (const dir of ["bin", "tools", "assets/docs"]) mkdirSync(join(root, dir), { recursive: true });
@@ -37,7 +37,7 @@ for (const prepared of [false, true]) {
 
     const result = spawnSync("sh", [script, "assets"], {
       cwd: root, encoding: "utf8", timeout: 5000,
-      env: { PATH: `${join(root, "bin")}:${process.env.PATH}`, PYTHON: join(root, "bin/python3") },
+      env: { PATH: `${join(root, "bin")}:${process.env.PATH}`, ...(prepared ? { PYTHON: join(root, "bin/python3") } : {}) },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(readFileSync(join(root, "calls"), "utf8").trimEnd().split("\n"), [

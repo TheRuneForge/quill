@@ -7,7 +7,7 @@
 # stays at 'self'.
 set -eu
 dir=${1:?usage: sh tools/docs-cloudflare.sh <assets-dir>}
-python=${PYTHON:-/usr/bin/python3}
+python=${PYTHON:-python3}
 if [ ! -x .venv-docs/bin/zensical ]; then
   "$python" -m venv .venv-docs
   .venv-docs/bin/python -m pip install --disable-pip-version-check -r requirements-docs.txt

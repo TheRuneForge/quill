@@ -510,7 +510,7 @@ function runDeploy(env, args = []) {
 export async function main({ argv = process.argv.slice(2), env = process.env, fetchImpl = fetch, deploy = runDeploy, say = console.log } = {}) {
   const check = argv.includes("--check");
   const settings = readSettings(env);
-  // Any branch but production (a pull request, the merge queue) is built and
+  // Any non-production branch (for example, a pull request) is built and
   // checked but never deployed: the build must pass, and nothing changes.
   const preview = Boolean(settings.branch) && settings.branch !== PRODUCTION_BRANCH;
   if (preview) {
