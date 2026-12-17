@@ -184,16 +184,17 @@ Det gamla Deploy-arbetsflödet använde dessa hemligheter i repot, som nu är oa
 
 ## Utveckla
 
-```sh
+```fish
 cd app
-npm ci
-npm test
-npm run validate    # hela kontrollen före driftsättning
+and npm ci
+and npm test
+and npm run validate    # hela kontrollen före driftsättning
+and cd ..
 ```
 
-Prova lokalt utan Docker genom att rendera en kopia med dina värden och starta den:
+Prova lokalt utan Docker genom att rendera en kopia med dina värden och starta den. Renderaren tar inte med `node_modules`, så installera beroendena i `build/app` efter varje rendering:
 
-```sh
+```fish
 node tools/render.mjs .cloudflare.env build
 ```
 
@@ -201,19 +202,22 @@ Hemligheter, till exempel `MAIL_CRED_KEY`, läggs inte i värdefilen utan sätts
 
 `docker/entrypoint.sh` renderar och startar appen från miljövariabler i en container, med data i `/data`. Första administratören skapas en gång från `ADMIN_EMAIL` och `ADMIN_PASSWORD` (minst 12 tecken). Sätt båda som container-hemligheter. Bootstrap skapar bara ett nytt konto om adressen inte redan finns; ett befintligt konto upphöjs aldrig automatiskt till administratör.
 
-```sh
-(cd build/app && npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc && npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc)
+```fish
+cd build/app
+and npm ci --ignore-scripts
+and npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc
+and npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc
 ```
 
 För en stabil lokal `MAIL_CRED_KEY` och återställning av `build/.dev.vars` efter rendering, följ [Utveckla](docs/utveckla.md).
 
 Kontaktverktygen:
 
-```sh
+```fish
 cd kontakter
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt requests pypdf dnspython playwright
-.venv/bin/python -m pytest -q
+and python3 -m venv .venv
+and .venv/bin/python -m pip install -r requirements-dev.txt requests pypdf dnspython playwright
+and .venv/bin/python -m pytest -q
 ```
 
 ## Så är repot uppbyggt

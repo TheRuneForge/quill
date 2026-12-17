@@ -2,17 +2,17 @@
 
 Run the app checks from the repository root:
 
-```sh
+```fish
 cd app
-npm ci
-npm test
-npm run validate    # the full check before deploying
-cd ..
+and npm ci
+and npm test
+and npm run validate    # the full check before deploying
+and cd ..
 ```
 
 A fresh checkout does not contain `.cloudflare.env`. Create your local values file and fill in the values needed by your Cloudflare configuration:
 
-```sh
+```fish
 cp cloudflare.example.env .cloudflare.env
 ```
 
@@ -20,27 +20,43 @@ The file is ignored by Git. Keep secrets such as `MAIL_CRED_KEY`, `TURNSTILE_SEC
 
 Render from the repository root (not from `app/`):
 
-```sh
+```fish
 node tools/render.mjs .cloudflare.env build
 ```
 
 For local development, Wrangler reads `.dev.vars` from the directory containing the rendered `wrangler.jsonc`, which is `build/`. Keep a stable local key outside the generated directory and copy it in after rendering:
 
-```sh
+```fish
+set local_vars "$HOME/.config/quill/dev.vars"
 install -d -m 700 "$HOME/.config/quill"
-if [ ! -f "$HOME/.config/quill/dev.vars" ]; then
-  (umask 077; printf 'MAIL_CRED_KEY=%s\n' "$(openssl rand -base64 32)" > "$HOME/.config/quill/dev.vars")
-fi
-install -m 600 "$HOME/.config/quill/dev.vars" build/.dev.vars
+or exit 1
+if not test -f "$local_vars"
+    umask 077
+    printf 'MAIL_CRED_KEY=%s\n' (openssl rand -base64 32) > "$local_vars"
+end
+chmod 600 "$local_vars"
+and install -m 600 "$local_vars" build/.dev.vars
 ```
 
 Keep the same `MAIL_CRED_KEY` between local runs. Rendering replaces `build/` and removes `build/.dev.vars`, so repeat the final `install` command after every render.
 
+The renderer deliberately excludes `node_modules`, so install the generated app dependencies after every render before running Wrangler:
+
+```fish
+cd build/app
+and npm ci --ignore-scripts
+and cd ../..
+```
+
 Start the local Worker and apply its local D1 migrations:
 
-```sh
-(cd build/app && npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc && npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc)
+```fish
+cd build/app
+and npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc
+and npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc
 ```
+
+Stop the local server with Ctrl+C, then run `cd ../..` to return to the repository root.
 
 Both Wrangler commands use the same ignored `.wrangler/` directory at the repository root, outside `build/`. Local D1 and KV data therefore survives when you render the directory again.
 
@@ -50,9 +66,9 @@ The database schema is created and updated by the files in `infra/migrations`.
 
 The contact tools:
 
-```sh
+```fish
 cd kontakter
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt requests pypdf dnspython playwright
-.venv/bin/python -m pytest -q
+and python3 -m venv .venv
+and .venv/bin/python -m pip install -r requirements-dev.txt requests pypdf dnspython playwright
+and .venv/bin/python -m pytest -q
 ```

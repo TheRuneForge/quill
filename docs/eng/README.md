@@ -184,16 +184,17 @@ The old Deploy workflow used these repository secrets, which are now unused and 
 
 ## Develop
 
-```sh
+```fish
 cd app
-npm ci
-npm test
-npm run validate    # the full check before deploying
+and npm ci
+and npm test
+and npm run validate    # the full check before deploying
+and cd ..
 ```
 
-To try it locally without Docker, render a copy with your values and start it:
+To try it locally without Docker, render a copy with your values and start it. The renderer excludes `node_modules`, so install dependencies in `build/app` after each render:
 
-```sh
+```fish
 node tools/render.mjs .cloudflare.env build
 ```
 
@@ -201,19 +202,22 @@ Secrets such as `MAIL_CRED_KEY` do not belong in the values file; set them with 
 
 `docker/entrypoint.sh` renders and starts the app from environment variables in a container, with data in `/data`. The one-time first-admin bootstrap requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters), supplied as container secrets. It creates an account only when that email does not already exist; an existing account is never promoted automatically.
 
-```sh
-(cd build/app && npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc && npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc)
+```fish
+cd build/app
+and npm ci --ignore-scripts
+and npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc
+and npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc
 ```
 
 For a stable local `MAIL_CRED_KEY` and restoring `build/.dev.vars` after rendering, follow [Develop](../english/develop.md).
 
 The contact tools:
 
-```sh
+```fish
 cd kontakter
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt requests pypdf dnspython playwright
-.venv/bin/python -m pytest -q
+and python3 -m venv .venv
+and .venv/bin/python -m pip install -r requirements-dev.txt requests pypdf dnspython playwright
+and .venv/bin/python -m pytest -q
 ```
 
 ## How the repository is organised
