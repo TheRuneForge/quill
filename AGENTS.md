@@ -44,6 +44,22 @@ This is the only document containing instructions for AI agents in this reposito
 - Prefer one coherent commit per repository per fix round; avoid micro-commits and repeated pushes.
 - Keep configured commit signing enabled. Do not disable signing to make a commit succeed.
 
+## Mandatory full-repository validation
+
+For every code review of a Draft contribution, perform a complete review of the entire repository, not merely the diff or changed files. Inspect the complete codebase, configuration, workflows, dependencies, scripts, documentation and their interactions.
+
+Before reviewing, inventory the tools actually available in the AI agent's environment. Use every available tool that can meaningfully analyze or validate this repository. This includes, but is not limited to, independent code analysis and review, static and dynamic analysis, security analysis, dependency and license analysis, secret detection, syntax and formatting checks, linters, type checks, tests, builds, configuration and workflow validation, and documentation checks. The examples are illustrative, not an exhaustive allowlist. Select and run the full applicable toolset for the repository; do not silently omit a relevant category or tool.
+
+If any relevant tool or required capability is missing, unavailable, unusable, or blocked by permissions or environment limitations, stop the review immediately at that point. Do not continue with a partial review, substitute a different tool, waive the check, or claim completion. Tell the repository owner exactly which tool or capability is missing and wait for the owner to install or enable it before continuing.
+
+Read and assess the complete output of every check, including standard output, standard error, logs, reports, artifacts, warnings, comments and findings. Verify each finding against the actual repository state. A reported resolution or dismissed status is not proof that the underlying issue is fixed.
+
+Every actionable negative result, error, warning or finding must be investigated and corrected in the code to the highest appropriate quality. Do not hide, suppress, waive or downgrade findings merely to obtain a clean report. A finding may be classified as a demonstrable false positive or not applicable only with specific reproducible evidence. After any correction, repeat the complete full-repository validation with the full applicable toolset—not only the check that originally failed. Continue this cycle until all applicable checks are clean and no finding or warning remains unresolved.
+
+External review systems, CI services, hosted workflows and action runners are quality gates outside the agent's environment. Do not trigger or use them to debug, iterate or discover defects while a PR is Draft. Their role is independent verification of the completed work after handoff at Ready for review. Read and assess all results they produce, but never treat an external green status or a resolved label as a substitute for the agent's own full-repository validation.
+
+This rule is mandatory and takes precedence over any narrower instruction to check only relevant changed files, use an equivalent substitute for a missing tool, limit fix rounds, or otherwise reduce the required validation scope. Do not mark a Draft PR Ready while any required tool is unavailable or any own-check finding remains unresolved.
+
 ## Pull requests
 
 1. Open every change as a Draft pull request. Draft is the active implementation state.
