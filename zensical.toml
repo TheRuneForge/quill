@@ -1,0 +1,43 @@
+[project]
+site_name = "Quill"
+site_description = "Webbverktyg för att skriva brev till politiker, myndigheter och redaktioner från sitt eget e-postkonto."
+repo_url = "https://github.com/TheRuneForge/quill"
+exclude_docs = """
+agents/
+eng/
+"""
+nav = [
+  { "Start" = "index.md" },
+  { "Kör en egen kopia" = "kor-en-egen-kopia.md" },
+  { "Utveckla" = "utveckla.md" },
+  { "Så är repot uppbyggt" = "sa-ar-repot-uppbyggt.md" },
+  { "Kontinuerlig integration" = "kontinuerlig-integration.md" },
+  { "English: Start" = "english/index.md" },
+  { "English: Run your own copy" = "english/run-your-own-copy.md" },
+  { "English: Develop" = "english/develop.md" },
+  { "English: How the repository is organised" = "english/how-the-repository-is-organised.md" },
+  { "English: Continuous integration" = "english/continuous-integration.md" },
+]
+
+[project.theme]
+language = "sv"
+custom_dir = "overrides"
+font = false
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.top",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Byt till mörkt läge"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Byt till ljust läge"

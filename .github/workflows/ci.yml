@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   app:
-    runs-on: ubuntu-latest
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       id-token: write
@@ -25,10 +26,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends nodejs npm
-          echo /usr/bin >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - name: Verify Node.js 26
+        run: |
+          test "$(node -p 'process.versions.node.split(".")[0]')" = "26"
+          node --version
+          npm --version
       - run: npm ci --ignore-scripts
         working-directory: app
       - run: npm run validate
@@ -47,7 +52,8 @@ jobs:
           label: code-coverage/c8
 
   kontakter:
-    runs-on: ubuntu-latest
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       id-token: write

@@ -40,11 +40,10 @@
     "enabled": false
   },
 
-  // Worker Previews: a separate copy of the Worker for every branch, made by npx wrangler preview.
-  // A Preview does not inherit the production settings, so whatever it needs is repeated here. No
-  // database, bucket, queue, key-value namespace or Access variable is listed, so a Preview has no
-  // data and cannot touch production. It still builds and starts, which is what the status check
-  // "Workers Builds: quill" on a pull request verifies.
+  // Runtime settings for Worker Previews created explicitly with `npx wrangler preview`.
+  // The Workers Builds command configured for non-production branches runs `tools/setup.mjs`,
+  // which performs `wrangler deploy --dry-run`; it does not invoke `wrangler preview` or create
+  // a running Preview. The pull-request check therefore verifies the build and dry run only.
   // https://developers.cloudflare.com/workers/previews/configuration/#what-goes-in-the-previews-block
   "previews": {
     // Same cache setting as production, so a Preview behaves like it.

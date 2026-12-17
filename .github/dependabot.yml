@@ -1,7 +1,8 @@
 # Dependabot is the only dependency tool. Toolchains on Ubuntu runners come from the
 # Ubuntu archive, pinned to major.minor (patch floats), so they are not an ecosystem here.
-# Actions are pinned by commit SHA; Dependabot keeps the SHA and its version comment
-# in step. A new release waits 7 days before it is proposed (cooldown).
+# Workflow files use selected release tags; actions.lock records the resolved SHAs separately.
+# Keep that lock file in sync when action references change. A new release waits 7 days
+# before it is proposed (cooldown).
 version: 2
 updates:
 
