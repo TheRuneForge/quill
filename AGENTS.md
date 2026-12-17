@@ -14,7 +14,7 @@ If a required tool, permission, data source or equivalent validation is unavaila
 
 ## Instruction precedence
 
-This file is the authoritative instruction set for agents in this repository. If `CLAUDE.md`, `docs/agents/*` or any other repository documentation conflicts with it—especially on Draft/Ready boundaries, external reviews, bots, CI or merge permissions—follow this file and report the conflicting documentation as stale. Do not execute conflicting instructions.
+This is the only document containing instructions for AI agents in this repository. Other documentation describes the repository and its implementation; it does not add or override agent instructions.
 
 ## Principles
 
@@ -80,7 +80,3 @@ Zensical 0.1.6 is an explicit exception to the APT-only package requirement acro
 - Code, commits, pull requests and labels are in English.
 - Write documentation in English first, with a Swedish copy in `/sv` where the repository maintains one.
 - Communicate with the owner in Swedish, briefly, and report only what changed, what was verified, and what remains blocked.
-
-## Where to read more
-
-- `docs/agents/repository-automation.md` for pull request lifecycle, branch protection, workflows, release and documentation automation.
