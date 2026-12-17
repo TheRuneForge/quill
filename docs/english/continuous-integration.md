@@ -3,7 +3,7 @@
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `ci.yml` | Pull requests targeting `dev` or `main`: opened, synchronized, reopened or marked ready | Validates the app, dry-runs deployment, runs tool tests and address checks, runs the Python contact-tool tests, and uploads coverage reports when the PR is not from a fork. |
-| `docs.yml` | Pull requests targeting `main`, pushes to `main`, or manual dispatch | Builds the Zensical documentation with strict checks. On non-PR runs on `main`, it also publishes the site to GitHub Pages. |
+| `docs.yml` | Documentation changes in pull requests targeting `main` or pushes to `main`, or manual dispatch; draft PRs are skipped | Builds the Zensical documentation with strict checks. On non-PR runs on `main`, it also publishes the site to GitHub Pages. |
 | `no-suppressions.yml` | Pull requests | Rejects newly added code-analysis or lint suppression directives in the diff. |
 | `release-please.yml` | Pushes to `main` or manual dispatch | Creates or updates the Release Please pull request. |
 | `dependabot-automerge.yml` | Pull requests; the job runs only for Dependabot | Approves Dependabot PRs and requests squash auto-merge for non-major updates. Required checks and repository protections still apply. |

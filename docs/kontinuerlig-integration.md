@@ -3,7 +3,7 @@
 | Arbetsflöde | Utlösare | Gör |
 |---|---|---|
 | `ci.yml` | Pull requests mot `dev` eller `main`: öppnad, ny push, återöppnad eller markerad som redo | Validerar appen, torrkör driftsättningen, kör verktygstester och adresskontroller, kör Python-testerna för kontaktverktygen och laddar upp täckningsrapporter när PR:en inte kommer från en fork. |
-| `docs.yml` | Pull requests mot `main`, pushar till `main` eller manuell körning | Bygger Zensical-dokumentationen med strikta kontroller. Vid körningar på `main` som inte är pull requests publiceras den även på GitHub Pages. |
+| `docs.yml` | Dokumentationsändringar i pull requests mot `main` eller pushar till `main`, eller manuell körning; utkast hoppas över | Bygger Zensical-dokumentationen med strikta kontroller. Vid körningar på `main` som inte är pull requests publiceras den även på GitHub Pages. |
 | `no-suppressions.yml` | Pull requests | Stoppar nya direktiv som tystar kodanalys eller lintning i ändringsdiffen. |
 | `release-please.yml` | Pushar till `main` eller manuell körning | Skapar eller uppdaterar Release Please-pull requesten. |
 | `dependabot-automerge.yml` | Pull requests; jobbet körs bara för Dependabot | Godkänner Dependabot-PR:er och begär squash-auto-merge för icke-majoruppdateringar. Obligatoriska kontroller och skyddsregler gäller fortfarande. |
