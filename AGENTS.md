@@ -2,22 +2,23 @@
 
 ## Mindset
 
-Automated reviews and code scanning run only after a pull request is Ready for review. They confirm finished work; they are not a debugging environment. Find and fix defects locally while the pull request is a Draft.
+Draft is exclusively for implementation and the author's own checks. External human reviews and external CI/code-scanning checks belong after the pull request is marked Ready for review. Draft is not a debugging channel for GitHub infrastructure or review bots. Find and fix defects with local tools.
 
 ## Delivery ownership
 
-Own the complete delivery lifecycle, not only the code edit. Track the repository's open pull requests, drafts, dependencies and remaining work. Review the full change, relevant CI, a real code review of the exact current commit, security and dependency findings, configuration and repository-level risks. Fix findings, validate locally, follow up until requested reviews actually arrive, and verify the final pull-request state.
+Own the complete delivery lifecycle. In Draft, complete the implementation and all available owner-controlled reviews and validations. After Ready, follow external human reviews and required-check results through completion. Track the full change, findings, dependencies, configuration and repository-level risks; do not transfer coordination or follow-up work to the owner.
 
-A push, a green check, an approval on an older commit, or a request for review does not make a delivery complete. Completion requires the full scope to be reviewed, relevant local validation to pass, current-head review to be present, security and dependency findings to be resolved or explicitly assessed with evidence, required checks to pass, and the final GitHub state to be verified. Check the repository beyond the immediate pull request when the task calls for it.
+Completion requires the full change to be reviewed, all available owner-controlled checks to pass, external human reviews to address the exact current head, required external checks to pass, security and dependency findings to be resolved or explicitly assessed with evidence, and the final pull-request state to be verified. A green check or approval on an older commit is not evidence for the current head.
 
-Do not transfer project coordination, test management, security follow-up or reminder work to the owner. Report only what is verified and state any genuine blocker precisely.
+If a required tool, permission, data source or equivalent validation is unavailable, state exactly what could not be checked and why. Never claim a review or check was completed when it was not. Do not substitute guesses for missing evidence.
 
 ## Principles
 
 - Follow the owner's instructions exactly. Do not add unrelated scope, files, tools, languages or policy changes.
 - Verify facts against primary sources: repository code and configuration, official documentation, or command output. Do not guess. If a fact cannot be verified, say what remains unchecked.
 - Understand the complete change and its purpose before reviewing individual lines.
-- Never authorize CodeRabbit or another bot to auto-fix, commit, push, open pull requests, or change repository settings unless the owner explicitly approves it.
+- Do not trigger CodeRabbit or another external review bot unless the owner explicitly authorizes that bot for that specific pull request. Never bypass an owner-disabled setting.
+- Never authorize a bot to auto-fix, commit, push, open pull requests, or change repository settings unless the owner explicitly approves it.
 - Never enable or use paid, usage-based or on-demand review credits, or purchase add-ons, without the owner's explicit approval.
 - Do not create duplicate or unnecessary pull requests, commits, CI runs, notifications or review requests.
 - Do not forward notifications or create unnecessary noise.
@@ -39,21 +40,16 @@ Do not transfer project coordination, test management, security follow-up or rem
 
 ## Pull requests
 
-1. Open every change as a Draft pull request. Draft is the active work state.
-2. While it is Draft, inspect the complete change and run relevant local tests, linters, code review and security review. Fix findings locally and batch related changes.
-3. When implementation is complete and local validation passes, mark the PR Ready for review. Do not enable auto-merge or merge unless the owner explicitly approves that specific PR.
-4. **CodeRabbit review gate:**
-   - Require a completed CodeRabbit review of the current PR head before considering review complete. A `SKIPPED` result, rate-limit reply, or green check without a review submission is not a review.
-   - If automatic review does not start, use the Trigger review checkbox in CodeRabbit's status comment or comment `@coderabbitai review`. Use `@coderabbitai full review` only when CodeRabbit says the latest commit was already reviewed and a full pass is needed.
-   - Verify that the CodeRabbit review's commit SHA exactly matches the current PR head SHA. Any later commit makes that review stale.
-   - If rate-limited, check availability once, wait for the included allowance to replenish, then issue one review trigger. Follow up until an actual review is published. Do not repeatedly trigger reviews or push commits to consume the allowance.
-   - Do not use paid or on-demand review credits. Wait for the included allowance unless the owner explicitly approves a cost.
-5. If a finding requires a change, return the PR to Draft, fix the complete set of open findings in one coherent signed commit and one push, validate locally, then mark it Ready and obtain a fresh review. Never push new work to a Ready PR.
-6. Merge only after the owner explicitly approves that specific PR. If auto-merge is explicitly approved, enable it only after the current-head review is complete, findings have been resolved or explicitly assessed, required checks are green, and required human approvals are present. Bind it to the reviewed SHA. Never bypass or weaken required protections.
-7. Work unrelated to an open PR goes in a new Draft PR. Do not create a new PR merely to move unfinished work elsewhere.
-8. A PR gets at most two fix rounds. If it is still wrong after the second, stop iterative pushes, perform a full re-analysis and reconsider or redesign the change on a new branch.
-9. After dev is retired, feature and maintenance PRs target main. Never push directly to a protected branch or merge an owner-controlled PR.
-10. Do not manually merge PRs or use merge/rebase commits. Use squash when the owner has approved the merge. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
+1. Open every change as a Draft pull request. Draft is the active implementation state.
+2. **Draft means own work and own checks only.** While Draft, inspect the complete change and run the full set of relevant checks using available local or owner-controlled tools: code review, security review, dependency review, tests, linters, type checks, builds, documentation validation and configuration checks as applicable. Fix findings locally and repeat the relevant checks until they pass.
+3. Do not use GitHub Actions, CI, external code-scanning services, external review bots or GitHub-hosted review infrastructure as debugging tools. Do not trigger or request external reviews while the PR is Draft. If a platform automatically runs a check despite Draft status, do not use that run to debug or iterate; report the configuration discrepancy.
+4. If a required own-check tool, permission, data source or equivalent capability is missing or unavailable, state the exact limitation. Use an alternative only when it provides equivalent evidence. Never claim full review or successful validation when a check was not performed.
+5. Mark the PR Ready for review only after implementation is complete and all available own checks have passed. **Ready is the handoff to external reviewers and external checks, not a debugging switch.** Never mark Ready merely to start, rerun or troubleshoot CI, code scanning or a review bot.
+6. After Ready, allow configured external human reviews and required CI/code-scanning checks to run against the exact current PR head. Follow up on their results. A missing, skipped, failed or unavailable check is a blocker to report, not a reason to use external infrastructure for debugging. Do not treat results from an older head as current.
+7. If an external review or required check identifies a finding that needs a code change, convert the PR back to Draft before editing. Fix the complete relevant set of findings, run the affected own checks again, then mark Ready for a fresh external human review and fresh checks. Never push new work while the PR is Ready.
+8. Do not trigger CodeRabbit or another external review bot unless the owner explicitly authorizes that bot for that specific PR. In particular, do not bypass an owner-disabled CodeRabbit setting or use paid/on-demand review credits without explicit approval. A bot review is not a prerequisite unless the owner explicitly requires it.
+9. Do not enable auto-merge or merge unless the owner explicitly approves that specific PR. Follow repository protections; never bypass or weaken them.
+10. Work unrelated to an open PR goes in a separate Draft PR. Do not create duplicate PRs or move unfinished work to a new PR merely to avoid completing the current one.
 11. Never rewrite or force-push shared branch history. If a defect is found after merge, fix it with a new corrective PR.
 
 ## Zensical exception
