@@ -4,6 +4,8 @@
 
 Draft is exclusively for implementation and the author's own checks. External human reviews and external CI/code-scanning checks belong after the pull request is marked Ready for review. Draft is not a debugging channel for GitHub infrastructure or review bots. Find and fix defects with local tools.
 
+Read and assess every available output produced by every tool or integration—including results, logs, comments, findings, statuses and resolution states—regardless of tool, age or whether it concerns the current or an earlier contribution. A reported “resolved” state is only a claim; independently verify that the underlying issue is fixed or demonstrably invalid before treating it as resolved.
+
 ## Delivery ownership
 
 Own the complete delivery lifecycle. In Draft, complete the implementation and all available owner-controlled reviews and validations. After Ready, follow external human reviews and required-check results through completion. Track the full change, findings, dependencies, configuration and repository-level risks; do not transfer coordination or follow-up work to the owner.
