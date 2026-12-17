@@ -93,11 +93,13 @@ npx wrangler secret put SYSTEM_SMTP_PASSWORD --name quill
 
 `MAIL_CRED_KEY` krypterar de sparade e-postinloggningarna; skapa den med `openssl rand -base64 32`, spara en kopia och byt den aldrig. `TURNSTILE_SECRET` är widgetens hemliga nyckel. För e-post sätter du antingen `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD`. `OAUTH_GOOGLE_CLIENT_SECRET` och `OAUTH_MICROSOFT_CLIENT_SECRET` sätts på samma sätt om du använder dem.
 
-Om du inte skapar någon Cloudflare Access-applikation är installationsguiden avstängd. Registrera dig då i appen och gör ditt konto till administratör. Om du däremot har skapat Access-applikationen enligt instruktionerna ovan och angett värdena för ACCESS_TEAM_DOMAIN och ACCESS_AUD, kan du använda installationsguiden för att skapa den första administratören:
+Om du inte skapar någon Cloudflare Access-applikation är installationsguiden avstängd. Registrera dig i appen och gör sedan ditt konto till administratör med följande kommando:
 
 ```sh
 npx wrangler d1 execute quill --remote --command "UPDATE accounts SET is_admin = 1 WHERE email = 'du@example.com'"
 ```
+
+Om du däremot har skapat Access-applikationen enligt instruktionerna ovan och angett `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD`, öppna `https://PUBLIC_HOST/setup` och följ guiden för att skapa den första administratören och konfigurera e-post.
 
 Tabellerna skapas och uppdateras av filerna i `infra/migrations` vid varje driftsättning.
 
@@ -129,10 +131,11 @@ Cloudflare bygger och publicerar appen själv varje gång något landar på `mai
 2. Under Settings → Builds skriver du in dessa två kommandon (kopiera dem exakt):
    - Build command: `npm ci --ignore-scripts --prefix app && npm test --prefix app`
    - Deploy command: `node tools/setup.mjs`
-3. Under Settings → Builds → Variables lägger du till `PUBLIC_HOST` (adressen folk ska besöka, till exempel `brev.example.com`) och `ADMIN_EMAIL` (din egen adress; den enda som släpps in till `/admin` och installationsguiden). Lägg till `NODE_VERSION` = `26` så att testerna körs på samma Node-version som CI. Lägg bara till de övriga icke-hemliga namnen från tabellen ovan som du använder: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY` och `DONATION_HTML`. Lägg inte till `SYSTEM_SMTP_PASSWORD` som byggvariabel; sätt den som Worker-hemlighet. Lämna SMTP-variablerna tomma om du vill konfigurera e-post via installationsguiden.
-4. Under Settings → Builds → API token väljer du en egen **användartoken** (My Profile → API Tokens; kontoägda tokens fungerar inte med Workers Builds) med Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit och, för den egna domänen, Workers Routes: Edit (zon). Den token som Cloudflare skapar själv saknar D1 och Queues, så bygget stannar vid första resursen.
-5. Under Settings → Builds → Branch control slår du på Enable Preview Builds, så att varje pull request får ett testbygge. Ge previews en egen byggtoken med bara läsbehörighet, eftersom koden i en preview kommer från den pushade grenen.
-6. Aktivera R2 en gång i kontrollpanelen (R2). Det går inte att göra via API:t.
+3. Under Settings → Builds → Variables lägger du till `PUBLIC_HOST` (adressen folk ska besöka, till exempel `brev.example.com`) och `ADMIN_EMAIL` (din egen adress; den enda som släpps in till `/admin` och installationsguiden). Lägg till `NODE_VERSION` = `26` så att testerna körs på samma Node-huvudversion som CI. Lägg bara till de övriga icke-hemliga namnen från tabellen ovan som du använder: `SYSTEM_FROM_ADDRESS`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY` och `DONATION_HTML`. Lägg inte till `SYSTEM_SMTP_PASSWORD` som byggvariabel; sätt den som Worker-hemlighet. Lämna SMTP-variablerna tomma om du vill konfigurera e-post via installationsguiden.
+4. Skapa en Cloudflare Turnstile-widget för `PUBLIC_HOST`. Lägg till `TURNSTILE_SITE_KEY` och `TURNSTILE_HOSTNAMES` som byggvariabler. Efter den första driftsättningen sätter du `TURNSTILE_SECRET` som Worker-hemlighet under Settings → Variables and Secrets. Registrering och lösenordsåterställning nekas tills hemligheten är konfigurerad.
+5. Under Settings → Builds → API token väljer du en egen **användartoken** (My Profile → API Tokens; kontoägda tokens fungerar inte med Workers Builds) med Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit och, för den egna domänen, Workers Routes: Edit (zon). Den token som Cloudflare skapar själv saknar D1 och Queues, så bygget stannar vid första resursen.
+6. Under Settings → Builds → Branch control slår du på Enable Preview Builds, så att varje pull request får ett testbygge. Ge previews en egen byggtoken med bara läsbehörighet, eftersom koden i en preview kommer från den pushade grenen.
+7. Aktivera R2 en gång i kontrollpanelen (R2). Det går inte att göra via API:t.
 
 **Det här sker av sig självt**
 
@@ -175,7 +178,7 @@ Med Workers Builds leder startsidan till `/setup` vid varje bygge tills en admin
 2. Visar adressen appen byggdes för (`PUBLIC_HOST`) bredvid den du nådde den på, och varnar om de skiljer sig. Värden är fast vid bygget och ändras i byggvariablerna.
 3. Sparar e-postinställningarna för verifierings- och lösenordsmejl (SMTP, som testas innan det sparas, eller en Resend-nyckel) och en valfri feedbackadress. De sparas krypterade i databasen, gäller inom en minut och går aldrig före ett värde som satts i bygget.
 
-När den första administratören finns svarar guiden bara en inloggad administratör som också passerar Access. Kör den igen på `/setup` för att ändra e-postinställningarna. Docker och en driftsättning från din dator har ingen Access-applikation, så guiden är avstängd där; använd `ADMIN_EMAIL` och `ADMIN_PASSWORD` i Docker som beskrivet ovan.
+När den första administratören finns svarar guiden bara en inloggad administratör som också passerar Access. Kör den igen på `/setup` för att ändra e-postinställningarna. Docker skapar ingen Access-applikation. En direkt driftsättning skapar inte heller någon automatiskt, men guiden fungerar om du själv skapar och konfigurerar Access och sätter `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD` enligt ovan. Utan de värdena är guiden avstängd. I Docker använder du `ADMIN_EMAIL` och `ADMIN_PASSWORD` som beskrivet ovan.
 
 Det gamla Deploy-arbetsflödet använde dessa hemligheter i repot, som nu är oanvända och kan raderas när du vill: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` och `DONATION_HTML`. Kopiera först de icke-hemliga till byggvariablerna.
 
@@ -208,8 +211,9 @@ Kontaktverktygen:
 
 ```sh
 cd kontakter
-pip install -r requirements-dev.txt requests pypdf dnspython playwright
-python -m pytest -q
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt requests pypdf dnspython playwright
+.venv/bin/python -m pytest -q
 ```
 
 ## Så är repot uppbyggt
@@ -219,20 +223,21 @@ python -m pytest -q
 - `infra/migrations/` innehåller D1-migreringarna.
 - `kontakter/` är Python-verktygen som underhåller kontaktregistret (`scraper`, `verify`, `tests`).
 - `tools/` har `deploy.sh`, `render.mjs`, `check-addresses.mjs` och dokumentationsverktygen; `scripts/verify-production.mjs` kontrollerar en driftsatt instans.
-- `docker/` och `Dockerfile` kör appen i en container med `docker/scheduler.mjs` som ersättning för cron-triggern. `overrides/` och `mkdocs.yml` styr dokumentationssajten.
+- `docker/` och `Dockerfile` kör appen i en container med `docker/scheduler.mjs` som ersättning för cron-triggern. `overrides/` och `zensical.toml` styr dokumentationssajten.
 
 ## Kontinuerlig integration
 
 | Arbetsflöde | Utlösare | Gör |
 |---|---|---|
 | `ci.yml` | Pull requests mot `dev` eller `main`: öppnad, ny push, återöppnad eller markerad som redo | Validerar appen, torrkör driftsättningen, kör verktygstester och adresskontroller, kör Python-testerna för kontaktverktygen och laddar upp täckningsrapporter när PR:en inte kommer från en fork. |
-| `docs.yml` | Dokumentationsändringar i pull requests mot `main` eller pushar till `main`, eller manuell körning; utkast hoppas över | Bygger Zensical-dokumentationen med strikta kontroller. Vid körningar på `main` som inte är pull requests publiceras den även på GitHub Pages. |
-| `no-suppressions.yml` | Pull requests | Stoppar nya direktiv som tystar kodanalys eller lintning i ändringsdiffen. |
+| `docs.yml` | Dokumentationsändringar i pull requests mot `dev` eller `main`, eller pushar till `main`, eller manuell körning; utkast hoppas över | Bygger Zensical-dokumentationen med strikta kontroller. Vid körningar på `main` som inte är pull requests publiceras den även på GitHub Pages. |
+| `no-suppressions.yml` | Icke-utkast till pull requests | Stoppar nya direktiv som tystar kodanalys eller lintning i ändringsdiffen. |
+| `dependabot-automerge.yml` | Efter att repoägaren godkänt aktuell head | Begär squash-auto-merge för Dependabots minor- och patchuppdateringar; nya pushar eller ändrade granskningar stänger av väntande auto-merge. |
 | `release-please.yml` | Pushar till `main` eller manuell körning | Skapar eller uppdaterar Release Please-pull requesten. |
 
 Workflow-actions använder valda release-taggar; upplösta commit-SHA:er dokumenteras i `.github/workflows/actions.lock`, som inte ändrar referenserna i workflow-filerna. Ägaren måste uttryckligen godkänna den specifika PR:en före merge. Använd squash; aktivera inte auto-merge utan uttryckligt godkännande för just den PR:en. Repot använder ingen merge-kö. Dependabot och repots regler beskrivs i `docs/agents/repository-automation.md`.
 
-English: see [docs/eng/README.md](docs/eng/README.md).
+English: see [the English documentation](docs/english/index.md).
 
 ## Sponsors & open-source support
 

@@ -52,6 +52,7 @@ The contact tools:
 
 ```sh
 cd kontakter
-pip install -r requirements-dev.txt requests pypdf dnspython playwright
-python -m pytest -q
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt requests pypdf dnspython playwright
+.venv/bin/python -m pytest -q
 ```

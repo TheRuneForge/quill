@@ -141,8 +141,8 @@ if (isWithin(out, source))
 if (isWithin(source, out)) {
   const outputRelative = relative(source, out);
   const outputRoot = outputRelative.split(sep)[0];
-  if (!["dist", ".wrangler", "site-docs", "build"].includes(outputRoot))
-    throw new Error("An output directory inside the repository must be a dedicated generated directory (dist, .wrangler, site-docs or build).");
+  if (!["dist", ".wrangler", "build"].includes(outputRoot))
+    throw new Error("An output directory inside the repository must be a dedicated generated directory (dist, .wrangler or build).");
   try {
     execFileSync("git", ["check-ignore", "--quiet", "--no-index", "--", `${outputRelative}${sep}.generated`], {
       cwd: source,

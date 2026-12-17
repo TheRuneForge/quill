@@ -324,7 +324,7 @@ conda-meta/
 # Rope project settings
 .ropeproject
 
-# MkDocs documentation
+# Zensical documentation
 /site
 
 # mypy
@@ -599,7 +599,6 @@ Thumbs.db
 node_modules/
 build/
 site/
-site-docs/
 .wrangler/
 worker-configuration.d.ts
 coverage/

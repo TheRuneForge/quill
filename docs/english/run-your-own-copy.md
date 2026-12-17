@@ -81,11 +81,13 @@ npx wrangler secret put RESEND_API_KEY --name quill
 
 `MAIL_CRED_KEY` encrypts the stored mail credentials; create it with `openssl rand -base64 32`, keep a copy and never change it. `TURNSTILE_SECRET` is the secret key of the widget. For mail, set either `RESEND_API_KEY` or `SYSTEM_SMTP_PASSWORD`. `OAUTH_GOOGLE_CLIENT_SECRET` and `OAUTH_MICROSOFT_CLIENT_SECRET` are set the same way if you use them.
 
-If you do not create a Cloudflare Access application, the setup wizard is disabled. In that case, register in the app and make your account an administrator. If you created the Access application as described above and set ACCESS_TEAM_DOMAIN and ACCESS_AUD, you can instead use the setup wizard to create the first administrator:
+If you do not create a Cloudflare Access application, the setup wizard is disabled. Register in the app and then make your account an administrator with this command:
 
 ```sh
 npx wrangler d1 execute quill --remote --command "UPDATE accounts SET is_admin = 1 WHERE email = 'you@example.com'"
 ```
+
+If you created the Access application as described above and set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, open `https://PUBLIC_HOST/setup` and follow the wizard to create the first administrator and configure mail.
 
 The tables are created and updated by the files in `infra/migrations` on every deploy.
 
@@ -117,10 +119,11 @@ Cloudflare builds and publishes the app by itself every time something lands on 
 2. Under Settings → Builds, type these two commands (copy them exactly):
    - Build command: `npm ci --ignore-scripts --prefix app && npm test --prefix app`
    - Deploy command: `node tools/setup.mjs`
-3. Under Settings → Builds → Variables add `PUBLIC_HOST` (the address people will visit, for example `letters.example.com`) and `ADMIN_EMAIL` (your own address; it is the only one let in to `/admin` and the setup wizard). Add `NODE_VERSION` = `26` so the tests run on the same Node version as CI. Add the other non-secret names from the table above only if you use them: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY` and `DONATION_HTML`. Do not add `SYSTEM_SMTP_PASSWORD` as a build variable; set it as a Worker secret. Leave the SMTP variables unset if you want to configure mail through the setup wizard.
-4. Under Settings → Builds → API token pick your own **user** token (My Profile → API Tokens; account-owned tokens do not work with Workers Builds) with Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit and, for the custom domain, Workers Routes: Edit (zone). The token Cloudflare creates by itself lacks D1 and Queues, so the build would stop at the first resource.
-5. Under Settings → Builds → Branch control turn on Enable Preview Builds, so every pull request gets a test build. Give previews a separate build token with read permissions only, because the code of a preview comes from the pushed branch.
-6. Switch on R2 once in the dashboard (R2). That cannot be done through the API.
+3. Under Settings → Builds → Variables add `PUBLIC_HOST` (the address people will visit, for example `letters.example.com`) and `ADMIN_EMAIL` (your own address; it is the only one let in to `/admin` and the setup wizard). Add `NODE_VERSION` = `26` so the tests run on the same Node major version as CI. Add the other non-secret names from the table above only if you use them: `SYSTEM_FROM_ADDRESS`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY` and `DONATION_HTML`. Do not add `SYSTEM_SMTP_PASSWORD` as a build variable; set it as a Worker secret. Leave the SMTP variables unset if you want to configure mail through the setup wizard.
+4. Create a Cloudflare Turnstile widget for `PUBLIC_HOST`. Add `TURNSTILE_SITE_KEY` and `TURNSTILE_HOSTNAMES` as build variables. After the first deployment, set `TURNSTILE_SECRET` as a Worker secret under Settings → Variables and Secrets. Signup and password-reset requests are rejected until the secret is configured.
+5. Under Settings → Builds → API token pick your own **user** token (My Profile → API Tokens; account-owned tokens do not work with Workers Builds) with Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit and, for the custom domain, Workers Routes: Edit (zone). The token Cloudflare creates by itself lacks D1 and Queues, so the build would stop at the first resource.
+6. Under Settings → Builds → Branch control turn on Enable Preview Builds, so every pull request gets a test build. Give previews a separate build token with read permissions only, because the code of a preview comes from the pushed branch.
+7. Switch on R2 once in the dashboard (R2). That cannot be done through the API.
 
 **What happens by itself**
 
@@ -163,6 +166,6 @@ With Workers Builds the front page leads to `/setup` until an administrator exis
 2. Shows the address the app was built for (`PUBLIC_HOST`) next to the one you reached it on, and warns when they differ. The host is fixed at build time and is changed in the build variables.
 3. Saves the mail settings for verification and password mails (SMTP, which is tested before it is saved, or a Resend key) and an optional feedback address. They are stored encrypted in the database, apply within a minute and never override a value set in the build.
 
-After the first administrator exists the wizard answers only a signed-in administrator who also passes Access. Run it again at `/setup` to change the mail settings. Docker and a deploy from your computer have no Access application, so the wizard is off there; use `ADMIN_EMAIL` and `ADMIN_PASSWORD` in Docker as described above.
+After the first administrator exists the wizard answers only a signed-in administrator who also passes Access. Run it again at `/setup` to change the mail settings. Docker does not create an Access application. A direct deployment does not create one automatically either, but the wizard works if you create and configure Access yourself and set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` as described above. Without those values, the wizard is disabled. In Docker, use `ADMIN_EMAIL` and `ADMIN_PASSWORD` as described above.
 
 The old Deploy workflow used these repository secrets, which are now unused and can be deleted when you are ready: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` and `DONATION_HTML`. Copy the non-secret ones to the build variables first.
