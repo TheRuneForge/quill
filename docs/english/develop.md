@@ -24,11 +24,25 @@ Render from the repository root (not from `app/`):
 node tools/render.mjs .cloudflare.env build
 ```
 
+For local development, Wrangler reads `.dev.vars` from the directory containing the rendered `wrangler.jsonc`, which is `build/`. Keep a stable local key outside the generated directory and copy it in after rendering:
+
+```sh
+install -d -m 700 "$HOME/.config/quill"
+if [ ! -f "$HOME/.config/quill/dev.vars" ]; then
+  (umask 077; printf 'MAIL_CRED_KEY=%s\n' "$(openssl rand -base64 32)" > "$HOME/.config/quill/dev.vars")
+fi
+install -m 600 "$HOME/.config/quill/dev.vars" build/.dev.vars
+```
+
+Keep the same `MAIL_CRED_KEY` between local runs. Rendering replaces `build/` and removes `build/.dev.vars`, so repeat the final `install` command after every render.
+
 Start the local Worker and apply its local D1 migrations:
 
 ```sh
-(cd build/app && npx wrangler d1 migrations apply DB --local --config ../wrangler.jsonc && npx wrangler dev --config ../wrangler.jsonc)
+(cd build/app && npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc && npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc)
 ```
+
+Both Wrangler commands use the same ignored `.wrangler/` directory at the repository root, outside `build/`. Local D1 and KV data therefore survives when you render the directory again.
 
 The database schema is created and updated by the files in `infra/migrations`.
 
@@ -38,6 +52,6 @@ The contact tools:
 
 ```sh
 cd kontakter
-pip install -r requirements-dev.txt requests pypdf dnspython
+pip install -r requirements-dev.txt requests pypdf dnspython playwright
 python -m pytest -q
 ```

@@ -7,7 +7,7 @@ This page describes what the repository actually runs. The delivery rules in `AG
 - Keep a pull request in Draft while work is in progress. Run the relevant tests, checks and reviews locally before marking it ready.
 - A completed CodeRabbit review of the exact current head commit is required. A green check, skipped review or rate-limit response is not a review. Verify the review commit SHA; any later push requires a fresh review.
 - If a finding needs a change, return the PR to Draft, fix the complete set of findings in one coherent signed commit, validate locally, then mark it ready and obtain a fresh review.
-- The owner must explicitly approve the specific PR before it is merged. Use squash. Auto-merge is off by default. If the owner explicitly approves auto-merge for that PR, enable it only after the current-head review, findings, required checks and human approvals are complete; bind it to the reviewed commit with `gh pr merge --auto --squash --match-head-commit <reviewed-sha>`.
+- The owner must explicitly approve the specific PR before it is merged. Use squash. Auto-merge is off by default. If the owner explicitly approves auto-merge for that PR, enable it only after the current-head review, findings, required checks and human approvals are complete; bind it to the reviewed commit with `gh pr merge --auto --squash --match-head-commit <reviewed-sha>`. If a new finding arrives or the head changes while auto-merge is pending, disable auto-merge immediately before returning the PR to Draft and reviewing again.
 - This repository does not use a merge queue. Never bypass or weaken branch protections, and do not change GitHub rulesets or repository settings as part of a code change.
 
 ## GitHub Actions
@@ -18,6 +18,7 @@ This page describes what the repository actually runs. The delivery rules in `AG
 | `docs.yml` | Pull requests targeting `main`, pushes to `main`, or manual dispatch | Builds the Zensical site with strict checks. On non-PR runs on `main`, it also publishes the site to GitHub Pages. |
 | `no-suppressions.yml` | Pull requests | Rejects newly added code-analysis or lint suppression directives in the diff. |
 | `release-please.yml` | Pushes to `main` or manual dispatch | Creates or updates the Release Please pull request. |
+| `dependabot-automerge.yml` | Pull requests; the job runs only for Dependabot | Approves Dependabot PRs and requests squash auto-merge for non-major updates. Required checks and repository protections still apply. |
 
 There are no checked-in `security.yml`, `pr-security.yml`, `claude.yml`, `assign.yml` or `security-alert-issues.yml` workflows. Semgrep and Trivy scans are not run by this repository's GitHub Actions. Do not describe those scans, automatic issue assignment, automatic security-alert issues or Claude Code issue handling as active automation.
 
@@ -25,7 +26,7 @@ Workflow actions use selected release tags. `.github/workflows/actions.lock` rec
 
 ## Dependencies
 
-Dependabot (`.github/dependabot.yml`) is the only dependency update tool. It checks GitHub Actions, npm packages in `app/`, Docker and Docker Compose images, and Python requirements in the repository root and under `kontakter/`. Updates run weekly on Monday with a seven-day cooldown. Minor and patch updates are grouped; pull requests receive the `dependencies` label, are assigned to `DataRunesmith`, and use the `chore` commit prefix. Dependabot does not merge its own pull requests. Apply the same review, local-validation and owner-approval rules as for other PRs.
+Dependabot (`.github/dependabot.yml`) is the only dependency update tool. It checks GitHub Actions, npm packages in `app/`, Docker and Docker Compose images, and Python requirements in the repository root and under `kontakter/`. Updates run weekly on Monday with a seven-day cooldown. Minor and patch updates are grouped; pull requests receive the `dependencies` label, are assigned to `DataRunesmith`, and use the `chore` commit prefix. The `.github/workflows/dependabot-automerge.yml` workflow approves Dependabot PRs and requests squash auto-merge for non-major updates; major updates remain manual. This is a bot approval and an auto-merge request, not owner approval or a bypass: required checks, repository protections and the owner's approval rule still apply.
 
 ## Code coverage
 

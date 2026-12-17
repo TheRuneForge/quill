@@ -199,14 +199,16 @@ Hemligheter, till exempel `MAIL_CRED_KEY`, läggs inte i värdefilen utan sätts
 `docker/entrypoint.sh` renderar och startar appen från miljövariabler i en container, med data i `/data`. Första administratören skapas en gång från `ADMIN_EMAIL` och `ADMIN_PASSWORD` (minst 12 tecken). Sätt båda som container-hemligheter. Bootstrap skapar bara ett nytt konto om adressen inte redan finns; ett befintligt konto upphöjs aldrig automatiskt till administratör.
 
 ```sh
-(cd build/app && npx wrangler d1 migrations apply DB --local --config ../wrangler.jsonc && npx wrangler dev --config ../wrangler.jsonc)
+(cd build/app && npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc && npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc)
 ```
+
+För en stabil lokal `MAIL_CRED_KEY` och återställning av `build/.dev.vars` efter rendering, följ [Utveckla](docs/utveckla.md).
 
 Kontaktverktygen:
 
 ```sh
 cd kontakter
-pip install -r requirements-dev.txt requests pypdf dnspython
+pip install -r requirements-dev.txt requests pypdf dnspython playwright
 python -m pytest -q
 ```
 

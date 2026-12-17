@@ -199,14 +199,16 @@ Secrets such as `MAIL_CRED_KEY` do not belong in the values file; set them with 
 `docker/entrypoint.sh` renders and starts the app from environment variables in a container, with data in `/data`. The one-time first-admin bootstrap requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters), supplied as container secrets. It creates an account only when that email does not already exist; an existing account is never promoted automatically.
 
 ```sh
-(cd build/app && npx wrangler d1 migrations apply DB --local --config ../wrangler.jsonc && npx wrangler dev --config ../wrangler.jsonc)
+(cd build/app && npx wrangler d1 migrations apply DB --local --persist-to ../../.wrangler --config ../wrangler.jsonc && npx wrangler dev --persist-to ../../.wrangler --config ../wrangler.jsonc)
 ```
+
+For a stable local `MAIL_CRED_KEY` and restoring `build/.dev.vars` after rendering, follow [Develop](../english/develop.md).
 
 The contact tools:
 
 ```sh
 cd kontakter
-pip install -r requirements-dev.txt requests pypdf dnspython
+pip install -r requirements-dev.txt requests pypdf dnspython playwright
 python -m pytest -q
 ```
 

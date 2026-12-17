@@ -107,7 +107,7 @@ Repot har inget .github/workflows/security-alert-issues.yml. Bevaka Dependabot-,
 
 ## Beroenden
 
-Dependabot (.github/dependabot.yml) är det enda verktyget för beroendeuppdateringar. Det uppdaterar workflow-actions, npm-paketen i app/, Docker-basbildens digest och compose-bilder samt Python-kraven i repo-roten och under kontakter/. Det körs varje vecka, väntar sju dagar efter en release (cooldown), grupperar minor- och patchuppdateringar, märker PR:erna dependencies, tilldelar ägaren och använder titeln chore(deps). Dependabot-arbetsflödet aktiverar inte auto-merge; efter validering aktiveras auto-merge med squash för dess PR:er på samma sätt som för alla andra.
+Dependabot (.github/dependabot.yml) är det enda verktyget för beroendeuppdateringar. Det uppdaterar workflow-actions, npm-paketen i app/, Docker-basbildens digest och compose-bilder samt Python-kraven i repo-roten och under kontakter/. Det körs varje vecka, väntar sju dagar efter en release (cooldown), grupperar minor- och patchuppdateringar, märker PR:erna dependencies, tilldelar ägaren och använder titeln chore(deps). Arbetsflödet `.github/workflows/dependabot-automerge.yml` godkänner Dependabot-PR:er och begär squash-auto-merge för minor- och patchuppdateringar; majoruppdateringar hanteras manuellt. Botens godkännande ersätter inte ägarens godkännande och kringgår inte obligatoriska kontroller eller skyddsregler.
 
 ## Kodtäckning
 
