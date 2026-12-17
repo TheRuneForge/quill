@@ -14,13 +14,13 @@ This page describes what the repository actually runs. The delivery rules in `AG
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | Pull requests targeting `dev` or `main`: opened, synchronized, reopened or marked ready | Validates the app, dry-runs deployment, runs tool tests and address checks, runs the Python contact-tool tests, and uploads coverage reports when the PR is not from a fork. |
+| `ci.yml` | Non-draft pull requests targeting `dev` or `main`: opened, synchronized, reopened or marked ready | Validates the app, dry-runs deployment, runs tool tests and address checks, runs the Python contact-tool tests, and uploads coverage reports when the PR is not from a fork. |
 | `docs.yml` | Documentation changes in pull requests targeting `main` or pushes to `main`, or manual dispatch; draft PRs are skipped | Builds the Zensical site with strict checks. On non-PR runs on `main`, it also publishes the site to GitHub Pages. |
-| `no-suppressions.yml` | Pull requests | Rejects newly added code-analysis or lint suppression directives in the diff. |
+| `no-suppressions.yml` | Non-draft pull requests | Rejects newly added code-analysis or lint suppression directives in the diff. |
 | `release-please.yml` | Pushes to `main` or manual dispatch | Creates or updates the Release Please pull request. |
-| `dependabot-automerge.yml` | Pull requests; the job runs only for Dependabot | Approves Dependabot PRs and requests squash auto-merge for non-major updates. Required checks and repository protections still apply. |
+| `dependabot-automerge.yml` | Non-draft pull requests; the job runs only for Dependabot | Approves Dependabot PRs and requests squash auto-merge for non-major updates. Required checks and repository protections still apply. |
 
-There are no checked-in `security.yml`, `pr-security.yml`, `claude.yml`, `assign.yml` or `security-alert-issues.yml` workflows. Semgrep and Trivy scans are not run by this repository's GitHub Actions. Do not describe those scans, automatic issue assignment, automatic security-alert issues or Claude Code issue handling as active automation.
+There are no checked-in `security.yml`, `pr-security.yml`, `claude.yml`, `assign.yml` or `security-alert-issues.yml` workflows. Semgrep and Trivy scans are not run by this repository's GitHub Actions. Do not describe those scans, automatic issue assignment, automatic security-alert issues or Claude Code issue handling as active automation. GitHub Apps and GitHub-managed scanning configured outside these workflow files are not controlled by these Draft guards; their review and scan timing must be configured separately in the repository or app settings.
 
 Workflow actions use selected release tags. `.github/workflows/actions.lock` records their resolved commit SHAs for reference; it does not change the action references in the workflow files. Refresh the lock file when an action reference changes.
 

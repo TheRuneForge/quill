@@ -1,6 +1,6 @@
 # Quill
 
-A web tool for writing letters to politicians, agencies and newsrooms from your own e-mail account. Letters go out through SMTP, Microsoft Graph or Resend. Mail-account credentials are encrypted; recipient names and addresses are stored as ordinary D1 values and are not application-encrypted.
+A web tool for writing letters to politicians, agencies and newsrooms from your own e-mail account. Letters go out through SMTP or Microsoft Graph. Resend can be used for verification and password emails. Mail-account credentials are encrypted; recipient names and addresses are stored as ordinary D1 values and are not application-encrypted.
 
 The app is a Cloudflare Worker (in `app/`) with D1, KV, R2, queues and Durable Objects. All settings are `__NAME__` placeholders, so nothing specific to an environment is committed: your own values stay in a file git ignores or in Cloudflare build variables. `kontakter/` holds Python tools that maintain the contact registry.
 
@@ -225,9 +225,9 @@ python -m pytest -q
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | Pull requests targeting `dev` or `main`: opened, synchronized, reopened or marked ready | Validates the app, dry-runs deployment, runs tool tests and address checks, runs the Python contact-tool tests, and uploads coverage reports when the PR is not from a fork. |
+| `ci.yml` | Non-draft pull requests targeting `dev` or `main`: opened, synchronized, reopened or marked ready | Validates the app, dry-runs deployment, runs tool tests and address checks, runs the Python contact-tool tests, and uploads coverage reports when the PR is not from a fork. |
 | `docs.yml` | Documentation changes in pull requests targeting `main` or pushes to `main`, or manual dispatch; draft PRs are skipped | Builds the Zensical documentation with strict checks. On non-PR runs on `main`, it also publishes the site to GitHub Pages. |
-| `no-suppressions.yml` | Pull requests | Rejects newly added code-analysis or lint suppression directives in the diff. |
+| `no-suppressions.yml` | Non-draft pull requests | Rejects newly added code-analysis or lint suppression directives in the diff. |
 | `release-please.yml` | Pushes to `main` or manual dispatch | Creates or updates the Release Please pull request. |
 
 Workflow actions use selected release tags. `.github/workflows/actions.lock` records their resolved commit SHAs for reference; it does not change the action references in the workflow files. The owner must explicitly approve the specific PR before it is merged. Use squash. Do not enable auto-merge without explicit approval for that PR. This repository does not use a merge queue. See `docs/agents/repository-automation.md` for Dependabot and repository rules.
