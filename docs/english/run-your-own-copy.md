@@ -81,7 +81,7 @@ npx wrangler secret put RESEND_API_KEY --name quill
 
 `MAIL_CRED_KEY` encrypts the stored mail credentials; create it with `openssl rand -base64 32`, keep a copy and never change it. `TURNSTILE_SECRET` is the secret key of the widget. For mail, set either `RESEND_API_KEY` or `SYSTEM_SMTP_PASSWORD`. `OAUTH_GOOGLE_CLIENT_SECRET` and `OAUTH_MICROSOFT_CLIENT_SECRET` are set the same way if you use them.
 
-Deploying from your computer does not create an Access application, so the setup wizard is off. Register in the app and make your account the administrator:
+If you do not create a Cloudflare Access application, the setup wizard is disabled. In that case, register in the app and make your account an administrator. If you created the Access application as described above and set ACCESS_TEAM_DOMAIN and ACCESS_AUD, you can instead use the setup wizard to create the first administrator:
 
 ```sh
 npx wrangler d1 execute quill --remote --command "UPDATE accounts SET is_admin = 1 WHERE email = 'you@example.com'"

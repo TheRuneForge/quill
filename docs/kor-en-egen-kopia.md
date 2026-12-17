@@ -81,7 +81,7 @@ npx wrangler secret put RESEND_API_KEY --name quill
 
 `MAIL_CRED_KEY` krypterar de sparade e-postinloggningarna; skapa den med `openssl rand -base64 32`, spara en kopia och byt den aldrig. `TURNSTILE_SECRET` är widgetens hemliga nyckel. För e-post sätter du antingen `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD`. `OAUTH_GOOGLE_CLIENT_SECRET` och `OAUTH_MICROSOFT_CLIENT_SECRET` sätts på samma sätt om du använder dem.
 
-Att driftsätta från din dator skapar ingen Access-applikation, så installationsguiden är avstängd. Registrera dig i appen och gör ditt konto till administratör:
+Om du inte skapar någon Cloudflare Access-applikation är installationsguiden avstängd. Registrera dig då i appen och gör ditt konto till administratör. Om du däremot har skapat Access-applikationen enligt instruktionerna ovan och angett värdena för ACCESS_TEAM_DOMAIN och ACCESS_AUD, kan du använda installationsguiden för att skapa den första administratören:
 
 ```sh
 npx wrangler d1 execute quill --remote --command "UPDATE accounts SET is_admin = 1 WHERE email = 'du@example.com'"
