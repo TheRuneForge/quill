@@ -58,7 +58,3 @@ Follow the owner's instructions and the scope of the current task. Do not introd
 
 - Write code, commit messages, pull requests and labels in English.
 - Communicate with the owner in Swedish, briefly, and report what changed, what was verified and what remains blocked.
-
-## Repository-specific constraints
-
-- Zensical 0.1.6 is the documented exception to the APT-only toolchain policy. Install it only for documentation in the isolated repository-local `.venv-docs`, pin its complete dependency set in `requirements-docs.txt`, and keep Python and the virtual-environment base supplied by Ubuntu APT. Do not generalize this exception to other tools or packages.
