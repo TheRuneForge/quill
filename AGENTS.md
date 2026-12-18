@@ -18,7 +18,8 @@ Follow the owner's instructions and the scope of the current task. Do not introd
 ## Commits
 
 - Use Conventional Commits with an imperative subject of at most 72 characters.
-- Prefer one coherent commit and keep configured commit signing enabled.
+- Sign every commit with a cryptographically valid signature. Keep Git commit signing enabled (commit.gpgsign=true) and use the configured signing format and key. Never create or push an unsigned commit.
+- Before pushing, verify the commit signature and confirm GitHub reports verification.verified=true. If signing or verification is unavailable, stop and report the blocker; never bypass the repository's required-signatures rule.
 
 ## Pull requests
 
