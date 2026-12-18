@@ -221,9 +221,11 @@ test("verified TOTP replacement invalidates a concurrently refreshed session", a
   assert.equal(await getSessionContext(f.env, token), null);
   assert.ok(await getSessionContext(f.env, totpToken));
   f.onClear(f.changeTotp);
+  // Use the next step, not the previous one: crossing a 30-second boundary
+  // between generation and verification then keeps the code inside the ±1 window.
   const refreshed = await f.request(
     "/api/reauth",
-    { password: f.oldPassword, totpCode: await totpCode(-1) },
+    { password: f.oldPassword, totpCode: await totpCode(1) },
     totpToken,
   );
   assert.equal(refreshed.status, 200);
