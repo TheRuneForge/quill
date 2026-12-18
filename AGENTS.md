@@ -70,8 +70,3 @@ Zensical 0.1.6 is an explicit exception to the APT-only package requirement acro
 - Code, commits, pull requests and labels are in English.
 - Write documentation in English first, with a Swedish copy in `/sv` where the repository maintains one.
 - Communicate with the owner in Swedish, briefly, and report only what changed, what was verified, and what remains blocked.
-
-## Where to read more
-
-- `docs/agents/ubuntu-baseline.md` before changing runner labels, toolchain installation, Ubuntu package pins or Dependabot configuration.
-- `docs/agents/repository-automation.md` for pull request lifecycle, branch protection, workflows, release and documentation automation.
