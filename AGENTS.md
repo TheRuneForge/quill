@@ -42,19 +42,13 @@ Do not transfer project coordination, test management, security follow-up or rem
 1. Open every change as a Draft pull request. Draft is the active work state.
 2. While it is Draft, inspect the complete change and run relevant local tests, linters, code review and security review. Fix findings locally and batch related changes.
 3. Mark the PR Ready for review only when implementation is complete and the complete final validation of the exact current PR head has completed successfully without errors or failed required checks, unresolved actionable findings or blocked required checks. Do not leave completed work in Draft or wait for an owner reminder.
-4. **CodeRabbit review gate:**
-   - Require a completed CodeRabbit review of the current PR head before considering review complete. A `SKIPPED` result, rate-limit reply, or green check without a review submission is not a review.
-   - If automatic review does not start, use the Trigger review checkbox in CodeRabbit's status comment or comment `@coderabbitai review`. Use `@coderabbitai full review` only when CodeRabbit says the latest commit was already reviewed and a full pass is needed.
-   - Verify that the CodeRabbit review's commit SHA exactly matches the current PR head SHA. Any later commit makes that review stale.
-   - If rate-limited, check availability once, wait for the included allowance to replenish, then issue one review trigger. Follow up until an actual review is published. Do not repeatedly trigger reviews or push commits to consume the allowance.
-   - Do not use paid or on-demand review credits. Wait for the included allowance unless the owner explicitly approves a cost.
-5. If a finding requires a change, return the PR to Draft, fix the complete set of open findings in one coherent signed commit and one push, validate locally, then mark it Ready and obtain a fresh review. Never push new work to a Ready PR.
-6. Immediately after every Draft-to-Ready transition, enable squash auto-merge for that PR, bound to its current head. Do not wait for external review submissions or required CI checks to finish before enabling it. GitHub auto-merge must remain pending until all configured required reviews, Code Owner approvals, status checks and repository protections pass. Never bypass or weaken those protections. If findings require changes, return the PR to Draft and disable auto-merge while fixing; enable it again immediately after the fully validated PR is returned to Ready. Never manually merge a PR.
-7. Work unrelated to an open PR goes in a new Draft PR. Do not create a new PR merely to move unfinished work elsewhere.
-8. A PR gets at most two fix rounds. If it is still wrong after the second, stop iterative pushes, perform a full re-analysis and reconsider or redesign the change on a new branch.
-9. After dev is retired, feature and maintenance PRs target main. Never push directly to a protected branch or manually merge an owner-controlled PR.
-10. Do not manually merge PRs or use merge/rebase commits. Use the squash auto-merge handoff in step 6 and let GitHub protections enforce all required reviews and checks. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
-11. Never rewrite or force-push shared branch history. If a defect is found after merge, fix it with a new corrective PR.
+4. If a finding requires a change, return the PR to Draft, fix the complete set of open findings in one coherent signed commit and one push, validate locally, then mark it Ready and obtain a fresh review. Never push new work to a Ready PR.
+5. Immediately after every Draft-to-Ready transition, enable squash auto-merge for that PR, bound to its current head. Do not wait for external review submissions or required CI checks to finish before enabling it. GitHub auto-merge must remain pending until all configured required reviews, Code Owner approvals, status checks and repository protections pass. Never bypass or weaken those protections. If findings require changes, return the PR to Draft and disable auto-merge while fixing; enable it again immediately after the fully validated PR is returned to Ready. Never manually merge a PR.
+6. Work unrelated to an open PR goes in a new Draft PR. Do not create a new PR merely to move unfinished work elsewhere.
+7. A PR gets at most two fix rounds. If it is still wrong after the second, stop iterative pushes, perform a full re-analysis and reconsider or redesign the change on a new branch.
+8. After dev is retired, feature and maintenance PRs target main. Never push directly to a protected branch or manually merge an owner-controlled PR.
+9. Do not manually merge PRs or use merge/rebase commits. Use the squash auto-merge handoff in step 6 and let GitHub protections enforce all required reviews and checks. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
+10. Never rewrite or force-push shared branch history. If a defect is found after merge, fix it with a new corrective PR.
 
 ## Zensical exception
 
