@@ -6,6 +6,9 @@ version: 2
 updates:
 
   - package-ecosystem: github-actions
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: "/"
     schedule:
       interval: weekly
@@ -15,8 +18,6 @@ updates:
       default-days: 7
     labels:
       - dependencies
-    assignees:
-      - DataRunesmith
     commit-message:
       prefix: chore
       include: scope
@@ -28,6 +29,9 @@ updates:
           - patch
 
   - package-ecosystem: npm
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: "/app"
     schedule:
       interval: weekly
@@ -37,8 +41,6 @@ updates:
       default-days: 7
     labels:
       - dependencies
-    assignees:
-      - DataRunesmith
     commit-message:
       prefix: chore
       include: scope
@@ -50,6 +52,9 @@ updates:
           - patch
 
   - package-ecosystem: docker
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: "/"
     schedule:
       interval: weekly
@@ -59,8 +64,6 @@ updates:
       default-days: 7
     labels:
       - dependencies
-    assignees:
-      - DataRunesmith
     commit-message:
       prefix: chore
       include: scope
@@ -72,6 +75,9 @@ updates:
           - patch
 
   - package-ecosystem: docker-compose
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directory: "/"
     schedule:
       interval: weekly
@@ -81,8 +87,6 @@ updates:
       default-days: 7
     labels:
       - dependencies
-    assignees:
-      - DataRunesmith
     commit-message:
       prefix: chore
       include: scope
@@ -94,6 +98,9 @@ updates:
           - patch
 
   - package-ecosystem: pip
+    assignees:
+      - DataRunesmith
+      - CampfireQueen
     directories:
       - "/"
       - "/kontakter"
@@ -107,8 +114,6 @@ updates:
       default-days: 7
     labels:
       - dependencies
-    assignees:
-      - DataRunesmith
     commit-message:
       prefix: chore
       include: scope
