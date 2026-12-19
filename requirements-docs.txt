@@ -1,12 +1,12 @@
-# Documentation build tools, pinned. Used by .github/workflows/docs.yml.
-click==8.5.1
-Jinja2==3.1.6
-Markdown==3.11.4
-MarkupSafe==3.0.4
-pathspec==1.1.1
-Pygments==2.21.0
-pymdown-extensions==13.1.2
-PyYAML==6.0.4
-tomli==2.5.0
-zensical==0.1.6
-zensical-ui==0.0.45
+# Documentation build tools, pinned with hashes. Used by .github/workflows/docs.yml.
+click==8.5.1 --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
+Jinja2==3.1.6 --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
+Markdown==3.11.4 --hash=sha256:2e30b19cead1968f391206e184ca67dfe6805c2eb8f383fb07b4dc90f8288075
+MarkupSafe==3.0.4 --hash=sha256:a8e9f292fcda89b324f2f5c91d13f1424a153e40fc2756f38ee23b15835ff300
+pathspec==1.1.1 --hash=sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189
+Pygments==2.21.0 --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
+pymdown-extensions==13.1.2 --hash=sha256:20eec6babdadcdb47b5a91b3e69ff9f846d506e887125dcb027518c47d412693
+PyYAML==6.0.4 --hash=sha256:c604dc2613c417130479cdd6e55c2faa691b6365aa82b3dafddfcecc2eaf1ac7
+tomli==2.5.0 --hash=sha256:7ac2027d37c3afbdf4bdd377f2676f6f1d2122a5be1f1137b49dced590b37e75
+zensical==0.1.6 --hash=sha256:dd08fdc77e537b7453af7f219f316d0f252adb566b911d3b344eb25348ce2a9c
+zensical-ui==0.0.45 --hash=sha256:281ec055651e3cf47ea8a6fb6cbe5772823a03352d0956829bf677dd77760ca2
