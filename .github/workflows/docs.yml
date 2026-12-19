@@ -2,7 +2,7 @@ name: Docs
 
 on:
   pull_request:
-    branches: [dev, main]
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'README.md'
@@ -14,7 +14,7 @@ on:
       - 'overrides/**'
       - '.github/workflows/docs.yml'
   push:
-    branches: [dev, main]
+    branches: [main]
     paths:
       - 'README.md'
       - 'docs/**'
