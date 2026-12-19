@@ -4,11 +4,14 @@ This page describes what the repository actually runs. The delivery rules in `AG
 
 ## Pull requests and merging
 
-- Keep a pull request in Draft while work is in progress. Run the relevant tests, checks and reviews locally before marking it ready.
-- After two review-status checks on a Ready PR, return it to Draft whether or not the requested reviews arrived. Review checks are not fix rounds. Perform a fresh exhaustive review of every changed file and the diff line by line, word by word and character by character, then repeat all relevant code, security, dependency, test, build and lint checks.
-- Do not enable or trigger CodeRabbit unless the owner explicitly authorizes it for that PR. When authorized and enabled, require a completed review of the exact current head; otherwise perform manual code and security review and report that automated review is unavailable.
-- If a finding needs a change, return the PR to Draft, fix the complete set of findings in one coherent signed commit, validate locally, then mark it ready and obtain a fresh review.
-- The owner must explicitly approve the specific PR before it is merged. Use squash. Auto-merge is off by default. If the owner explicitly approves auto-merge for that PR, enable it only after the current-head review, findings, required checks and human approvals are complete; bind it to the reviewed commit with `gh pr merge --auto --squash --match-head-commit <reviewed-sha>`. If a new finding arrives or the head changes while auto-merge is pending, disable auto-merge immediately before returning the PR to Draft and reviewing again.
+- The only long-lived branches are `main` and `dev`.
+- Feature and maintenance pull requests target `dev`. `main` is the release branch; only the owner promotes reviewed changes from `dev` to `main`.
+- Bots and agents must never create or merge a `dev`-to-`main` pull request or otherwise handle promotion to `main`.
+- Keep active work in Draft. Complete implementation and relevant owner-controlled checks locally; mark the PR Ready only when that work is complete.
+- External CI and human review are final verification after Ready, not debugging tools.
+- Do not trigger CodeRabbit or another external review bot unless the owner explicitly authorizes it for that specific PR. Do not use paid or usage-based review services without explicit approval.
+- The owner must explicitly approve the specific PR before it is merged. Use squash; do not enable auto-merge without explicit approval for that PR.
+- The Dependabot workflow may enable squash auto-merge only for non-major, non-Draft updates targeting `dev` after `DataRunesmith` approves the exact current head. It never approves PRs itself and never acts on `main`.
 - This repository does not use a merge queue. Never bypass or weaken branch protections, and do not change GitHub rulesets or repository settings as part of a code change.
 
 ## GitHub Actions

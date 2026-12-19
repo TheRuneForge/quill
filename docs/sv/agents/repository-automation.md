@@ -1,47 +1,18 @@
 # Automatisering i repot
 
-Vad repot gör automatiskt och vad det behöver från ägaren. Läs detta innan du ändrar mergeprocessen eller ett beroendeverktyg.
+Den här sidan beskriver vad repot faktiskt kör. Leveransreglerna i `AGENTS.md` gäller före den här beskrivningen.
 
-## Pull request-livscykel och mergepolicy
+## Pull requests och merge
 
-### Grenar och skydd
-
-- dev tas bort efter den här synkroniseringen. När grenen är borttagen riktas feature- och underhålls-PR:er mot main.
-- main blir den skyddade integrations- och releasegrenen när dev har tagits bort. Den pågående synkroniseringen från dev till main styrs av ägaren.
-- Pusha aldrig direkt till en skyddad gren. Det aktiva main-rulesetet gäller standardgrenen; API:t för tillämpliga regler returnerar inga regler för dev. Klassisk branch protection har inte verifierats. Kontrollera alltid reglerna för målgrenen.
-- Rulesets tillåter endast squash, kräver linjär historik och skyddar grenarna mot borttagning och icke-fast-forward-uppdateringar. `main` kräver CodeQL och eventuella projektspecifika byggkontroller. CodeRabbit är en separat granskningsgate endast när ägaren uttryckligen har aktiverat och godkänt det för den specifika PR:en. Om integrationen är avstängd eller inte godkänd ska granskningen göras manuellt. SKIPPED, Review rate limited och grön status utan inskickad granskning räknas aldrig som en genomförd granskning.
-- Det finns ingen CODEOWNERS-fil i repot, så CODEOWNERS tillämpar inga sökvägsbaserade ägarkrav. Följ det aktiva GitHub-rulesetet och de vanliga granskningskraven för workflow- och säkerhetskänsliga ändringar.
-- Alla fem repos tillåter auto-merge och squash, inaktiverar merge- och rebase-commits och tar automatiskt bort mergade head-grenar. Auto-merge måste ändå aktiveras separat för varje PR.
-- Ingen merge-kö används. Lägg inte till en kö eller `merge_group`-triggers utan uttrycklig begäran från ägaren.
-
-### Standardflöde
-
-1. Öppna en Draft-PR och låt den vara Draft medan arbetet pågår.
-2. Slutför lokala tester, lintning, manuell kodgranskning och säkerhetsgranskning. Samla fixar och pushar; använd inte CI för iterativ felsökning.
-3. När implementationen och de lokala kontrollerna är klara, markera PR:en Ready for review. Aktivera inte auto-merge.
-4. Skicka begärda review-förfrågningar och kontrollera två gånger om granskningarna har kommit. Efter den andra kontrollen ska PR:en tillbaka till Draft, oavsett om granskningarna kommit eller inte.
-5. I Draft görs en ny fullständig granskning av hela PR:en: varje ändrad fil och diff gås igenom rad för rad, ord för ord och tecken för tecken. Upprepa relevanta kod-, säkerhets- och beroendegranskningar samt tester, byggen, lintning och repo-kontroller. Åtgärda alla fynd lokalt i sammanhängande signerade commits och upprepa granskning och validering tills inget olöst fynd återstår.
-6. CodeRabbit eller annan granskningsbot får endast aktiveras eller triggas om ägaren uttryckligen godkänt det för just denna PR. Om botgranskning är avstängd eller inte godkänd ska den inte kringgås; slutför granskningen manuellt och rapportera att botgranskning saknas.
-7. Markera PR:en Ready först när hela granskningen och valideringen är ren. Ägaren måste uttryckligen godkänna just denna PR. Kontrollera att obligatoriska statuskontroller är gröna och att alla obligatoriska mänskliga godkännanden finns. Aktivera endast auto-merge med squash om ägaren uttryckligen godkänt auto-merge för PR:en, och bind det till den granskade SHA:n.
-8. Om ett nytt fynd kommer eller en ny commit pushas före merge: stäng av auto-merge omedelbart, återför PR:en till Draft, åtgärda hela fyndmängden, validera lokalt och upprepa granskningsflödet. Pusha inte nytt arbete till en Ready-PR.
-9. Efter lyckad squash-merge tar GitHub automatiskt bort head-grenen. Om ett fel upptäcks senare, öppna en ny korrigerande PR; skriv inte om delad historik.
-
-### Knyt auto-merge till den granskade committen
-
-När den manuella granskningen är klar, hämta aktuell head-SHA och behandla den som den granskade committen. Kontrollera att den inte har ändrats innan auto-merge aktiveras:
-
-~~~fish
-set PR 123
-set REVIEWED_HEAD_SHA "<SHA du faktiskt granskade>"
-set CURRENT_HEAD_SHA (gh pr view "$PR" --json headRefOid --jq .headRefOid)
-test -n "$REVIEWED_HEAD_SHA"; or exit 1
-test "$REVIEWED_HEAD_SHA" = "$CURRENT_HEAD_SHA"; or exit 1
-# Sätt endast efter att ägaren uttryckligen godkänt just denna PR och auto-merge.
-test "$OWNER_APPROVED" = yes; or exit 1
-gh pr merge "$PR" --auto --squash --match-head-commit "$REVIEWED_HEAD_SHA"
-~~~
-
-Sätt `OWNER_APPROVED` i fish med `set -gx OWNER_APPROVED yes` först när ägaren uttryckligen har godkänt just denna PR och auto-merge. Om head ändras efter granskningen ska auto-merge inte aktiveras; återför PR:en till Draft och gör om fullgranskningen.
+- De enda långlivade grenarna är `main` och `dev`.
+- Feature- och underhålls-PR:er riktas mot `dev`. `main` är releasegrenen; endast ägaren för över granskade ändringar från `dev` till `main`.
+- Bottar och agenter får aldrig skapa eller merga en PR från `dev` till `main` eller på annat sätt hantera överföringen till `main`.
+- Låt aktivt arbete ligga som Draft. Slutför implementationen och relevanta lokala kontroller innan PR:en markeras Ready.
+- Externa CI-kontroller och mänskliga granskningar är slutlig verifiering efter Ready, inte felsökningsverktyg.
+- Trigga inte CodeRabbit eller någon annan extern granskningsbot utan uttryckligt godkännande för just den PR:en. Använd inte betalda eller användningsbaserade granskningstjänster utan uttryckligt godkännande.
+- Ägaren måste uttryckligen godkänna den specifika PR:en före merge. Använd squash; aktivera inte auto-merge utan uttryckligt godkännande för just den PR:en.
+- Dependabot-arbetsflödet får aktivera squash-auto-merge endast för icke-major-uppdateringar som inte är Draft och som riktas mot `dev`, efter att `DataRunesmith` har godkänt exakt aktuell head. Arbetsflödet godkänner aldrig PR:er självt och agerar aldrig på `main`.
+- Repot använder ingen merge-kö. Kringgå eller försvaga aldrig grenregler och ändra inte GitHubs rulesets eller repo-inställningar som del av en kodändring.
 
 ## Etiketter
 
@@ -61,7 +32,7 @@ Arbetsflödet `.github/workflows/dependabot-automerge.yml` godkänner aldrig en 
 
 ## Kodtäckning
 
-ci.yml laddar upp två Cobertura XML-rapporter till GitHub Code Quality med actions/upload-code-coverage: app/coverage/cobertura-coverage.xml från npm run test:coverage (c8, etikett code-coverage/c8) och kontakter/coverage.xml från pytest --cov (etikett code-coverage/pytest). Uppladdningsjobben har code-quality: write. Uppladdningen hoppas över för PR:er från forks, som får en skrivskyddad token. En bot kommenterar kodtäckningen endast på pull requests mot dev som inte enbart ändrar dokumentation. Regeln Restrict code coverage är inte aktiverad; den måste i så fall ställas in i ruleset tillsammans med varje täckningsjobb som obligatorisk statuskontroll.
+ci.yml laddar upp två Cobertura XML-rapporter till GitHub Code Quality med actions/upload-code-coverage: app/coverage/cobertura-coverage.xml från npm run test:coverage (c8, etikett code-coverage/c8) och kontakter/coverage.xml från pytest --cov (etikett code-coverage/pytest). Uppladdningsjobben har code-quality: write. Uppladdningen hoppas över för PR:er från forks, som får en skrivskyddad token. Regeln Restrict code coverage är inte aktiverad; den måste i så fall ställas in i ruleset tillsammans med varje täckningsjobb som obligatorisk statuskontroll.
 
 ## Cloudflare-statuskontroll
 
