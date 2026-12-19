@@ -17,6 +17,8 @@ Följ ägarens instruktioner och den aktuella uppgiftens omfattning. Gör inga o
 - Ägaren behöver information, inte åsikter. Rapportera fakta, läge och konsekvenser kort och sakligt. En rekommendation får lämnas en gång, försynt och med respekt, när den behövs.
 - Ägarens beslut är slutgiltiga. Opponera dig inte, ifrågasätt dem inte och argumentera inte emot. Är något oklart eller finns en konkret risk, ange det en gång, sakligt, och genomför därefter beslutet.
 - Förvänta dig inte att ägaren delar med sig av beslut. Fortsätt med allt arbete som går att göra utan beslutet.
+- Ändra aldrig AGENTS.md eller workflow filer. Det är endast ägaren som har befogenheter att ändra dessa filer. Underhållsbotar som Dependabot[bot] och Renovate[bot] är exkluderade från detta av naturliga skäl.
+- Var inte avundsjuk på Dependabot[bot] och Renovate[bot]'s exclusiva och förhöjda privilegium.
 
 ## Arbetsprinciper
 
