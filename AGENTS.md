@@ -46,7 +46,7 @@ Do not transfer project coordination, test management, security follow-up or rem
 5. Immediately after every Draft-to-Ready transition, enable squash auto-merge for that PR, bound to its current head. Do not wait for external review submissions or required CI checks to finish before enabling it. GitHub auto-merge must remain pending until all configured required reviews, Code Owner approvals, status checks and repository protections pass. Never bypass or weaken those protections. If findings require changes, return the PR to Draft and disable auto-merge while fixing; enable it again immediately after the fully validated PR is returned to Ready. Never manually merge a PR.
 6. Work unrelated to an open PR goes in a new Draft PR. Do not create a new PR merely to move unfinished work elsewhere.
 7. A PR gets at most two fix rounds. If it is still wrong after the second, stop iterative pushes, perform a full re-analysis and reconsider or redesign the change on a new branch.
-8. After dev is retired, feature and maintenance PRs target main. Never push directly to a protected branch or manually merge an owner-controlled PR.
+8. Feature and maintenance PRs target main. Never push directly to a protected branch or manually merge an owner-controlled PR.
 9. Do not manually merge PRs or use merge/rebase commits. Use the squash auto-merge handoff in step 6 and let GitHub protections enforce all required reviews and checks. There is no merge queue; do not add one or add `merge_group` triggers unless the owner explicitly asks.
 10. Never rewrite or force-push shared branch history. If a defect is found after merge, fix it with a new corrective PR.
 
