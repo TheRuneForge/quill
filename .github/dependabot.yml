@@ -6,6 +6,7 @@ version: 2
 updates:
 
   - package-ecosystem: github-actions
+    target-branch: dev
     assignees:
       - DataRunesmith
       - CampfireQueen
@@ -29,6 +30,7 @@ updates:
           - patch
 
   - package-ecosystem: npm
+    target-branch: dev
     assignees:
       - DataRunesmith
       - CampfireQueen
@@ -52,6 +54,7 @@ updates:
           - patch
 
   - package-ecosystem: docker
+    target-branch: dev
     assignees:
       - DataRunesmith
       - CampfireQueen
@@ -75,6 +78,7 @@ updates:
           - patch
 
   - package-ecosystem: docker-compose
+    target-branch: dev
     assignees:
       - DataRunesmith
       - CampfireQueen
@@ -98,6 +102,7 @@ updates:
           - patch
 
   - package-ecosystem: pip
+    target-branch: dev
     assignees:
       - DataRunesmith
       - CampfireQueen
