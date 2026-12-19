@@ -56,7 +56,7 @@ jobs:
       - name: Create isolated Zensical environment
         run: |
           /usr/bin/python3 -m venv .venv-docs
-          .venv-docs/bin/python -m pip install --disable-pip-version-check --no-deps -r requirements-docs.txt
+          .venv-docs/bin/python -m pip install --disable-pip-version-check --require-hashes -r requirements-docs.txt
       - name: Assemble documentation sources
         run: node tools/docs-site.mjs
       - name: Build documentation
