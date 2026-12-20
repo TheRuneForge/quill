@@ -210,7 +210,7 @@ python -m pytest -q
 - `infra/migrations/` innehåller D1-migreringarna.
 - `kontakter/` är Python-verktygen som underhåller kontaktregistret (`scraper`, `verify`, `tests`).
 - `tools/` har `deploy.sh`, `render.mjs`, `check-addresses.mjs` och dokumentationsverktygen; `scripts/verify-production.mjs` kontrollerar en driftsatt instans.
-- `docker/` och `Dockerfile` kör appen i en container med `docker/scheduler.mjs` som ersättning för cron-triggern. `overrides/` och `mkdocs.yml` styr dokumentationssajten.
+- `docker/` och `Dockerfile` kör appen i en container med `docker/scheduler.mjs` som ersättning för cron-triggern. `overrides/` och `zensical.toml` styr dokumentationssajten.
 
 ## Kontinuerlig integration
 

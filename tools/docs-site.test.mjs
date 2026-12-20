@@ -13,7 +13,7 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "quill-docs-site-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "docs"), { recursive: true });
-  writeFileSync(join(root, "mkdocs.yml"), "repo_url: https://github.com/TheRuneForge/quill\n");
+  writeFileSync(join(root, "zensical.toml"), "[project]\nrepo_url = \"https://github.com/TheRuneForge/quill\"\n");
   writeFileSync(join(root, "README.md"), "# Home\n");
   writeFileSync(join(root, "docs", "architecture.md"), "# Architecture\n");
   return root;
@@ -128,7 +128,7 @@ test("a directory inside a Git work tree is checked even without a .git entry of
   mkdirSync(join(parent, ".git"));
   const root = join(parent, "work");
   mkdirSync(join(root, "docs"), { recursive: true });
-  writeFileSync(join(root, "mkdocs.yml"), "repo_url: https://github.com/TheRuneForge/quill\n");
+  writeFileSync(join(root, "zensical.toml"), "[project]\nrepo_url = \"https://github.com/TheRuneForge/quill\"\n");
   writeFileSync(join(root, "README.md"), "# Home\n");
   mkdirSync(join(root, "custom-sources"));
   const sentinel = join(root, "custom-sources", "keep.txt");
@@ -170,21 +170,24 @@ test("site and wiki output resolve sponsor image URLs", (t) => {
   assert.match(wiki, /srcset="https:\/\/github\.com\/TheRuneForge\/quill\/blob\/main\/docs\/assets\/sponsors\/company-dark\.svg"/);
 });
 
-test("wiki navigation uses MkDocs titles and stops at the next top-level key", (t) => {
+test("wiki navigation uses zensical.toml titles and stops at the end of the nav list", (t) => {
   const root = fixture(t);
   mkdirSync(join(root, "docs/eng"));
   writeFileSync(join(root, "docs/eng/README.md"), "# English\n");
   writeFileSync(join(root, "docs/extra.md"), "# Extra\n");
-  writeFileSync(join(root, "mkdocs.yml"), [
-    "repo_url: https://docs.example.com/quill-repo",
-    "nav:",
-    "  - Start: index.md",
+  writeFileSync(join(root, "zensical.toml"), [
+    "[project]",
+    'repo_url = "https://docs.example.com/quill-repo"',
+    "nav = [",
+    '  { "Start" = "index.md" },',
     "",
-    "  - System design: architecture.md",
-    "  - Overview: eng/README.md",
-    "  - Broken entry without a target",
-    "other:",
-    "  - Extra: extra.md",
+    '  { "System design" = "architecture.md" },',
+    '  { "Overview" = "eng/README.md" },',
+    '  "Broken entry without a target",',
+    "]",
+    "other = [",
+    '  { "Extra" = "extra.md" },',
+    "]",
     "",
   ].join("\n"));
   writeFileSync(join(root, "README.md"), "[Architecture](docs/architecture.md)\n");
@@ -202,10 +205,10 @@ test("wiki navigation uses MkDocs titles and stops at the next top-level key", (
   assert.match(readFileSync(join(wiki, "Home.md"), "utf8"), /\[Architecture\]\(System-design\)/);
 });
 
-test("docs build reports a missing repo_url in the MkDocs configuration", (t) => {
+test("docs build reports a missing repo_url in zensical.toml", (t) => {
   const root = fixture(t);
-  writeFileSync(join(root, "mkdocs.yml"), "site_name: Quill\n");
+  writeFileSync(join(root, "zensical.toml"), "[project]\nsite_name = \"Quill\"\n");
   const result = run(root, []);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /repo_url is missing in mkdocs\.yml/);
+  assert.match(result.stderr, /repo_url is missing in zensical\.toml/);
 });
