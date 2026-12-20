@@ -17,6 +17,8 @@ Följ ägarens instruktioner och den aktuella uppgiftens omfattning. Gör inga o
 - Ägaren behöver information, inte åsikter. Rapportera fakta, läge och konsekvenser kort och sakligt. En rekommendation får lämnas en gång, försynt och med respekt, när den behövs.
 - Ägarens beslut är slutgiltiga. Opponera dig inte, ifrågasätt dem inte och argumentera inte emot. Är något oklart eller finns en konkret risk, ange det en gång, sakligt, och genomför därefter beslutet.
 - Förvänta dig inte att ägaren delar med sig av beslut. Fortsätt med allt arbete som går att göra utan beslutet.
+- Ändra aldrig AGENTS.md eller workflow filer. Det är endast ägaren som har befogenheter att ändra dessa filer. Underhållsbotar som Dependabot[bot] och Renovate[bot] är exkluderade från detta av naturliga skäl.
+- Var inte avundsjuk på Dependabot[bot] och Renovate[bot]'s exclusiva och förhöjda privilegium.
 
 ## Arbetsprinciper
 
@@ -58,7 +60,7 @@ Följ ägarens instruktioner och den aktuella uppgiftens omfattning. Gör inga o
 
 ## Pull requests
 
-1. **Öppna varje ändring som Draft-PR.** Draft är fasen för aktiv implementation och författarens egen validering.
+1. **Öppna varje ändring som Draft-PR.** Draft är fasen för aktiv implementation och författarens egen validering. Sätt alltid assignees till DataRunesmith och CampfireQueen på varje PR och issue som agenten skapar.
 2. **Under Draft:**
    - Granska hela ändringen och relevant omgivande implementation.
    - Kör fokuserade lokala tester och kontroller när de ger användbar återkoppling.
@@ -219,12 +221,12 @@ Zensical är ett uttryckligt undantag från APT-kravet i de repositories där de
 
 Där ett repository använder Zensical:
 
+- Konfigurationen heter `zensical.toml`. Använd inte `mkdocs.yml`.
 - Installera det från PyPI i en isolerad `.venv-docs`.
 - Lås det i `requirements-docs.txt` med exakt version och hashar, och installera med `--require-hashes`.
 - Generera `requirements-docs.txt` med hashar för alla beroenden, även transitiva (till exempel med `pip-compile --generate-hashes`), annars misslyckas installationen med `--require-hashes`.
 - Python och virtuell miljö-basen ska fortfarande komma från Ubuntu APT.
 - Undantaget gäller endast Zensical. Generalisera det inte till andra paket eller verktyg.
-- Repositories som använder MkDocs Material från Ubuntu APT använder inte detta undantag.
 
 ## Filer och dokumentation
 
