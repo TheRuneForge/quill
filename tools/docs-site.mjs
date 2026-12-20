@@ -10,7 +10,7 @@
 // mirrors docker/README.md and the other pages keep the Swedish file names.
 // Links between those files are rewritten to the pages they become, and links
 // to anything else in the repo point to the file on GitHub, so every link works
-// on the site and in the wiki. The repo address is repo_url in mkdocs.yml,
+// on the site and in the wiki. The repo address is repo_url in zensical.toml,
 // and the page titles and their order come from nav there. The README line that
 // links to the site itself ("**Dokumentation:** ...") is left out.
 //
@@ -99,7 +99,7 @@ const out = resolveWithin(root, outArg, "output directory");
 if (existsSync(out) && !statSync(out).isDirectory()) {
   throw new Error("output path must be a directory");
 }
-// The source directories of the repo (mkdocs.yml sets custom_dir to
+// The source directories of the repo (zensical.toml sets custom_dir to
 // "overrides"). Anything else Git tracks is refused further down.
 const protectedRoots = [
   ".claude", ".git", ".github", "app", "docker", "docs", "infra", "kontakter",
@@ -141,27 +141,23 @@ if (insideWorkTree) {
   }
   if (tracked) throw new Error("output directory must not contain files tracked by Git");
 }
-const config = readFileSync("mkdocs.yml", "utf8");
-const repoUrl = config.match(/^repo_url:\s*(\S+)\s*$/m)?.[1];
-if (!repoUrl) throw new Error("repo_url is missing in mkdocs.yml");
+const config = readFileSync("zensical.toml", "utf8");
+const repoUrl = config.match(/^repo_url\s*=\s*"([^"]+)"\s*$/m)?.[1];
+if (!repoUrl) throw new Error("repo_url is missing in zensical.toml");
 
-// Site path -> title, from the simple top-level MkDocs nav list.
+// Site path -> title, from the simple top-level nav list in zensical.toml.
 const titles = new Map();
 let inNav = false;
 for (const line of config.split("\n")) {
   if (!inNav) {
-    if (line.trim() === "nav:") inNav = true;
+    if (/^nav\s*=\s*\[\s*$/.test(line)) inNav = true;
     continue;
   }
-  if (line.trim() === "") continue;
-  if (!line.startsWith(" ") && !line.startsWith("	")) break;
-  const item = line.trimStart();
-  if (!item.startsWith("-")) continue;
-  const separator = item.indexOf(":");
-  if (separator < 0) continue;
-  const title = item.slice(1, separator).trim();
-  const file = item.slice(separator + 1).trim();
-  if (!title || !file.endsWith(".md") || file.includes(" ") || file.includes("	") || file.includes("#")) continue;
+  if (line.trim() === "]") break;
+  const entry = line.match(/^\s*\{\s*"([^"]+)"\s*=\s*"([^"]+)"\s*\},?\s*$/);
+  if (!entry) continue;
+  const [, title, file] = entry;
+  if (!title || !file.endsWith(".md") || file.includes(" ") || file.includes("\t") || file.includes("#")) continue;
   titles.set(file, title);
 }
 titles.set("index.md", "Home");

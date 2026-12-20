@@ -210,7 +210,7 @@ python -m pytest -q
 - `infra/migrations/` holds the D1 migrations.
 - `kontakter/` holds the Python tools that maintain the contact register (`scraper`, `verify`, `tests`).
 - `tools/` has `deploy.sh`, `render.mjs`, `check-addresses.mjs` and the documentation tools; `scripts/verify-production.mjs` checks a deployed instance.
-- `docker/` and `Dockerfile` run the app in a container, with `docker/scheduler.mjs` running the scheduled work there. `overrides/` and `mkdocs.yml` configure the documentation site.
+- `docker/` and `Dockerfile` run the app in a container, with `docker/scheduler.mjs` running the scheduled work there. `overrides/` and `zensical.toml` configure the documentation site.
 
 ## Continuous integration
 
