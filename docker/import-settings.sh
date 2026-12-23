@@ -10,29 +10,56 @@
 settings=/data/settings.env
 import=/data/import.env
 
-if [ -f "$import" ]; then
+if [ -f "${import}" ]; then
+  # Att radera kräver bara katalogen, så en oläslig fil måste stoppa här, annars går den
+  # förlorad. Detsamma gäller sparade inställningar, som sammanslagningen skulle skriva över.
+  for file in "${import}" "${settings}"; do
+    if [ -e "${file}" ] && [ ! -r "${file}" ]; then
+      echo "Cannot read ${file}; make it readable for the container user. Nothing was imported." >&2
+      exit 1
+    fi
+  done
+  # En rad som skulle kastas gör att hela filen sparas, så att inget försvinner obemärkt.
+  # Byte order mark, som Windows-program kan skriva först, hör inte till raden.
+  bom=$(printf '\357\273\277')
+  if ! awk -v bom="${bom}" 'NR == 1 && index($0, bom) == 1 { $0 = substr($0, length(bom) + 1) }
+      { sub(/\r$/, "") }
+      !/^([A-Z][A-Z0-9_]*=|#|[[:space:]]*$)/ { bad = 1 }
+      END { exit bad }' "${import}"; then
+    echo "${import} has lines that are not NAME=value or # comments (save it as UTF-8). Nothing was imported." >&2
+    exit 1
+  fi
   merged=$(mktemp)
   # Later lines win: existing settings first, then the import.
-  { [ -f "$settings" ] && cat "$settings"; cat "$import"; echo; } |
-    awk -F= '/^[A-Z][A-Z0-9_]*=/ { name = $1; value[name] = substr($0, length(name) + 2);
+  {
+    [ -f "${settings}" ] && cat "${settings}"
+    cat "${import}"
+    echo
+  } |
+    awk -F= -v bom="${bom}" 'index($0, bom) == 1 { $0 = substr($0, length(bom) + 1) }
+         { sub(/\r$/, "") }
+         /^[A-Z][A-Z0-9_]*=/ { name = $1; value[name] = substr($0, length(name) + 2);
                                     if (!(name in seen)) { seen[name] = 1; order[++n] = name } }
              END { for (i = 1; i <= n; i++) if (value[order[i]] != "") print order[i] "=" value[order[i]] }' \
-      >"$merged"
-  mv "$merged" "$settings"
-  if rm -f "$import" 2>/dev/null && [ ! -e "$import" ]; then
-    echo "Imported settings into $settings and deleted $import."
+      >"${merged}"
+  mv "${merged}" "${settings}"
+  if rm -f "${import}" 2>/dev/null && [ ! -e "${import}" ]; then
+    echo "Imported settings into ${settings} and deleted ${import}."
   else
-    echo "Imported settings into $settings, but could not delete $import; remove it yourself." >&2
+    echo "Imported settings into ${settings}, but could not delete ${import}; remove it yourself." >&2
   fi
 fi
 
-if [ -f "$settings" ]; then
+if [ -f "${settings}" ]; then
+  cr=$(printf '\r')
   while IFS= read -r line; do
-    case "$line" in
+    line=${line%"${cr}"}
+    case "${line}" in
       [A-Z]*=*)
         name=${line%%=*}
-        [ -n "$(printenv "$name" || true)" ] || export "$line"
+        [ -n "$(printenv "${name}" || true)" ] || export "${line?}"
         ;;
+      *) ;;
     esac
-  done <"$settings"
+  done <"${settings}"
 fi
