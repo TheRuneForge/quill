@@ -19,20 +19,28 @@ Ett GitHub- eller GitLab-konto behövs bara för det sista. För de två första
 ### Docker
 
 ```sh
-ADMIN_EMAIL='du@example.com' ADMIN_PASSWORD='ett-langt-losenord-som-du-valt' docker compose up -d
+docker compose up -d
 ```
 
-Öppna <http://localhost:8787> och logga in med den adressen och det lösenordet (minst 12 tecken); administratörskontot skapas en gång, vid första starten. Lösenordet får inte innehålla enkelt citattecken, `$` eller omvänt snedstreck. All data, även en genererad krypteringsnyckel, sparas i volymen `data`, så säkerhetskopiera den volymen. Utan e-postinställningar bekräftas nya konton direkt. Om appen ska skicka bekräftelse- och lösenordsmejl sätter du också `SYSTEM_FROM_ADDRESS` tillsammans med antingen `RESEND_API_KEY` eller `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER` och `SYSTEM_SMTP_PASSWORD`. Sätt `PUBLIC_HOST` till värdnamnet som appen nås på; länkarna i mejlen använder det. I stället för att skriva värdena på kommandoraden kan du lägga dem i en fil med namnet `.env` bredvid `compose.yaml`; git ignorerar den.
+```sh
+docker compose logs
+```
 
-Porten publiceras bara på den här datorn. För att nå appen från andra datorer sätter du en omvänd proxy med HTTPS framför den; `BIND_ADDRESS=0.0.0.0` publicerar porten okrypterad på alla nätverksgränssnitt, så använd det bara i ett nätverk du litar på. Använd Docker Engine 28.3.3 eller senare; äldre versioner låter andra datorer i samma nätverk nå portar som publicerats på 127.0.0.1.
+Öppna <http://localhost:8787>. Sidan leder till [installationsguiden](#installationsguiden), som frågar efter installationskoden. Koden står i loggen från det andra kommandot och gäller bara tills den första administratören finns. Inga värden behöver ställas in före första start.
+
+All data, även genererade nycklar, sparas i volymen `data`, så säkerhetskopiera den volymen. Utan e-postinställningar bekräftas nya konton direkt.
+
+Vill du hellre styra värden från `compose.yaml` lägger du dem i en fil med namnet `.env` bredvid den (git ignorerar filen). Ett värde som satts så går före guiden och kan inte ändras där. Följande läses: `PUBLIC_HOST`, `SETUP_CODE`, `SYSTEM_FROM_ADDRESS`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `SYSTEM_SMTP_PASSWORD`, `RESEND_API_KEY`, `TURNSTILE_SITE_KEY` och `TURNSTILE_SECRET`. Med `ADMIN_EMAIL` och `ADMIN_PASSWORD` (minst 12 tecken, utan enkelt citattecken, `$` eller omvänt snedstreck) skapas administratören vid första besöket i stället för i guiden.
+
+Porten publiceras bara på den här datorn. För att nå appen från andra datorer sätter du en omvänd proxy med HTTPS framför den. Proxyn ska skicka vidare det ursprungliga `Host`-huvudet. `BIND_ADDRESS=0.0.0.0` publicerar porten okrypterad på alla nätverksgränssnitt, så använd det bara i ett nätverk du litar på. Använd Docker Engine 28.3.3 eller senare; äldre versioner låter andra datorer i samma nätverk nå portar som publicerats på 127.0.0.1.
 
 ### Dina värden hos Cloudflare
 
-De två Cloudflare-sätten använder samma värden. De står i `cloudflare.example.env`:
+De två Cloudflare-sätten använder samma värden. De står i `cloudflare.example.env`. Inget av dem krävs för att komma igång, och adress, e-post, spamskydd och inloggning med Google eller Microsoft kan ställas in i [installationsguiden](#installationsguiden):
 
 | Namn | Värde |
 |---|---|
-| `PUBLIC_HOST` | Värdnamnet som appen körs på, till exempel `letters.example.com`. Domänen måste finnas i ditt Cloudflare-konto. |
+| `PUBLIC_HOST` | Valfritt. Egen domän för appen, till exempel `letters.example.com`; domänen måste finnas i ditt Cloudflare-konto. Lämnas den tom nås appen på sin `workers.dev`-adress. |
 | `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Namn och ID för din D1-databas. Med Workers Builds används bara namnet (standard `quill`); ID:t hittas av `tools/setup.mjs`. |
 | `KV_SESSIONS_ID` | ID för KV-namnrymden som håller sessionerna. Med Workers Builds hittas den på titeln `quill-SESSIONS`. |
 | `TURNSTILE_SITE_KEY` | Webbplatsnyckeln för en Turnstile-widget. |
@@ -45,8 +53,8 @@ De två Cloudflare-sätten använder samma värden. De står i `cloudflare.examp
 | `THEME_COOKIE_DOMAIN` | Valfritt. En överordnad domän att dela temainställningen med dina andra sajter på. |
 | `SITE_FAMILY` | Namnet som visas för standardtemat. |
 | `DONATION_HTML` | Valfritt. HTML som visas där appen ber om stöd. |
-| `ADMIN_EMAIL` | Adressen som släpps in via Cloudflare Access till `/admin` och installationsguiden, och den enda som kan bli första administratör (kommaseparerat för flera). En driftsättning från din dator skapar ingen Access-applikation: skapa en själv för `/admin`, `/setup`, `/setup.html`, `/setup.js` och `/api/setup/*` med en tillåtelsepolicy för den adressen och lägg dess teamdomän och audience-tagg i `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD` i värdefilen. |
-| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Skrivs av `tools/setup.mjs` när den skapar Access-applikationen. Lämna tomma; utan dem är installationsguiden avstängd. |
+| `ADMIN_EMAIL` | Valfritt. Om du också vill kunna logga in på `/admin` via Cloudflare Access: adressen som släpps in (kommaseparerat för flera). Workers Builds skapar då Access-applikationen. Vid driftsättning från din dator skapar du den själv för `/admin` med en tillåtelsepolicy för adressen och lägger dess teamdomän och audience-tagg i `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD`. |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Skrivs av `tools/setup.mjs` när den skapar Access-applikationen. Lämna tomma; utan dem är Access-inloggningen avstängd. |
 
 Kommandona nedan gäller bara när du driftsätter från din dator; Workers Builds skapar det som saknas själv (se [nedan](#cloudflare-workers-builds)). De kräver Node.js, och varje steg går också att göra i Cloudflares kontrollpanel.
 
@@ -86,10 +94,10 @@ npx wrangler secret put RESEND_API_KEY --name quill
 
 `MAIL_CRED_KEY` krypterar de sparade e-postinloggningarna; skapa den med `openssl rand -base64 32`, spara en kopia och byt den aldrig. `TURNSTILE_SECRET` är widgetens hemliga nyckel. För e-post sätter du antingen `RESEND_API_KEY` eller `SYSTEM_SMTP_PASSWORD`. `OAUTH_GOOGLE_CLIENT_SECRET` och `OAUTH_MICROSOFT_CLIENT_SECRET` sätts på samma sätt om du använder dem.
 
-Att driftsätta från din dator skapar ingen Access-applikation, så installationsguiden är avstängd. Registrera dig i appen och gör ditt konto till administratör:
+Lägg sedan in installationskoden som hemlighet och öppna appen. Koden ska vara lång och slumpad (minst 16 tecken); skapa den med `openssl rand -base64 32`:
 
 ```sh
-npx wrangler d1 execute quill --remote --command "UPDATE accounts SET is_admin = 1 WHERE email = 'du@example.com'"
+npx wrangler secret put SETUP_CODE --name quill
 ```
 
 Tabellerna skapas och uppdateras av filerna i `infra/migrations` vid varje driftsättning.
@@ -122,10 +130,11 @@ Cloudflare bygger och publicerar appen själv varje gång något landar på `mai
 2. Under Settings → Builds skriver du in dessa två kommandon (kopiera dem exakt):
    - Build command: `npm ci --ignore-scripts --prefix app && npm test --prefix app`
    - Deploy command: `node tools/setup.mjs`
-3. Under Settings → Builds → Variables lägger du till `PUBLIC_HOST` (adressen folk ska besöka, till exempel `brev.example.com`) och `ADMIN_EMAIL` (din egen adress; den enda som släpps in till `/admin` och installationsguiden). Lägg till `NODE_VERSION` = `26` så att testerna körs på samma Node-version som CI. Övriga namn från tabellen ovan behövs bara om du använder dem: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. Inget av värdena är hemligt.
+3. Under Settings → Builds → Variables lägger du till `NODE_VERSION` = `26`, så att testerna körs på samma Node-version som CI. Vill du ha en egen domän lägger du också till `PUBLIC_HOST`. Övriga namn från tabellen ovan är frivilliga. Inget av värdena är hemligt.
 4. Under Settings → Builds → API token väljer du en egen **användartoken** (My Profile → API Tokens; kontoägda tokens fungerar inte med Workers Builds) med Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit och, för den egna domänen, Workers Routes: Edit (zon). Den token som Cloudflare skapar själv saknar D1 och Queues, så bygget stannar vid första resursen.
 5. Under Settings → Builds → Branch control slår du på Enable Preview Builds, så att varje pull request får ett testbygge. Ge previews en egen byggtoken med bara läsbehörighet, eftersom koden i en preview kommer från den pushade grenen.
 6. Aktivera R2 en gång i kontrollpanelen (R2). Det går inte att göra via API:t.
+7. Efter första bygget: under Workerns Settings → Variables and Secrets lägger du till hemligheten `SETUP_CODE` (minst 16 slumpade tecken) och öppnar appen. Sidan leder till installationsguiden.
 
 **Det här sker av sig självt**
 
@@ -139,7 +148,7 @@ Det Deploy command gör (`tools/setup.mjs`; Workers Builds ger token som `CLOUDF
 
 1. Hittar kontot via API:t (sätt `CLOUDFLARE_ACCOUNT_ID` om token ser flera konton och inget av dem ännu har Workern).
 2. Slår upp varje resurs på namn och återanvänder den: D1-databasen `D1_DATABASE_NAME` (standard `quill`), KV-namnrymden med titeln `quill-SESSIONS` (titeln som `wrangler kv namespace create SESSIONS` ger), R2-bucketen `quill-attachments` och kön `quill-send-jobs`. De två sista namnen är fasta med avsikt: de är konventioner i appen, skrivna i `wrangler.jsonc`, inte värden som hör till ett konto, och ett test kontrollerar att skriptet och konfigurationen stämmer överens. Bara det som saknas skapas. Inget raderas, byter namn, töms eller skapas om.
-3. Hittar eller skapar Cloudflare Access-applikationen `quill-setup`, som bara släpper in `ADMIN_EMAIL` till `/admin`, `/setup` och `/api/setup/*`, och skriver dess teamdomän och audience-tagg till Workerns variabler (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`). Saknas Zero Trust eller `ADMIN_EMAIL`, eller har en befintlig `quill-setup` en policy som inte är en tillåtelselista med `ADMIN_EMAIL` hoppas steget över med ett meddelande och installationsguiden och Access-inloggningen till `/admin` stängs av och driftsättningen skriver tomma värden för `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD`. Saknas sökvägar för `/admin` eller guiden i en befintlig `quill-setup` med en korrekt policy, läggs de till (det kräver Access-behörighet att skriva). Ett bart värdnamn eller ett jokertecken som redan täcker en sökväg, till exempel `värdnamn/*`, räknas som täckande, så för den sökvägen läggs inget till; ett ensamt `*` räknas aldrig som täckande. Saknas sökvägar och policyerna saknar ID:n läggs inget till och guiden stängs av och driftsättningen skriver tomma värden för `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD`. Saknar token Access-behörigheter, eller når inte Access-API:t, hoppas steget över med ett meddelande. Befintliga `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD` behålls bara om de kan hämtas från Workerns inställnings-API; om även det anropet misslyckas och byggvärdena är tomma kan driftsättningen skriva tomma värden och Workern förlora sina befintliga Access-inställningar. Guiden och Access-inloggningen till `/admin` är avstängda om värdena saknas; finns giltiga värden kvar förblir guiden på. Det betyder inte att Access-applikationen skyddar alla nödvändiga URL:er: om `/setup.html`, `/setup.js` eller `/api/setup/*` saknas och inte täcks av en befintlig sökväg, kan guiden inte slutföras förrän sökvägarna läggs till eller täcks på annat sätt. Workern kontrollerar fortfarande Access-token själv. Driftsättningen fortsätter i alla fall.
+3. Om både `PUBLIC_HOST` och `ADMIN_EMAIL` är satta och Zero Trust finns: hittar eller skapar Cloudflare Access-applikationen `quill-setup`, som bara släpper in `ADMIN_EMAIL` till `/admin`, `/setup` och `/api/setup/*`, och skriver dess teamdomän och audience-tagg till Workerns variabler (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`). En befintlig `quill-setup` används bara om dess policy är en tillåtelselista med `ADMIN_EMAIL`; saknade sökvägar läggs då till. Saknas förutsättningarna, behörigheten eller policyn hoppas steget över med ett meddelande, Access-inloggningen till `/admin` är avstängd och driftsättningen fortsätter. Installationsguiden påverkas inte; den skyddas av `SETUP_CODE`.
 4. Lämnar de ID:n den hittade till `tools/deploy.sh`, som fyller i alla platshållare `__NAMN__` (via `tools/render.mjs`) i en tillfällig kopia, bygger `/docs`, kör väntande D1-migreringar med `wrangler d1 migrations apply DB --remote` mot kopians databas, driftsätter den och tar bort den. Saknas python3 med venv i bygg-avbildningen driftsätts sajten utan `/docs`.
 5. Gör efter driftsättningen att Workers Builds-kommandona stämmer med den här sidan (build-kommando och `node tools/setup.mjs` som deploy-kommando, för produktion och previews) och ändrar bara det som skiljer sig. Saknad behörighet ger bara ett meddelande. Om previews är på förblir ditt val; skriptet säger till när de är av.
 6. Skapar Worker-hemligheten `MAIL_CRED_KEY` (32 slumpbytes) om den saknas. En befintlig nyckel ersätts eller skrivs aldrig ut.
@@ -162,13 +171,15 @@ Val som är bra att känna till:
 
 ### Installationsguiden
 
-Med Workers Builds leder startsidan till `/setup` vid varje bygge tills en administratör finns, så en ny installation kräver ingen kommandorad. Guiden ligger bakom Cloudflare Access och kontrollerar själv Access-token, så den förblir stängd även om Access-applikationen saknas. Den:
+Guiden finns på `/setup`, i Docker och hos Cloudflare. Tills den första administratören finns leder startsidan dit och inga konton kan skapas på annat sätt.
 
-1. Skapar den första administratören och loggar in den. Adressen måste vara den som loggade in via Access, och ett konto som redan finns befordras aldrig. E-postinställningar kan bara sparas av en inloggad administratör.
-2. Visar adressen appen byggdes för (`PUBLIC_HOST`) bredvid den du nådde den på, och varnar om de skiljer sig. Värden är fast vid bygget och ändras i byggvariablerna.
-3. Sparar e-postinställningarna för verifierings- och lösenordsmejl (SMTP, som testas innan det sparas, eller en Resend-nyckel) och en valfri feedbackadress. De sparas krypterade i databasen, gäller inom en minut och går aldrig före ett värde som satts i bygget.
+1. **Administratör.** Du anger installationskoden (`SETUP_CODE`), din e-postadress och ett lösenord på minst 12 tecken. Utan rätt kod går det inte, så ingen annan kan hinna före dig. Ett konto som redan finns befordras aldrig. Adressen du nådde appen på sparas, så att länkar i mejl fungerar.
+2. **Adress, spamskydd och inloggning.** Egen adress, Turnstile-nycklar och klient-ID och hemlighet för Google och Microsoft. Hos Cloudflare kan nya konton inte skapas förrän Turnstile är inställt.
+3. **E-post.** SMTP (testas innan det sparas) eller en Resend-nyckel, och en valfri adress för feedback.
 
-När den första administratören finns svarar guiden bara en inloggad administratör som också passerar Access. Kör den igen på `/setup` för att ändra e-postinställningarna. Docker och en driftsättning från din dator har ingen Access-applikation, så guiden är avstängd där; använd `ADMIN_EMAIL` och `ADMIN_PASSWORD` i Docker som beskrivet ovan.
+Allt sparas krypterat i databasen och börjar gälla inom en minut. Värden som satts som miljövariabel eller hemlighet går före. Du ändrar inställningarna genom att öppna `/setup` igen som inloggad administratör; tomma fält behåller det som redan är sparat.
+
+Har du dessutom ställt in Cloudflare Access (se `ADMIN_EMAIL` ovan) loggar `https://din-adress/admin` in en adress som står där. Administratörskontot skapas vid första besöket, utan lösenord, och ett vanligt konto med samma adress tas då bort med all sin data om ingen administratör finns än. Har kontot 2FA måste du ange koden.
 
 Det gamla Deploy-arbetsflödet använde dessa hemligheter i repot, som nu är oanvända och kan raderas när du vill: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` och `DONATION_HTML`. Kopiera först de icke-hemliga till byggvariablerna.
 
@@ -189,7 +200,7 @@ node tools/render.mjs .cloudflare.env build
 
 Hemligheter, till exempel `MAIL_CRED_KEY`, läggs inte i värdefilen utan sätts med `wrangler secret put` eller som miljövariabler i containern. Databasen skapas av filerna i `infra/migrations`.
 
-`docker/entrypoint.sh` renderar och startar appen från miljövariabler i en container, med data i `/data`. Första administratören skapas en gång från `ADMIN_EMAIL` och `ADMIN_PASSWORD` (minst 12 tecken). Sätt båda som container-hemligheter. Bootstrap skapar bara ett nytt konto om adressen inte redan finns; ett befintligt konto upphöjs aldrig automatiskt till administratör.
+`docker/entrypoint.sh` renderar och startar appen i en container, med data i `/data`.
 
 ```sh
 (cd build/app && npx wrangler d1 migrations apply DB --local --config ../wrangler.jsonc && npx wrangler dev --config ../wrangler.jsonc)
@@ -217,7 +228,10 @@ python -m pytest -q
 | Arbetsflöde | Utlösare | Gör |
 |---|---|---|
 | `ci.yml` | pull requests mot `main` | Kör appens validering och tester, verktygs- och Python-tester samt täckningsrapportering |
-| `docs.yml` | `main`, manuell körning | Bygger dokumentationen med Zensical i en separat Python-miljö och publicerar den på GitHub Pages från `main` |
+| `docs.yml` | pull requests och `main` när dokumentationen ändras, manuell körning | Bygger dokumentationen med Zensical i en separat Python-miljö och publicerar den på GitHub Pages från `main` |
+| `no-suppressions.yml` | pull requests | Stoppar nya direktiv som tystar skannrar |
+| `release-please.yml` | `main`, manuell körning | Öppnar release-PR och uppdaterar versionsloggen |
+| `dependabot-automerge.yml` | Dependabots pull requests | Godkänner och auto-mergar uppdateringar |
 
 Workflow-actions använder valda release-taggar; upplösta commit-SHA:er dokumenteras i `.github/workflows/actions.lock`. Merge sker med GitHubs squash-auto-merge; ingen merge-kö används.
 

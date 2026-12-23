@@ -19,20 +19,28 @@ A GitHub or GitLab account is only needed for the last one. For the first two, d
 ### Docker
 
 ```sh
-ADMIN_EMAIL='you@example.com' ADMIN_PASSWORD='a-long-password-of-your-own' docker compose up -d
+docker compose up -d
 ```
 
-Open <http://localhost:8787> and sign in with that address and password (at least 12 characters); the administrator account is created once, on the first start. The password must not contain a single quote, `$` or a backslash. All data, including a generated encryption key, is kept in the `data` volume, so back that volume up. Without mail settings new accounts are verified directly. To have the app send verification and password mails, also set `SYSTEM_FROM_ADDRESS` together with either `RESEND_API_KEY` or `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER` and `SYSTEM_SMTP_PASSWORD`. Set `PUBLIC_HOST` to the host name the app is reached on; the links in those mails use it. Instead of typing the values on the command line you can put them in a file named `.env` next to `compose.yaml`; git ignores it.
+```sh
+docker compose logs
+```
 
-The port is published on this machine only. To reach the app from other machines, put a reverse proxy with HTTPS in front of it; `BIND_ADDRESS=0.0.0.0` publishes the port on every network interface without encryption, so use that on a trusted network only. Use Docker Engine 28.3.3 or later; older versions let other hosts on the same network reach ports published on 127.0.0.1.
+Open <http://localhost:8787>. The page leads to the [setup wizard](#the-setup-wizard), which asks for the setup code. The code is in the log from the second command and works only until the first administrator exists. Nothing has to be configured before the first start.
+
+All data, including generated keys, is kept in the `data` volume, so back that volume up. Without mail settings new accounts are verified directly.
+
+If you would rather control values from `compose.yaml`, put them in a file named `.env` next to it (git ignores it). A value set that way wins over the wizard and cannot be changed there. These are read: `PUBLIC_HOST`, `SETUP_CODE`, `SYSTEM_FROM_ADDRESS`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `SYSTEM_SMTP_PASSWORD`, `RESEND_API_KEY`, `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET`. With `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters, no single quote, `$` or backslash) the administrator is created on the first visit instead of in the wizard.
+
+The port is published on this machine only. To reach the app from other machines, put a reverse proxy with HTTPS in front of it. The proxy must pass the original `Host` header on. `BIND_ADDRESS=0.0.0.0` publishes the port on every network interface without encryption, so use that on a trusted network only. Use Docker Engine 28.3.3 or later; older versions let other hosts on the same network reach ports published on 127.0.0.1.
 
 ### Your values on Cloudflare
 
-The two Cloudflare ways use the same values. They are listed in `cloudflare.example.env`:
+The two Cloudflare ways use the same values. They are listed in `cloudflare.example.env`. None of them is needed to get started, and the address, mail, spam protection and Google or Microsoft sign-in can be set in the [setup wizard](#the-setup-wizard):
 
 | Name | Value |
 |---|---|
-| `PUBLIC_HOST` | The host name the app is served on, for example `letters.example.com`. The domain must be in your Cloudflare account. |
+| `PUBLIC_HOST` | Optional. A custom domain for the app, for example `letters.example.com`; the domain must be in your Cloudflare account. Left empty, the app is reached on its `workers.dev` address. |
 | `D1_DATABASE_NAME`, `D1_DATABASE_ID` | Name and ID of your D1 database. With Workers Builds only the name is used (default `quill`) and the ID is found by `tools/setup.mjs`. |
 | `KV_SESSIONS_ID` | ID of the KV namespace that holds the sessions. With Workers Builds it is found by the title `quill-SESSIONS`. |
 | `TURNSTILE_SITE_KEY` | Site key of a Turnstile widget. |
@@ -45,8 +53,8 @@ The two Cloudflare ways use the same values. They are listed in `cloudflare.exam
 | `THEME_COOKIE_DOMAIN` | Optional. A parent domain to share the theme setting with your other sites. |
 | `SITE_FAMILY` | Name shown for the default theme. |
 | `DONATION_HTML` | Optional. HTML shown where the app asks for support. |
-| `ADMIN_EMAIL` | The address allowed through Cloudflare Access to `/admin` and the setup wizard, and the only one that can become the first administrator (comma separated for several). A deploy from your computer creates no Access application: create one yourself for `/admin` (and `/setup`) with an allow policy for that address, and put its team domain and audience tag in `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in the values file. |
-| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Written by `tools/setup.mjs` when it creates the Access application. Leave them empty; without them the setup wizard is off. |
+| `ADMIN_EMAIL` | Optional. If you also want to sign in to `/admin` through Cloudflare Access: the address let in (comma separated for several). Workers Builds then creates the Access application. When deploying from your computer you create it yourself for `/admin` with an allow policy for the address and put its team domain and audience tag in `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Written by `tools/setup.mjs` when it creates the Access application. Leave them empty; without them the Access sign-in is off. |
 
 The commands below are only for deploying from your computer; Workers Builds creates what is missing by itself (see [below](#cloudflare-workers-builds)). They need Node.js, and each step can also be done in the Cloudflare dashboard.
 
@@ -86,10 +94,10 @@ npx wrangler secret put RESEND_API_KEY --name quill
 
 `MAIL_CRED_KEY` encrypts the stored mail credentials; create it with `openssl rand -base64 32`, keep a copy and never change it. `TURNSTILE_SECRET` is the secret key of the widget. For mail, set either `RESEND_API_KEY` or `SYSTEM_SMTP_PASSWORD`. `OAUTH_GOOGLE_CLIENT_SECRET` and `OAUTH_MICROSOFT_CLIENT_SECRET` are set the same way if you use them.
 
-Deploying from your computer does not create an Access application, so the setup wizard is off. Register in the app and make your account the administrator:
+Then add the setup code as a secret and open the app. The code must be long and random (at least 16 characters); create it with `openssl rand -base64 32`:
 
 ```sh
-npx wrangler d1 execute quill --remote --command "UPDATE accounts SET is_admin = 1 WHERE email = 'you@example.com'"
+npx wrangler secret put SETUP_CODE --name quill
 ```
 
 The tables are created and updated by the files in `infra/migrations` on every deploy.
@@ -122,10 +130,11 @@ Cloudflare builds and publishes the app by itself every time something lands on 
 2. Under Settings → Builds, type these two commands (copy them exactly):
    - Build command: `npm ci --ignore-scripts --prefix app && npm test --prefix app`
    - Deploy command: `node tools/setup.mjs`
-3. Under Settings → Builds → Variables add `PUBLIC_HOST` (the address people will visit, for example `letters.example.com`) and `ADMIN_EMAIL` (your own address; it is the only one let in to `/admin` and the setup wizard). Add `NODE_VERSION` = `26` so the tests run on the same Node version as CI. Add the other names from the table above only if you use them: `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `SYSTEM_SMTP_*`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_*_CLIENT_ID`, `THEME_*`, `SITE_FAMILY`, `DONATION_HTML`. None of these values is secret.
+3. Under Settings → Builds → Variables add `NODE_VERSION` = `26` so the tests run on the same Node version as CI. If you want a custom domain, add `PUBLIC_HOST` too. The other names in the table above are optional. None of these values is secret.
 4. Under Settings → Builds → API token pick your own **user** token (My Profile → API Tokens; account-owned tokens do not work with Workers Builds) with Workers Scripts: Edit, Workers KV Storage: Edit, Workers R2 Storage: Edit, Queues: Edit, D1: Edit, Access: Apps and Policies: Edit, Access: Organizations, Identity Providers, and Groups: Read, Workers Builds Configuration: Edit and, for the custom domain, Workers Routes: Edit (zone). The token Cloudflare creates by itself lacks D1 and Queues, so the build would stop at the first resource.
 5. Under Settings → Builds → Branch control turn on Enable Preview Builds, so every pull request gets a test build. Give previews a separate build token with read permissions only, because the code of a preview comes from the pushed branch.
 6. Switch on R2 once in the dashboard (R2). That cannot be done through the API.
+7. After the first build: under the Worker's Settings → Variables and Secrets add the secret `SETUP_CODE` (at least 16 random characters) and open the app. The page leads to the setup wizard.
 
 **What happens by itself**
 
@@ -139,7 +148,7 @@ What the Deploy command does (`tools/setup.mjs`; Workers Builds supplies the tok
 
 1. Finds the account through the API (set `CLOUDFLARE_ACCOUNT_ID` if the token sees several accounts and none holds the Worker yet).
 2. Looks up each resource by name and reuses it: D1 database `D1_DATABASE_NAME` (default `quill`), KV namespace titled `quill-SESSIONS` (the title `wrangler kv namespace create SESSIONS` gives), R2 bucket `quill-attachments` and queue `quill-send-jobs`. The last two names are fixed on purpose: they are conventions of the app, written in `wrangler.jsonc`, not values tied to an account, and a test checks that the script and the config agree. Only what does not exist is created. Nothing is ever deleted, renamed, emptied or recreated.
-3. Finds or creates the Cloudflare Access application `quill-setup`, which lets only `ADMIN_EMAIL` reach `/admin`, `/setup`, `/setup.html`, `/setup.js` and `/api/setup/*`, and writes its team domain and audience tag into the Worker's variables (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`). If Zero Trust is not set up, `ADMIN_EMAIL` is missing, an existing `quill-setup` has a policy that is not an allowlist of `ADMIN_EMAIL`, the step is skipped with a message and the setup wizard and the Access sign-in to `/admin` stay off. If an existing `quill-setup` with a correct policy lacks the paths for `/admin` or the wizard, they are added (that needs Access write permission). A destination that is the bare host, or a wildcard destination that matches a path (for example `host/*` for every path of the host), counts as covering it, so nothing is added for that path; a lone `*` never counts as covering. If paths are missing and the policies have no ids, nothing is added and the wizard stays off. If the token lacks the Access permissions or the Access API cannot be reached, the step is skipped with a message. Existing Worker variables are preserved only when the script can recover them from the Worker settings API; if that request also fails and the build values are empty, deployment may write empty values instead. The wizard and the Access sign-in to `/admin` stay off if those values are missing; if valid values remain, the wizard stays on. This does not mean the Access application protects every required URL: if `/setup.html`, `/setup.js` or `/api/setup/*` is missing and not covered by an existing destination, the wizard cannot be completed until those paths are added or otherwise covered. The Worker still checks the Access token itself. The deploy goes on in every case.
+3. If both `PUBLIC_HOST` and `ADMIN_EMAIL` are set and Zero Trust exists: finds or creates the Cloudflare Access application `quill-setup`, which lets only `ADMIN_EMAIL` reach `/admin`, `/setup` and `/api/setup/*`, and writes its team domain and audience tag into the Worker's variables (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`). An existing `quill-setup` is used only when its policy is an allowlist of `ADMIN_EMAIL`; missing paths are then added. Without the prerequisites, the permission or the policy the step is skipped with a message, the Access sign-in to `/admin` is off and the deploy goes on. The setup wizard is not affected; `SETUP_CODE` protects it.
 4. Hands the IDs it found to `tools/deploy.sh`, which fills every `__NAME__` placeholder (through `tools/render.mjs`) into a temporary copy, builds `/docs`, applies pending D1 migrations with `wrangler d1 migrations apply DB --remote` against that copy's database, deploys it and removes it. If python3 with venv is missing in the build image the site is deployed without `/docs`.
 5. After the deploy, makes the Workers Builds commands match this page (build command and `node tools/setup.mjs` as deploy command, for production and for previews), changing only what differs. A missing permission only prints a message. Whether previews are on stays your choice; the script says when they are off.
 6. Creates the Worker secret `MAIL_CRED_KEY` (32 random bytes) if it does not exist. An existing key is never replaced or printed.
@@ -162,13 +171,15 @@ Choices worth knowing:
 
 ### The setup wizard
 
-With Workers Builds the front page leads to `/setup` until an administrator exists, on every build, so a fresh install needs no command line. The wizard sits behind Cloudflare Access and checks the Access token itself, so it also stays closed if the Access application is missing. It:
+The wizard is at `/setup`, in Docker and on Cloudflare. Until the first administrator exists the front page leads there and no account can be created any other way.
 
-1. Creates the first administrator and signs them in. The address must be the one that signed in through Access, and an account that already exists is never promoted. Mail settings can be saved only by a signed-in administrator.
-2. Shows the address the app was built for (`PUBLIC_HOST`) next to the one you reached it on, and warns when they differ. The host is fixed at build time and is changed in the build variables.
-3. Saves the mail settings for verification and password mails (SMTP, which is tested before it is saved, or a Resend key) and an optional feedback address. They are stored encrypted in the database, apply within a minute and never override a value set in the build.
+1. **Administrator.** You enter the setup code (`SETUP_CODE`), your e-mail address and a password of at least 12 characters. It does not work without the right code, so nobody can get there before you. An existing account is never promoted. The address you reached the app on is saved, so that links in mails work.
+2. **Address, spam protection and sign-in.** Your own host name, the Turnstile keys, and client ID and secret for Google and Microsoft. On Cloudflare no new accounts can be created until Turnstile is set.
+3. **Mail.** SMTP (tested before it is saved) or a Resend key, and an optional address for feedback.
 
-After the first administrator exists the wizard answers only a signed-in administrator who also passes Access. Run it again at `/setup` to change the mail settings. Docker and a deploy from your computer have no Access application, so the wizard is off there; use `ADMIN_EMAIL` and `ADMIN_PASSWORD` in Docker as described above.
+Everything is stored encrypted in the database and applies within a minute. Values set as an environment variable or secret win. To change settings, open `/setup` again while signed in as an administrator; empty fields keep what is saved.
+
+If you have also set up Cloudflare Access (see `ADMIN_EMAIL` above), `https://your-address/admin` signs in an address listed there. The administrator account is created on the first visit, without a password, and an ordinary account with the same address is then removed with all its data if there is no administrator yet. An account with 2FA is asked for the code.
 
 The old Deploy workflow used these repository secrets, which are now unused and can be deleted when you are ready: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` and `DONATION_HTML`. Copy the non-secret ones to the build variables first.
 
@@ -189,7 +200,7 @@ node tools/render.mjs .cloudflare.env build
 
 Secrets such as `MAIL_CRED_KEY` do not belong in the values file; set them with `wrangler secret put` or as container environment variables. The database is created by the files in `infra/migrations`.
 
-`docker/entrypoint.sh` renders and starts the app from environment variables in a container, with data in `/data`. The one-time first-admin bootstrap requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters), supplied as container secrets. It creates an account only when that email does not already exist; an existing account is never promoted automatically.
+`docker/entrypoint.sh` renders and starts the app in a container, with data in `/data`.
 
 ```sh
 (cd build/app && npx wrangler d1 migrations apply DB --local --config ../wrangler.jsonc && npx wrangler dev --config ../wrangler.jsonc)
