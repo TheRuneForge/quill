@@ -113,13 +113,17 @@ def sync(rows) -> tuple[int, int]:
     return ok_count, fail_count
 
 
-def incomplete_areas() -> set[str]:
+def incomplete_areas() -> set[str] | None:
+    """Områden som inte lästes helt, eller None när körningen inte har sagt något."""
     path = RESULTAT_DIR / "ofullstandiga.txt"
-    return set(path.read_text(encoding="utf-8").splitlines()) if path.is_file() else set()
+    return set(path.read_text(encoding="utf-8").splitlines()) if path.is_file() else None
 
 
-def mirror(client: D1Client, rows, before, incomplete: set[str]) -> int:
+def mirror(client: D1Client, rows, before, incomplete: set[str] | None) -> int:
     """Ta bort dem som lämnat de områden som finns i resultatfilen. Returnerar antal stoppade."""
+    if incomplete is None:
+        print("ofullstandiga.txt saknas, så inget raderas.", file=sys.stderr)
+        return 0
     areas: dict[tuple[str, str], set[str]] = {}
     for _name, email, area_name, area_type, _party in rows:
         areas.setdefault((area_type, area_name), set()).add(email)

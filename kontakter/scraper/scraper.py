@@ -348,6 +348,13 @@ async def mailto_people(page, person_name="", party=None, role=None):
 UNREAD: list[str] = []
 
 
+async def open_page(page, url, **options):
+    """page.goto som även räknar felsidor (404, 429, 500 ...) som misslyckade."""
+    response = await page.goto(url, **options)
+    if response is not None and response.status >= 400:
+        raise PlaywrightError(f"HTTP {response.status} från {urlsplit(url).hostname}")
+
+
 async def visit_profiles(context, urls, extract, *, allowed_hosts, wait_until="domcontentloaded", settle=0.5, pause=0.3):
     """Gemensamt skelett för alla profilside-skrapare: öppnar varje URL i en
     egen flik, väntar in sidan, och samlar person-tuplerna som
@@ -363,9 +370,10 @@ async def visit_profiles(context, urls, extract, *, allowed_hosts, wait_until="d
             continue
         page = await context.new_page()
         try:
-            await page.goto(url, timeout=30000, wait_until=wait_until)
+            await open_page(page, url, timeout=30000, wait_until=wait_until)
             if not is_trusted_profile_url(page.url, allowed_hosts):
                 log.warning("Skipping profile that redirected outside the source host allowlist")
+                UNREAD.append(url)
                 continue
             await asyncio.sleep(settle)
             people.update(await extract(page, url))
@@ -390,7 +398,7 @@ async def scrape_netpublicator(context, namn, registry_id, board_id):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {board_url}")
-        await page.goto(board_url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, board_url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(2)
 
         # Plocka rollen+partiet direkt ur listningstabellen (egna kolumner
@@ -480,7 +488,7 @@ async def scrape_troman(context, namn, org_url):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {org_url}")
-        await page.goto(org_url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, org_url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(2)
 
         hrefs = await page.eval_on_selector_all(
@@ -516,7 +524,7 @@ async def scrape_w3d3(context, namn, board_url):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {board_url}")
-        await page.goto(board_url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, board_url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(2)
 
         person_urls = set()
@@ -570,7 +578,7 @@ async def scrape_fmr(context, namn, board_url):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {board_url}")
-        await page.goto(board_url, timeout=60000, wait_until="networkidle")
+        await open_page(page, board_url, timeout=60000, wait_until="networkidle")
         await asyncio.sleep(2)
 
         person_urls = set(await page.eval_on_selector_all(
@@ -613,7 +621,7 @@ async def scrape_profilsidor(context, namn, url, link_pattern, domain):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {url}")
-        await page.goto(url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(1)
         await accept_cookies(page)
 
@@ -672,7 +680,7 @@ async def scrape_namnmonster(context, namn, url, domain, section_start, section_
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar {url}")
-        await page.goto(url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(1)
         await accept_cookies(page)
         await expand_collapsibles(page, only_text=expand_text)
@@ -728,7 +736,7 @@ async def scrape_namnlista(context, namn, url, domain, section_start, section_en
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar {url}")
-        await page.goto(url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(1)
         await accept_cookies(page)
         await expand_collapsibles(page)
@@ -787,7 +795,7 @@ async def scrape_mailto(context, namn, url):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar {url}")
-        await page.goto(url, timeout=60000, wait_until="networkidle")
+        await open_page(page, url, timeout=60000, wait_until="networkidle")
         await asyncio.sleep(2)
         await accept_cookies(page)
         await asyncio.sleep(1)

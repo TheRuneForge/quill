@@ -24,7 +24,8 @@ async def public_address(host: str) -> str | None:
         if addresses and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses):
             return addresses[0]
     except (OSError, ValueError):
-        pass
+        # Okänt värdnamn eller oläslig adress räknas som inte publik.
+        return None
     return None
 
 
@@ -34,7 +35,8 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
             writer.write(data)
             await writer.drain()
     except OSError:
-        pass
+        # Någon av sidorna lade på; anslutningen stängs nedan.
+        return
     finally:
         writer.close()
 
