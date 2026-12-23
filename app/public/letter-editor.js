@@ -214,6 +214,34 @@
     };
   };
 
+  async function readAttachments() {
+    const attachments = [];
+    for (const file of state.files)
+      attachments.push({
+        filename: file.name,
+        contentType: file.type || "application/octet-stream",
+        mode: "attach",
+        base64Data: await file64(file),
+      });
+    return attachments;
+  }
+
+  // Har ingen nåtts kan brevet skickas på nytt. Annars behålls nyckeln, så att
+  // de som redan fått brevet inte får det en gång till.
+  function reportStoppedSend(data) {
+    if (!data.reachedCount) {
+      sessionStorage.removeItem("draft:sendKey");
+      return notice(
+        "Det tidigare utskicket av brevet stoppades innan något skickades. Tryck igen för att skicka.",
+        "error",
+      );
+    }
+    return notice(
+      `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Ta bort dem ur urvalet eller ändra brevet innan du skickar igen.`,
+      "error",
+    );
+  }
+
   // Samma brev till samma mottagare får samma nyckel tills utskicket har lyckats,
   // även efter ”Tillbaka” eller omladdning. Konto och takt ingår inte, och
   // ordningen spelar ingen roll: annars kunde ett nytt försök mejla alla igen.
@@ -280,15 +308,9 @@
       }
       // Spärr mot dubbelklick; idempotensnyckeln täcker nya försök.
       sendButton.disabled = true;
-      const attachments = [];
+      let attachments;
       try {
-        for (const file of state.files)
-          attachments.push({
-            filename: file.name,
-            contentType: file.type || "application/octet-stream",
-            mode: "attach",
-            base64Data: await file64(file),
-          });
+        attachments = await readAttachments();
       } catch (error) {
         sendButton.disabled = false;
         return notice(error instanceof Error ? error.message : "Bilagan kunde inte läsas.", "error");
@@ -312,19 +334,7 @@
         });
         if (data.alreadyCreated && ["aborted", "cancelled"].includes(data.status)) {
           sendButton.disabled = false;
-          // Har ingen nåtts kan brevet skickas på nytt. Annars behålls nyckeln,
-          // så att de som redan fått brevet inte får det en gång till.
-          if (!data.reachedCount) {
-            sessionStorage.removeItem("draft:sendKey");
-            return notice(
-              "Det tidigare utskicket av brevet stoppades innan något skickades. Tryck igen för att skicka.",
-              "error",
-            );
-          }
-          return notice(
-            `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Ta bort dem ur urvalet eller ändra brevet innan du skickar igen.`,
-            "error",
-          );
+          return reportStoppedSend(data);
         }
         sessionStorage.removeItem("draft:sendKey");
         sessionStorage.removeItem("draft:subject");
