@@ -289,9 +289,11 @@ let replaced = 0;
       // Utan domän blir länkarna i sidorna relativa i stället för trasiga.
       if (!values.get("PUBLIC_HOST") && [".html", ".xml", ".txt"].includes(extname(entry.name)))
         // En sitemap måste ha fullständiga adresser, så utan domän blir den tom.
-        text = text.replace(/^Sitemap: https:\/\/__PUBLIC_HOST__.*\n?/gm, "")
-          .replace(/^\s*<url><loc>https:\/\/__PUBLIC_HOST__.*\n?/gm, "")
-          .split("https://__PUBLIC_HOST__").join("");
+        text = text
+          .split("\n")
+          .filter((line) => !/^(Sitemap: |\s*<url><loc>)https:\/\/__PUBLIC_HOST__/.test(line))
+          .join("\n")
+          .replaceAll("https://__PUBLIC_HOST__", "");
       for (const name of declared) text = text.split(`__${name}__`).join(values.get(name));
       if (entry.name === "wrangler.jsonc") {
         text = text.replace(/\{\s*"pattern":\s*""[^}]*\},?\s*/g, "");

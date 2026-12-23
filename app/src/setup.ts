@@ -23,7 +23,16 @@ const SETTINGS_KEY = "system_mail";
 const APP_KEY = "app";
 // Kortare koder går att gissa sig till.
 const MIN_CODE_LENGTH = 16;
-const HOSTNAME = /^(?=.{1,253}(:\d{1,5})?$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9-]+(:\d{1,5})?$/i;
+const HOST_LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
+
+/** Ett värdnamn med valfri port, till exempel brev.example.com eller localhost:8787. */
+function isHostname(value: string): boolean {
+  const [name, port, ...rest] = value.split(":");
+  if (rest.length || name.length > 253 || (port !== undefined && !/^\d{1,5}$/.test(port))) return false;
+  return name.split(".").every((label) => HOST_LABEL.test(label));
+}
+
+const textField = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const PAGES = new Set(["/setup", "/setup.html", "/setup.js"]);
 const ADMIN_TTL_MS = 10 * 60 * 1000;
 const NO_ADMIN_TTL_MS = 10 * 1000;
@@ -286,16 +295,16 @@ const CLEARABLE = {
 async function saveApp(env: Env, input: Record<string, unknown>): Promise<void> {
   if (!env.MAIL_CRED_KEY) throw new Error("MAIL_CRED_KEY saknas, så inget kan sparas krypterat än");
   const app: StoredApp = (await readApp(env)) ?? {};
-  const host = String(input.publicHost ?? "").trim().toLowerCase();
+  const host = textField(input.publicHost).toLowerCase();
   if (host) {
-    if (!HOSTNAME.test(host)) throw new Error("Ange bara värdnamnet, till exempel brev.example.com");
+    if (!isHostname(host)) throw new Error("Ange bara värdnamnet, till exempel brev.example.com");
     app.publicHost = host;
   }
   for (const [flag, fields] of Object.entries(CLEARABLE)) {
     if (input[flag]) for (const field of fields) delete app[field];
   }
   for (const field of APP_FIELDS) {
-    const value = String(input[field] ?? "").trim();
+    const value = textField(input[field]);
     if (!value) continue;
     if (value.length > 300 || /[\s"'\\]/.test(value)) throw new Error(`Ogiltigt värde i fältet ${field}`);
     app[field] = value;
