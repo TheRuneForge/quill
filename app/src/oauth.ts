@@ -131,7 +131,7 @@ export async function handleOAuthCallback(
 
   if (provider !== "google" || !email) {
     throw new Error(
-      "Microsofts e-postuppgift kan inte verifiera ett Quill-konto. Skapa först ett konto med e-post/lösenord eller Google, logga in och koppla sedan Microsoft under Inställningar.",
+      "Microsofts e-postuppgift kan inte verifiera ett konto i Politiker Kontakt. Skapa först ett konto med e-post/lösenord eller Google, logga in och koppla sedan Microsoft under Inställningar.",
     );
   }
 
@@ -260,7 +260,7 @@ export async function handleOAuthLinkCallback(
     .first<{ account_id: string }>();
   if (existingIdentity) {
     if (existingIdentity.account_id !== currentAccountId)
-      throw new Error("Det här externa kontot är redan kopplat till ett annat Quill-konto");
+      throw new Error("Det här externa kontot är redan kopplat till ett annat konto i Politiker Kontakt");
     return;
   }
 
@@ -275,7 +275,7 @@ export async function handleOAuthLinkCallback(
   const account = await env.DB.prepare("SELECT id FROM accounts WHERE id = ?")
     .bind(currentAccountId)
     .first<{ id: string }>();
-  if (!account) throw new Error("Quill-kontot finns inte längre");
+  if (!account) throw new Error("Kontot i Politiker Kontakt finns inte längre");
 
   await env.DB.prepare(
     "INSERT INTO oauth_identities (id, account_id, provider, provider_user_id, provider_email, created_at) VALUES (?, ?, ?, ?, ?, ?)",

@@ -1,4 +1,4 @@
-# Quill
+# Politiker Kontakt
 
 Ett webbverktyg för att skriva brev till politiker, myndigheter och redaktioner från sitt eget e-postkonto. Brev skickas via SMTP, Microsoft Graph eller Resend, och uppgifter om mottagare och inloggningar krypteras.
 
