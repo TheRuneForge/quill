@@ -30,7 +30,8 @@ from urllib.parse import urljoin, urlparse
 import requests
 import sources
 from d1 import D1Client
-from mirror import remove_departed
+from mirror import current_emails, remove_departed
+from public_proxy import public_session
 
 # Redaktioner vars sidor inte gick att läsa; deras kontakter raderas inte.
 FAILED: set[str] = set()
@@ -60,7 +61,7 @@ UPSERT_SQL = (
 
 
 def fetch_html(url: str) -> str:
-    r = requests.get(url, headers=UA, timeout=30)
+    r = public_session().get(url, headers=UA, timeout=30)
     r.raise_for_status()
     return r.text
 
@@ -177,18 +178,24 @@ def dedupe(rows: list[Contact]) -> list[Contact]:
     return sorted(out.values(), key=lambda c: (c.organisation, c.role, c.name))
 
 
+def _checked(page: dict, found: list[Contact]) -> list[Contact]:
+    """En sida utan träffar har troligen ändrats; då raderas inget för redaktionen."""
+    if not found:
+        FAILED.add(page["organisation"])
+    return found
+
+
 def main() -> None:
     dry_run = "--dry-run" in sys.argv
     config = sources.load("media")
     rows = [Contact(**c) for c in config.get("contacts", [])]
     for p in config.get("staff_pages", []):
-        rows.extend(scrape_staff_page(p["url"], p["organisation"], p["role"], p["domain"]))
+        rows.extend(_checked(p, scrape_staff_page(p["url"], p["organisation"], p["role"], p["domain"])))
     for p in config.get("public_email_pages", []):
-        rows.extend(
-            scrape_public_emails(
-                p["url"], p["organisation"], p["role"], p["domain"], tuple(p.get("skip_locals", ()))
-            )
+        found = scrape_public_emails(
+            p["url"], p["organisation"], p["role"], p["domain"], tuple(p.get("skip_locals", ()))
         )
+        rows.extend(_checked(p, found))
     for p in config.get("section_authors", []):
         rows.extend(scrape_recent_section_authors(p["url"], p["organisation"], p["role"], p["domain"]))
 
@@ -201,8 +208,11 @@ def main() -> None:
             print(f"  {c.organisation:<22} {c.role:<46} {c.name} <{c.email}>")
         return
 
+    # Skribenter i de senaste artiklarna är ett urval, så de organisationerna speglas inte.
+    sampled = {p["organisation"] for p in config.get("section_authors", [])}
     client = D1Client()
     now_ms = int(time.time() * 1000)
+    before = {org: current_emails(client, "media", org) for org in {c.organisation for c in rows}}
     ok = fail = 0
     for c in rows:
         try:
@@ -213,8 +223,8 @@ def main() -> None:
             fail += 1
     print(f"Synkat media till D1: {ok} ok, {fail} fel")
     if not fail:
-        for org in sorted({c.organisation for c in rows} - FAILED):
-            fail += not remove_departed(client, "media", org, [c.email for c in rows if c.organisation == org])
+        for org in sorted({c.organisation for c in rows} - FAILED - sampled):
+            fail += not remove_departed(client, "media", org, [c.email for c in rows if c.organisation == org], before[org])
     if fail or FAILED:
         raise SystemExit(1)
 

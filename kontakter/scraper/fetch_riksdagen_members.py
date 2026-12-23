@@ -24,7 +24,7 @@ import time
 
 import requests
 from d1 import D1Client
-from mirror import remove_departed
+from mirror import current_emails, remove_departed
 
 RIKSDAGEN_API = "https://data.riksdagen.se/personlista/?utformat=json"
 AREA_NAME = "Sveriges riksdag"
@@ -77,6 +77,7 @@ def main():
     now_ms = int(time.time() * 1000)
     ok = fail = skipped = 0
     fetched_emails: list[str] = []
+    before = current_emails(client, "riksdag", AREA_NAME)
     for i, p in enumerate(people, 1):
         name = f"{p['tilltalsnamn']} {p['efternamn']}"
         party = p.get("parti") or None
@@ -101,7 +102,7 @@ def main():
 
     # Städa bort ledamöter som inte längre är aktuella, men bara när allt gick
     # att skriva. En ledamot utan adress i källan finns inte att spara.
-    if fail == 0 and not remove_departed(client, "riksdag", AREA_NAME, fetched_emails):
+    if fail == 0 and not remove_departed(client, "riksdag", AREA_NAME, fetched_emails, before):
         fail += 1
 
     if fail > 0 or skipped > 0:

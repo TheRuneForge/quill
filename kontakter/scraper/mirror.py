@@ -9,36 +9,36 @@ import sys
 MIN_KEEP_RATIO = 0.5
 
 
-def remove_departed(client, area_type: str, area_name: str, emails) -> bool:
-    """Radera områdets kontakter vars adress inte finns i ``emails``.
+def current_emails(client, area_type: str, area_name: str) -> set[str]:
+    """Adresserna som finns i området. Läs dem före körningens egna skrivningar."""
+    rows = client.query(
+        "SELECT email FROM public_contacts WHERE area_type = ? AND area_name = ?", [area_type, area_name]
+    )
+    return {row["email"] for row in rows}
+
+
+def remove_departed(client, area_type: str, area_name: str, emails, before: set[str]) -> bool:
+    """Radera dem i ``before`` vars adress inte längre finns i ``emails``.
 
     Anropa bara efter en fullständig hämtning. Returnerar False när skyddet
     stoppar raderingen, så att körningen kan sluta med fel.
     """
-    keep = sorted({e for e in emails if e})
-    params = [area_type, area_name]
-    existing = client.query(
-        "SELECT COUNT(*) AS n FROM public_contacts WHERE area_type = ? AND area_name = ?", params
-    )[0]["n"]
-    # One JSON parameter: D1 allows only 100 bound parameters per statement.
-    listed = json.dumps(keep)
-    stale = client.query(
-        "SELECT COUNT(*) AS n FROM public_contacts WHERE area_type = ? AND area_name = ? "
-        "AND email NOT IN (SELECT value FROM json_each(?))",
-        [*params, listed],
-    )[0]["n"]
+    keep = {e for e in emails if e}
+    stale = sorted(before - keep)
     if not stale:
         return True
-    if not keep or existing - stale < existing * MIN_KEEP_RATIO:
+    # Nytillkomna räknas inte: en trasig hämtning kan ge många felaktiga adresser.
+    if len(before) - len(stale) < len(before) * MIN_KEEP_RATIO:
         print(
-            f"VARNING: {area_name}: {stale} av {existing} skulle raderas. Inget raderas; kontrollera källan.",
+            f"VARNING: {area_name}: {len(stale)} av {len(before)} skulle raderas. Inget raderas; kontrollera källan.",
             file=sys.stderr,
         )
         return False
+    # One JSON parameter: D1 allows only 100 bound parameters per statement.
     client.run(
         "DELETE FROM public_contacts WHERE area_type = ? AND area_name = ? "
-        "AND email NOT IN (SELECT value FROM json_each(?))",
-        [*params, listed],
+        "AND email IN (SELECT value FROM json_each(?))",
+        [area_type, area_name, json.dumps(stale)],
     )
-    print(f"{area_name}: {stale} som inte längre finns i källan togs bort.")
+    print(f"{area_name}: {len(stale)} som inte längre finns i källan togs bort.")
     return True

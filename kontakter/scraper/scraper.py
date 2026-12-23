@@ -343,6 +343,11 @@ async def mailto_people(page, person_name="", party=None, role=None):
     return people
 
 
+# Sidor som inte gick att läsa. Ett område med sådana är ofullständigt, och då
+# raderas ingen ur databasen för det.
+UNREAD: list[str] = []
+
+
 async def visit_profiles(context, urls, extract, *, allowed_hosts, wait_until="domcontentloaded", settle=0.5, pause=0.3):
     """Gemensamt skelett för alla profilside-skrapare: öppnar varje URL i en
     egen flik, väntar in sidan, och samlar person-tuplerna som
@@ -368,7 +373,7 @@ async def visit_profiles(context, urls, extract, *, allowed_hosts, wait_until="d
             # Medvetet: en trasig profilsida (timeout, 404, JS-krasch) ska
             # inte stoppa resten av kommunen — se funktionens docstring.
             # Sidan stängs i finally oavsett.
-            pass
+            UNREAD.append(url)
         finally:
             await page.close()
         await asyncio.sleep(pause)
@@ -435,6 +440,7 @@ async def scrape_netpublicator(context, namn, registry_id, board_id):
         people = await visit_profiles(context, list(info_by_url), extract, allowed_hosts=trusted_profile_hosts(board_url))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -492,6 +498,7 @@ async def scrape_troman(context, namn, org_url):
         people = await visit_profiles(context, person_urls, extract, allowed_hosts=trusted_profile_hosts(org_url))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -545,6 +552,7 @@ async def scrape_w3d3(context, namn, board_url):
         people = await visit_profiles(context, person_urls, extract, allowed_hosts=trusted_profile_hosts(board_url), settle=0.3)
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -578,6 +586,7 @@ async def scrape_fmr(context, namn, board_url):
         people = await visit_profiles(context, person_urls, extract, allowed_hosts=trusted_profile_hosts(board_url), wait_until="networkidle", settle=0.3)
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -623,6 +632,7 @@ async def scrape_profilsidor(context, namn, url, link_pattern, domain):
         people.update(await visit_profiles(context, person_urls, extract, allowed_hosts=trusted_profile_hosts(url), settle=0.2, pause=0.2))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -693,6 +703,7 @@ async def scrape_namnmonster(context, namn, url, domain, section_start, section_
                 people.add((full_name, email, None, None))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -761,6 +772,7 @@ async def scrape_namnlista(context, namn, url, domain, section_start, section_en
                 people.add((line, email, party, role))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -816,6 +828,7 @@ async def scrape_mailto(context, namn, url):
                     people.add(("", email.lower(), None, None))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -967,6 +980,7 @@ def spara_txt(alla_people, path):
     log.info(f"Sparad: {_safe_log_value(path)}")
 
 
+INCOMPLETE_FILE = "ofullstandiga.txt"
 CSV_FIELDS = ["area_name", "name", "email", "party", "role", "source"]
 
 
@@ -1027,11 +1041,18 @@ async def main():
     source_types = {}  # område -> region["typ"], för att flagga gissade adresser
     region_filename = _RegionFilenames()
     failed = []
+    incomplete = []
+    _write_text(f"{OUT_DIR}/{INCOMPLETE_FILE}", "")
 
     async with async_playwright() as p:
         proxy_server, proxy = await start_proxy()
         # Sandlådan stängs bara av när Chromium körs som root, där den inte kan starta.
-        args = ["--disable-dev-shm-usage", "--disable-http2"]
+        args = [
+            "--disable-dev-shm-usage",
+            "--disable-http2",
+            # WebRTC skickar annars UDP förbi proxyn.
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ]
         if os.geteuid() == 0:
             args.append("--no-sandbox")
         browser = await p.chromium.launch(
@@ -1055,6 +1076,7 @@ async def main():
 
         for region in sources.load("regioner"):
             namn = region["namn"]
+            unread_before = len(UNREAD)
             try:
                 source_url = region.get("url")
                 if source_url and (
@@ -1110,6 +1132,9 @@ async def main():
                 continue
 
             people = dedupe_people(people)
+            if len(UNREAD) > unread_before:
+                incomplete.append(namn)
+                _write_text(f"{OUT_DIR}/{INCOMPLETE_FILE}", "".join(f"{a}\n" for a in incomplete))
             if not people:
                 failed.append(namn)
             else:

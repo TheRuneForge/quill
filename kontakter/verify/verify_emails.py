@@ -85,8 +85,10 @@ def _classify(code: int, is_catchall: bool, message: bytes = b"") -> str:
     if 500 <= code < 600:
         # 5.7.x och liknande betyder att servern inte släpper in avsändaren,
         # inte att adressen saknas.
+        if re.search(rb"sender", message, re.IGNORECASE):
+            return "rejected"
         missing = code in (550, 551, 553) and not re.search(rb"\b5\.7\.\d|spam|block|denied|policy|reputation", message, re.IGNORECASE)
-        return "dead" if missing or re.search(rb"\b5\.1\.\d", message) else "rejected"
+        return "dead" if missing or re.search(rb"\b5\.1\.[1236]\b", message) else "rejected"
     if 400 <= code < 500:
         return "temporary"
     return f"unknown_code_{code}"

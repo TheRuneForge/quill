@@ -174,9 +174,10 @@ def main() -> None:
 
     import requests
     from d1 import D1Client
-    from mirror import remove_departed
+    from mirror import current_emails, remove_departed
 
     client = D1Client()
+    before = {org: current_emails(client, "academia", org) for org in {r.organisation for r in rows}}
     ok = fail = 0
     for row in rows:
         try:
@@ -203,7 +204,7 @@ def main() -> None:
     print(f"Synkat akademi till D1: {ok} ok, {fail} fel")
     if not fail:
         for org in sorted({r.organisation for r in rows}):
-            fail += not remove_departed(client, "academia", org, [r.email for r in rows if r.organisation == org])
+            fail += not remove_departed(client, "academia", org, [r.email for r in rows if r.organisation == org], before[org])
     if fail:
         raise SystemExit(1)
 

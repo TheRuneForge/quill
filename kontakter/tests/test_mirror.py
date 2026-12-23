@@ -46,16 +46,23 @@ def emails_in(db):
     return sorted(r[0] for r in db.execute("SELECT email FROM public_contacts"))
 
 
+def removed(db, fetched):
+    client = Client(db)
+    before = mirror.current_emails(client, "kommun", "X kommun")
+    return lambda: mirror.remove_departed(client, "kommun", "X kommun", fetched, before)
+
+
 def test_those_who_left_are_removed_with_their_assignments():
     db = filled(["a@x.example", "b@x.example", "c@x.example"])
-    assert mirror.remove_departed(Client(db), "kommun", "X kommun", ["b@x.example", "c@x.example"])
+    assert removed(db, ["b@x.example", "c@x.example"])()
     assert emails_in(db) == ["b@x.example", "c@x.example"]
     assert db.execute("SELECT COUNT(*) FROM public_contact_assignments").fetchone() == (0,)
 
 
-def test_a_broken_fetch_removes_nothing():
-    everyone = ["a@x.example", "b@x.example", "c@x.example"]
-    for fetched in ([], ["a@x.example"]):
+def test_a_broken_fetch_removes_nothing_even_when_it_adds_new_rows():
+    everyone = ["a@x.example", "b@x.example", "c@x.example", "d@x.example"]
+    for fetched in ([], ["a@x.example"], ["a@x.example", "n1@x.example", "n2@x.example", "n3@x.example"]):
         db = filled(everyone)
-        assert not mirror.remove_departed(Client(db), "kommun", "X kommun", fetched)
+        remove = removed(db, fetched)
+        assert not remove()
         assert emails_in(db) == everyone

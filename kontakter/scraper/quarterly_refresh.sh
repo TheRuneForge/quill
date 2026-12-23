@@ -50,6 +50,10 @@ step() {
 }
 
 scrape() { (cd .. && OUTPUT_DIR=resultat LOG_DIR=resultat/logs python3 scraper/scraper.py); }
+# Förra resultatet flyttas undan, så att det inte synkas om skrapningen kraschar.
+if [[ -f ../resultat/Alla_kommuner_och_regioner.csv ]]; then
+  mv -f ../resultat/Alla_kommuner_och_regioner.csv ../resultat/forra.csv
+fi
 step scraper scrape
 
 echo "--- Synkar kommun/region till D1 ---"

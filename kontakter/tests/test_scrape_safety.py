@@ -60,3 +60,9 @@ def test_only_a_missing_mailbox_is_dead():
     assert verify_emails._classify(550, False, b"5.1.1 User unknown") == "dead"
     assert verify_emails._classify(550, False, b"5.7.1 Access denied, blocked") == "rejected"
     assert verify_emails._classify(554, False, b"Transaction failed") == "rejected"
+
+
+def test_only_known_parties_are_synced_and_sender_problems_are_not_dead():
+    assert sync_to_d1.known_party("ersättare") is None
+    assert sync_to_d1.known_party("Moderaterna") == "M"
+    assert verify_emails._classify(550, False, b"5.1.8 Sender address rejected: Domain not found") == "rejected"

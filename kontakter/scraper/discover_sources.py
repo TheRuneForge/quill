@@ -9,11 +9,9 @@ och områden utan hittat register listas i saknas.txt.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import sys
-import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
@@ -21,8 +19,9 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 import requests
-from public_proxy import start_proxy
+from public_proxy import proxy_in_background
 from sync_party_from_val import fetch_val_rows
+from urllib3.exceptions import HTTPError
 
 LINK_RE = re.compile(r"<a\b[^>]*?href\s*=\s*[\"']([^\"'#]+)[^>]*>(.*?)</a>", re.IGNORECASE | re.DOTALL)
 TOPIC_RE = re.compile(r"politik|demokrati|fortroend|förtroend|politiker|fullm[aä]ktige|ledam[oö]t|p[aå]verka|organisation|namnder|nämnder|om-kommunen", re.IGNORECASE)
@@ -72,7 +71,7 @@ class Web:
                     return None
                 body = response.raw.read(3_000_000, decode_content=True)
                 return response.url, body.decode(response.encoding or "utf-8", "replace")
-        except (requests.RequestException, OSError, ValueError, LookupError):
+        except (requests.RequestException, HTTPError, OSError, ValueError, LookupError):
             return None
 
 
@@ -87,11 +86,23 @@ def links(base: str, page: str) -> list[tuple[str, str]]:
     return found
 
 
-def troman_board(web: Web, url: str, organ: str) -> str | None:
+def belongs_to(area: str, page: str) -> bool:
+    """Sidan nämner området vid dess rätta namn, så att Habo inte får Håbos register."""
+    name = re.escape(area.removesuffix(" kommun").removeprefix("Region ").removesuffix(" län"))
+    text = unescape(page)
+    title = re.search(r"<title[^>]*>(.*?)</title>", text, re.IGNORECASE | re.DOTALL)
+    return bool(
+        title and re.search(rf"(?<!\w){name}s?(?!\w)", title[1])
+        or re.search(rf"(?<!\w)(region )?{name}s? (kommun|stad|län)", text, re.IGNORECASE)
+        or area.startswith("Region") and re.search(rf"region {name}", text, re.IGNORECASE)
+    )
+
+
+def troman_board(web: Web, url: str, organ: str, area: str) -> str | None:
     """Adressen till fullmäktiges sida i ett Troman-register."""
     parts = urlsplit(url)
     page = web.get(f"https://{parts.netloc}/")
-    if not page:
+    if not page or not belongs_to(area, page[1]):
         return None
     for link, text in links(*page):
         name = text.casefold()
@@ -119,7 +130,7 @@ def netpublicator_board(web: Web, url: str, organ: str) -> tuple[str, str] | Non
 def classify(web: Web, area: str, organ: str, link: str) -> dict | None:
     host = urlsplit(link).netloc.lower()
     if "troman" in host or "/organisation/" in link and "fortroend" in host:
-        board = troman_board(web, link, organ)
+        board = troman_board(web, link, organ, area)
         if board:
             return {"namn": area, "typ": "troman", "url": board}
     netpub = netpublicator_board(web, link, organ)
@@ -139,18 +150,20 @@ def mailto_page(area: str, url: str, page: str) -> dict | None:
 def discover(web: Web, area: str, organ: str, hosts: list[str]) -> dict | None:
     for name in hosts:
         for host in (name, f"{name}kommun"):
-            board = troman_board(web, f"https://{host}.tromanpublik.se/", organ)
+            board = troman_board(web, f"https://{host}.tromanpublik.se/", organ, area)
             if board:
                 return {"namn": area, "typ": "troman", "url": board}
     for name in hosts:
         for prefix in REGISTER_HOSTS:
-            board = troman_board(web, f"https://{prefix}.{name}.se/", organ)
+            board = troman_board(web, f"https://{prefix}.{name}.se/", organ, area)
             if board:
                 return {"namn": area, "typ": "troman", "url": board}
     home = None
-    for name in hosts:
-        home = web.get(f"https://www.{name}.se/") or web.get(f"https://{name}.se/")
-        if home:
+    candidates = [f"https://{www}{host}.se/" for name in hosts for host in (name, f"{name}kommun") for www in ("www.", "")]
+    for url in candidates:
+        page = web.get(url)
+        if page and belongs_to(area, page[1]):
+            home = page
             break
     if not home:
         return None
@@ -170,7 +183,7 @@ def discover(web: Web, area: str, organ: str, hosts: list[str]) -> dict | None:
                 found = classify(web, area, organ, link)
                 if found:
                     return found
-            elif host.endswith(own) and link not in seen and TOPIC_RE.search(f"{link} {text}"):
+            elif (host == own or host.endswith(f".{own}")) and link not in seen and TOPIC_RE.search(f"{link} {text}"):
                 seen.add(link)
                 wanted.append(link)
         # Sidor om fullmäktige och förtroendevalda först.
@@ -180,12 +193,6 @@ def discover(web: Web, area: str, organ: str, hosts: list[str]) -> dict | None:
             if next_page:
                 queue.append(next_page)
     return fallback
-
-
-def proxy_in_background() -> str:
-    loop = asyncio.new_event_loop()
-    threading.Thread(target=loop.run_forever, daemon=True).start()
-    return asyncio.run_coroutine_threadsafe(start_proxy(), loop).result(10)[1]
 
 
 def main() -> None:

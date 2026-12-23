@@ -33,11 +33,13 @@ from urllib.parse import urljoin, urlsplit
 import d1
 import requests
 import sources
+from public_proxy import public_session
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 D1_NAME = os.environ.get("D1_DATABASE_NAME", "quill")
 CACHE_PATH = REPO_ROOT / "kontakter" / "resultat" / "assignments-backfill.json"
 BATCH_PEOPLE = 200
+CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 # Dessa namn beskriver inte en avgränsad huvudnämnd som är rimlig att rikta ett
 # massutskick mot. Filtreringen görs här, vid källan, så bruset aldrig lagras.
@@ -68,7 +70,7 @@ def fetch(url: str, timeout: int = 30) -> str | None:
         print("  FEL: ogiltig käll-URL", file=sys.stderr, flush=True)
         return None
     try:
-        response = requests.get(
+        response = public_session().get(
             url,
             headers={"User-Agent": "Quill scraper/1.0"},
             timeout=timeout,
@@ -251,7 +253,7 @@ def load_cache() -> tuple[dict[str, tuple[str, set[str]]], int, list[str]] | Non
         complete = [str(a) for a in payload.get("complete_areas", [])]
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
-    if not changes:
+    if not changes or time.time() * 1000 - now_ms > CACHE_MAX_AGE_MS:
         return None
     return changes, now_ms, complete
 
@@ -351,6 +353,15 @@ def write_assignments(changes: dict[str, tuple[str, set[str]]], now_ms: int) -> 
 def remove_left_assignments(complete: list[str], now_ms: int) -> None:
     """Uppdrag som inte sågs vid en fullständig läsning av området har upphört."""
     for area_name in complete:
+        counts = find_result_rows(wrangler_json(
+            "SELECT COUNT(*) AS total, SUM(last_scraped_at >= "
+            f"{now_ms}) AS seen FROM public_contact_assignments "
+            f"WHERE source = 'troman' AND area_name = {sql_quote(area_name)};"
+        ))
+        total, seen = (int(counts[0].get(k) or 0) for k in ("total", "seen")) if counts else (0, 0)
+        if seen < total * 0.5:
+            print(f"VARNING: {area_name}: över hälften av uppdragen saknas. Inget raderas.", file=sys.stderr)
+            continue
         wrangler_json(
             "DELETE FROM public_contact_assignments WHERE source = 'troman' "
             f"AND area_name = {sql_quote(area_name)} AND last_scraped_at < {now_ms};"
@@ -382,6 +393,8 @@ def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, in
             if not page:
                 area_unread += 1
                 continue
+            if "engagementTable" not in page:
+                area_unread += 1
             person_bodies = bodies(page)
             emails = email_from_page(page)
             if not person_bodies or not emails:
@@ -431,6 +444,10 @@ def main() -> None:
             f"{total_bodies} nämnd/organ-kopplingar. Ingen omskrapning behövs.",
             flush=True,
         )
+    if cached:
+        # Den som tagits bort sedan cachen skrevs finns inte längre att koppla till.
+        existing = set(load_politician_index().values())
+        changes = {pid: change for pid, change in changes.items() if pid in existing}
     else:
         changes, now_ms, total_people, total_bodies, total_missing, complete = scrape_changes()
 

@@ -19,7 +19,7 @@ def test_areas_are_named_like_the_party_register():
 
 def test_finds_the_council_board_in_a_register():
     web = FakeWeb({
-        "https://x.tromanpublik.se/": '<a href="/organisation/1">Kommunfullmäktiges valberedning</a>'
+        "https://x.tromanpublik.se/": '<title>X kommuns förtroendevalda</title><a href="/organisation/1">Kommunfullmäktiges valberedning</a>'
         '<a href="/organisation/2">Kommunfullmäktige</a>',
     })
     assert ds.discover(web, "X kommun", "kommunfullmäktige", ["x"]) == {
@@ -29,7 +29,7 @@ def test_finds_the_council_board_in_a_register():
 
 def test_follows_the_municipal_site_to_netpublicator():
     web = FakeWeb({
-        "https://www.x.se/": '<a href="/politik">Politik</a>',
+        "https://www.x.se/": '<title>X kommun</title><a href="/politik">Politik</a>',
         "https://www.x.se/politik": '<a href="https://www.netpublicator.com/elected/registry/ab12">Register</a>',
         "https://www.netpublicator.com/elected/registry/ab12": '<a href="/elected/registry/ab12/board/cd-34">Kommunfullmäktige</a>',
     })
@@ -41,3 +41,11 @@ def test_follows_the_municipal_site_to_netpublicator():
 def test_only_https_pages_are_fetched():
     assert ds.Web("http://127.0.0.1:1").get("http://x.se/") is None
     assert ds.Web("http://127.0.0.1:1").get("file:///etc/passwd") is None
+
+
+def test_a_register_for_a_similarly_named_municipality_is_refused():
+    page = "<title>Håbo kommuns förtroendevalda</title>"
+    assert ds.belongs_to("Håbo kommun", page)
+    assert not ds.belongs_to("Habo kommun", page)
+    assert ds.belongs_to("Region Skåne", "<title>Region Skåne</title>")
+    assert ds.belongs_to("Borås kommun", "<title>Borås Stad</title>")

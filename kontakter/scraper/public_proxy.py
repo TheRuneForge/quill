@@ -8,8 +8,12 @@ anslutning.
 from __future__ import annotations
 
 import asyncio
+import functools
 import ipaddress
 import socket
+import threading
+
+import requests
 
 
 async def public_address(host: str) -> str | None:
@@ -56,3 +60,21 @@ async def _handle(client: asyncio.StreamReader, reply: asyncio.StreamWriter) -> 
 async def start_proxy() -> tuple[asyncio.Server, str]:
     server = await asyncio.start_server(_handle, "127.0.0.1", 0)
     return server, f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+
+@functools.cache
+def proxy_in_background() -> str:
+    """En proxy i en egen tråd, för skript som inte själva kör asyncio."""
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    return asyncio.run_coroutine_threadsafe(start_proxy(), loop).result(10)[1]
+
+
+@functools.cache
+def public_session() -> requests.Session:
+    """requests genom proxyn: omdirigeringar kan inte nå det lokala nätet eller gå över HTTP."""
+    session = requests.Session()
+    proxy = proxy_in_background()
+    session.proxies = {"https": proxy, "http": proxy}
+    session.trust_env = False
+    return session

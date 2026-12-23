@@ -15,7 +15,7 @@ from pathlib import Path
 
 import requests
 from d1 import D1Client
-from mirror import remove_departed
+from mirror import current_emails, remove_departed
 from quill_common import normalize_party
 
 RESULTAT_DIR = Path(__file__).resolve().parent.parent / "resultat"
@@ -43,6 +43,14 @@ REGION_NAMES = frozenset({
 })
 
 
+KNOWN_PARTIES = frozenset({"S", "M", "SD", "V", "C", "L", "KD", "MP", "FI", "MED", "AFS", "ÖP", "PP"})
+
+
+def known_party(raw: str | None) -> str | None:
+    party = normalize_party(raw)
+    return party if party in KNOWN_PARTIES else None
+
+
 def area_type_for(area_name: str) -> str:
     if area_name in REGION_NAMES or area_name.startswith("Region "):
         return "region"
@@ -61,7 +69,7 @@ def parse_csv(path: str):
             if not email or IRRELEVANT_ROLE.search((r.get("role") or "").strip()):
                 continue
             area = (r.get("area_name") or "").strip()
-            rows.append(((r.get("name") or "").strip(), email.lower(), area, area_type_for(area), normalize_party(r.get("party"))))
+            rows.append(((r.get("name") or "").strip(), email.lower(), area, area_type_for(area), known_party(r.get("party"))))
     return rows
 
 
@@ -105,12 +113,21 @@ def sync(rows) -> tuple[int, int]:
     return ok_count, fail_count
 
 
-def mirror(client: D1Client, rows) -> int:
+def incomplete_areas() -> set[str]:
+    path = RESULTAT_DIR / "ofullstandiga.txt"
+    return set(path.read_text(encoding="utf-8").splitlines()) if path.is_file() else set()
+
+
+def mirror(client: D1Client, rows, before, incomplete: set[str]) -> int:
     """Ta bort dem som lämnat de områden som finns i resultatfilen. Returnerar antal stoppade."""
     areas: dict[tuple[str, str], set[str]] = {}
     for _name, email, area_name, area_type, _party in rows:
         areas.setdefault((area_type, area_name), set()).add(email)
-    return sum(not remove_departed(client, kind, name, emails) for (kind, name), emails in areas.items())
+    return sum(
+        not remove_departed(client, kind, name, emails, before[(kind, name)])
+        for (kind, name), emails in areas.items()
+        if name not in incomplete
+    )
 
 
 def main():
@@ -118,10 +135,15 @@ def main():
     if not rows:
         sys.exit("Inga rader hittades att synka")
     print(f"Hittade {len(rows)} mottagarrader. Synkar till D1...")
+    client = D1Client()
+    before = {
+        (kind, name): current_emails(client, kind, name)
+        for kind, name in {(row[3], row[2]) for row in rows}
+    }
     ok_count, fail_count = sync(rows)
     print(f"Klart. {ok_count} synkade, {fail_count} misslyckades.")
     if not fail_count:
-        fail_count = mirror(D1Client(), rows)
+        fail_count = mirror(client, rows, before, incomplete_areas())
     if fail_count:
         sys.exit(1)
 
