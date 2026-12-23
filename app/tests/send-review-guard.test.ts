@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+// letter-editor.js ersätter granskningssteget i app-send.js och måste ha samma
+// spärrar mot att ett brev skickas två gånger.
+test("the live send button cannot mail the recipients twice", () => {
+  const source = readFileSync(new URL("../public/letter-editor.js", import.meta.url), "utf8");
+  assert.match(source, /const idempotencyKey = crypto\.randomUUID\(\);/);
+  assert.match(source, /if \(sendButton\.disabled\) return;/);
+  assert.match(source, /sendButton\.disabled = true;/);
+  assert.match(source, /idempotencyKey,\n/);
+  assert.match(source, /state\.oneTimeRecipients\?\.clear\(\);/);
+});

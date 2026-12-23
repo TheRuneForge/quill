@@ -14,6 +14,7 @@ import { htmlToText } from "../../shared/html";
 import { validateMailboxAddress } from "../../shared/input-safety";
 import { generateTotpSecret, totpAuthUri, verifyTotpCode } from "../../shared/totp";
 import {
+  assertNotLastAdmin,
   createAccount,
   getAccountByEmail,
   getAccountById,
@@ -57,6 +58,12 @@ async function verifyAccountTotp(
   if (await env.SESSIONS.get(key)) return false;
   await env.SESSIONS.put(key, "1", { expirationTtl: TOTP_USED_TTL_SECONDS });
   return true;
+}
+
+// Ett tal har ingen längd och skulle annars slinka förbi kravet.
+function assertPassword(password: unknown): void {
+  if (typeof password !== "string" || password.length < 10)
+    throw new Error("Lösenordet måste vara minst 10 tecken");
 }
 
 function normalizeAccountEmail(value: string): string {
@@ -198,7 +205,7 @@ export async function signup(
   password: string,
 ): Promise<{ accountId: string; verified?: true }> {
   email = normalizeAccountEmail(email);
-  if (password.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
+  assertPassword(password);
   let existing = await getAccountByEmail(env.DB, email);
   if (
     existing &&
@@ -239,7 +246,8 @@ export async function signup(
       } catch {
         // Same outward behavior whether or not the notice could be sent.
       }
-      return { accountId: crypto.randomUUID() };
+      // Samma form som ett riktigt id, annars avslöjar svaret att adressen finns.
+      return { accountId: randomId() };
     }
     throw new Error("E-postadressen är redan registrerad");
   }
@@ -341,6 +349,42 @@ export async function login(
   return { sessionToken };
 }
 
+const OAUTH_TOTP_PREFIX = "oauth-totp:";
+export const OAUTH_TOTP_TTL_SECONDS = 5 * 60;
+
+// Ett externt inloggningssätt ersätter lösenordet, inte den andra faktorn.
+// Returnerar en tillfällig nyckel när kontot kräver en TOTP-kod, annars null.
+export async function startOAuthTotp(env: Env, accountId: string): Promise<string | null> {
+  const account = await getAccountById(env.DB, accountId);
+  if (!account?.totp_enabled) return null;
+  const pending = randomId() + randomId();
+  await env.SESSIONS.put(`${OAUTH_TOTP_PREFIX}${pending}`, accountId, {
+    expirationTtl: OAUTH_TOTP_TTL_SECONDS,
+  });
+  return pending;
+}
+
+export async function completeOAuthTotp(
+  env: Env,
+  pending: string | null,
+  totpCode: string,
+): Promise<{ sessionToken: string }> {
+  const accountId = pending ? await env.SESSIONS.get(`${OAUTH_TOTP_PREFIX}${pending}`) : null;
+  if (!accountId) throw new Error("Inloggningen har gått ut — börja om");
+  await enforceAttemptLimit(env, "oauth-totp", accountId, {
+    max: LOGIN_MAX_ATTEMPTS,
+    windowSeconds: LOGIN_WINDOW_SECONDS,
+  });
+  const account = await getAccountById(env.DB, accountId);
+  if (!account || account.disabled) throw new Error("Konto saknas eller är inaktiverat");
+  if (!(await verifyAccountTotp(env, account, totpCode))) throw new Error("Fel TOTP-kod");
+  await env.SESSIONS.delete(`${OAUTH_TOTP_PREFIX}${pending}`);
+  await clearAttempts(env, "oauth-totp", accountId);
+  const sessionToken = randomId() + randomId();
+  await writeSession(env, sessionToken, account);
+  return { sessionToken };
+}
+
 export async function getAccountFromSession(env: Env, sessionToken: string | null) {
   return (await getSessionContext(env, sessionToken))?.account ?? null;
 }
@@ -427,7 +471,7 @@ export async function requestPasswordReset(
 }
 
 export async function resetPassword(env: Env, token: string, newPassword: string): Promise<void> {
-  if (newPassword.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
+  assertPassword(newPassword);
 
   const account = await env.DB.prepare(
     "SELECT id, email, reset_expires_at, email_verified FROM accounts WHERE reset_token = ?",
@@ -474,6 +518,9 @@ export async function startTotpSetup(
 ): Promise<{ secret: string; authUri: string }> {
   const account = await getAccountById(env.DB, accountId);
   if (!account) throw new Error("Konto saknas");
+  // En ny hemlighet får inte ersätta en aktiv utan att den gamla först stängs av,
+  // vilket kräver den nuvarande koden.
+  if (account.totp_enabled) throw new Error("Stäng av 2FA innan du aktiverar den på nytt");
   const secret = generateTotpSecret();
 
   // Byt inte ut en aktiv TOTP-hemlighet förrän den nya koden verifierats.
@@ -489,6 +536,8 @@ export async function confirmTotpSetup(env: Env, accountId: string, code: string
     max: CODE_MAX_ATTEMPTS,
     windowSeconds: CODE_WINDOW_SECONDS,
   });
+  if ((await getAccountById(env.DB, accountId))?.totp_enabled)
+    throw new Error("Stäng av 2FA innan du aktiverar den på nytt");
   const sealed = await env.SESSIONS.get(`totp-pending:${accountId}`);
   if (!sealed) throw new Error("Ingen TOTP-uppsättning pågår eller så har den gått ut");
   const secret = await openTotpSecret(env, sealed);
@@ -504,11 +553,11 @@ export async function confirmTotpSetup(env: Env, accountId: string, code: string
 }
 
 export async function setPassword(env: Env, accountId: string, newPassword: string): Promise<Record<string, unknown>> {
-  if (newPassword.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
+  assertPassword(newPassword);
   const { hash, salt } = await hashPassword(newPassword);
   const [accountResult] = await env.DB.batch([
     env.DB.prepare(
-      "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1 WHERE id = ? RETURNING *",
+      "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1, reset_token = NULL, reset_expires_at = NULL WHERE id = ? RETURNING *",
     ).bind(hash, salt, accountId),
     env.DB.prepare("DELETE FROM api_keys WHERE account_id = ?").bind(accountId),
   ]);
@@ -550,6 +599,7 @@ export async function setAccountDisabled(
   targetAccountId: string,
   disabled: boolean,
 ): Promise<void> {
+  if (disabled) await assertNotLastAdmin(env, targetAccountId, "inaktivera");
   const statements = [
     env.DB.prepare(
       "UPDATE accounts SET disabled = ?, security_version = security_version + 1 WHERE id = ? AND deletion_requested_at IS NULL",

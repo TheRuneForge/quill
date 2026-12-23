@@ -232,12 +232,17 @@
     }
     el.innerHTML = `<div class="stack"><h2>Granska och skicka</h2>${contentError ? `<div class="notice notice--error">${esc(contentError)}</div>` : ""}<div class="kpis"><div class="kpi"><strong id="review-count">…</strong><span>Mottagare</span></div><div class="kpi"><strong>${state.credentials?.length || 0}</strong><span>Mailkonton</span></div><div class="kpi"><strong>${state.files.length}</strong><span>Bilagor</span></div></div><div class="field"><label>Skicka från</label><select class="input" id="credential"><option value="">Välj mailkonto…</option>${(state.credentials || []).map((c) => `<option value="${esc(c.id)}">${esc(c.from_address)} · ${esc(c.provider)}</option>`).join("")}</select></div><div class="card"><div class="card__title">${esc(subject || "(utan ämne)")}</div><div class="muted letter-preview-text rich-text-preview">${previewHtml}</div></div><details class="details"><summary>Avancerad utskickstakt</summary><div class="grid grid--3"><div class="field"><label>Högst per dag nu</label><input class="input" id="limit-now" type="number" min="1"></div><div class="field"><label>Växla efter dagar</label><input class="input" id="switch-days" type="number" min="1"></div><div class="field"><label>Högst per dag därefter</label><input class="input" id="limit-after" type="number" min="1"></div></div></details><div class="row"><button class="button button--secondary" id="back-compose">Tillbaka</button><button class="button button--primary" id="send-now" ${contentError ? "disabled" : ""}>Starta utskick</button></div></div>`;
     recipientCount();
+    // En nyckel per granskning: ett nytt försök efter ett uteblivet svar ger det
+    // redan skapade utskicket i stället för att mejla alla igen.
+    const idempotencyKey = crypto.randomUUID();
     $("#back-compose").onclick = () => {
       state.step = 2;
       location.hash = "send/2";
       renderSend($("#root"));
     };
     $("#send-now").onclick = async () => {
+      const sendButton = $("#send-now");
+      if (sendButton.disabled) return;
       const credential = $("#credential").value;
       if (!credential) return notice("Välj mailkonto.", "error");
       let letterHtml;
@@ -248,14 +253,21 @@
       } catch (error) {
         return notice(error instanceof Error ? error.message : "Kontrollera brevtexten.", "error");
       }
+      // Spärr mot dubbelklick; idempotensnyckeln täcker nya försök.
+      sendButton.disabled = true;
       const attachments = [];
-      for (const file of state.files)
-        attachments.push({
-          filename: file.name,
-          contentType: file.type || "application/octet-stream",
-          mode: "attach",
-          base64Data: await file64(file),
-        });
+      try {
+        for (const file of state.files)
+          attachments.push({
+            filename: file.name,
+            contentType: file.type || "application/octet-stream",
+            mode: "attach",
+            base64Data: await file64(file),
+          });
+      } catch (error) {
+        sendButton.disabled = false;
+        return notice(error instanceof Error ? error.message : "Bilagan kunde inte läsas.", "error");
+      }
       const val = (id) => ($(id).value.trim() ? Number($(id).value) : null);
       try {
         const data = await api("/api/send", {
@@ -265,6 +277,7 @@
             introText: introText || undefined,
             subject: subject || undefined,
             mailCredentialId: credential,
+            idempotencyKey,
             ...filterPayload(),
             attachments,
             dailyLimit: val("#limit-now"),
@@ -277,10 +290,12 @@
         intros.clearSelection();
         state.files = [];
         state.jobs = null;
+        state.oneTimeRecipients?.clear();
         notice(`Utskicket startades för ${num(data.totalRecipients)} mottagare.`, "success");
         state.step = 1;
         go("jobs");
       } catch (error) {
+        sendButton.disabled = false;
         notice(error instanceof Error ? error.message : "Utskicket kunde inte startas.", "error");
       }
     };

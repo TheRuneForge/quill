@@ -163,6 +163,7 @@ function isAnonymousAuthRoute(method: string, pathname: string): boolean {
       "/api/verify",
       "/api/reset-password",
       "/api/request-password-reset",
+      "/api/oauth-totp",
     ].includes(pathname);
   return method === "GET" && /^\/api\/oauth\/[a-z]+\/start$/.test(pathname);
 }

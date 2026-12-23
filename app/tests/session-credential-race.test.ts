@@ -21,7 +21,15 @@ registerHooks({
 });
 
 const { default: app } = await import("../src/secure-index.ts");
-const { getSessionContext, setAccountDisabled } = await import("../src/auth.ts");
+const {
+  getSessionContext,
+  setAccountDisabled,
+  startTotpSetup,
+  confirmTotpSetup,
+  signup,
+  resetPassword,
+  setPassword,
+} = await import("../src/auth.ts");
 const { hashPassword } = await import("../../shared/crypto.ts");
 
 async function fixture() {
@@ -286,8 +294,8 @@ test("disabling or enabling an account bumps its security version", async () => 
   const env = {
     DB: {
       prepare(sql: string) {
-        statements.push(sql);
-        return { bind: () => ({ run: async () => ({}) }) };
+        if (!sql.startsWith("SELECT")) statements.push(sql);
+        return { bind: () => ({ run: async () => ({}), first: async () => null }) };
       },
       batch: async () => [],
     },
@@ -405,4 +413,89 @@ test("a TOTP code cannot be used twice", async () => {
     f.request("/api/login", { email: f.account.email, password: f.oldPassword, totpCode: code });
   assert.equal((await login()).status, 200);
   assert.equal((await login()).status, 400);
+});
+
+test("an external sign-in still requires the TOTP code", async (t) => {
+  const f = await fixture();
+  f.enableTotp();
+  t.mock.method(globalThis, "fetch", async (input) => {
+    if (String(input).includes("token")) return Response.json({ access_token: "test-token" });
+    return Response.json({ sub: "provider-user", email: "person@example.com", email_verified: true });
+  });
+  f.values.set("oauthstate:state", "1");
+  const callback = await app.fetch(
+    new Request("https://example.com/api/oauth/google/callback?code=code&state=state", {
+      headers: { Cookie: "oauth_state=state" },
+    }),
+    f.env,
+    f.context,
+  );
+  assert.equal(callback.status, 302);
+  assert.match(callback.headers.get("Location") ?? "", /\?oauth=totp$/);
+  assert.equal([...f.values.keys()].filter((key) => key.startsWith("session:")).length, 0);
+  const pending = callback.headers.get("Set-Cookie")?.match(/oauth_totp=([^;]+)/)?.[1];
+  assert.ok(pending);
+  const submit = (code: string) =>
+    app.fetch(
+      new Request("https://example.com/api/oauth-totp", {
+        method: "POST",
+        headers: { Origin: "https://example.com", Cookie: `oauth_totp=${pending}` },
+        body: JSON.stringify({ totpCode: code }),
+      }),
+      f.env,
+      f.context,
+    );
+  assert.equal((await submit("000000x")).status, 400);
+  const accepted = await submit(await totpCode());
+  assert.equal(accepted.status, 200);
+  const token = accepted.headers.get("Set-Cookie")?.match(/(?:^|, )session=([^;]+)/)?.[1];
+  assert.ok(token && (await getSessionContext(f.env, token)));
+  assert.equal((await submit(await totpCode(1))).status, 400, "the pending key is single use");
+});
+
+test("an active TOTP secret cannot be replaced", async () => {
+  const f = await fixture();
+  const token = await f.login();
+  f.enableTotp();
+  await assert.rejects(startTotpSetup(f.env, "account-a"), /Stäng av 2FA/);
+  await assert.rejects(confirmTotpSetup(f.env, "account-a", "000000"), /Stäng av 2FA/);
+  assert.ok(token);
+});
+
+test("a number cannot be used as a password", async () => {
+  const f = await fixture();
+  await assert.rejects(signup(f.env, "new@example.com", 1 as unknown as string), /minst 10/);
+  await assert.rejects(resetPassword(f.env, "token", 1 as unknown as string), /minst 10/);
+  await assert.rejects(setPassword(f.env, "account-a", 1 as unknown as string), /minst 10/);
+});
+
+test("the last administrator cannot be disabled", async () => {
+  const env = {
+    DB: {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          first: async () => (sql.startsWith("SELECT is_admin") ? { is_admin: 1 } : { n: 0 }),
+        }),
+      }),
+      batch: async () => assert.fail("nothing may be written"),
+    },
+  } as unknown as import("../src/db.ts").Env;
+  await assert.rejects(setAccountDisabled(env, "account-a", true), /sista admin-kontot/);
+});
+
+test("the admin page is served from the front page", async () => {
+  const f = await fixture();
+  let served = "";
+  const env = {
+    ...f.env,
+    ASSETS: {
+      fetch: async (request: Request) => {
+        served = new URL(request.url).pathname;
+        return new Response("<html></html>");
+      },
+    },
+  } as unknown as import("../src/db.ts").Env;
+  const { default: inner } = await import("../src/index.ts");
+  await inner.fetch(new Request("https://example.com/admin"), env, f.context);
+  assert.equal(served, "/");
 });

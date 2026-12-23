@@ -40,19 +40,23 @@ export async function getAccountById(db: D1Database, id: string) {
   return db.prepare("SELECT * FROM accounts WHERE id = ?").bind(id).first();
 }
 
-export async function deleteAccount(env: Env, accountId: string): Promise<void> {
+// Utan minst en aktiv administratör går administrationen inte att nå igen.
+export async function assertNotLastAdmin(env: Env, accountId: string, action: string): Promise<void> {
   const target = await env.DB.prepare("SELECT is_admin FROM accounts WHERE id = ?")
     .bind(accountId)
     .first<{ is_admin: number }>();
-  if (target?.is_admin) {
-    const row = await env.DB.prepare(
-      "SELECT COUNT(*) as n FROM accounts WHERE is_admin = 1 AND deletion_requested_at IS NULL AND disabled = 0 AND id <> ?",
-    )
-      .bind(accountId)
-      .first<{ n: number }>();
-    if ((row?.n ?? 0) < 1)
-      throw new Error("Kan inte radera det sista admin-kontot — utse en annan administratör först");
-  }
+  if (!target?.is_admin) return;
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) as n FROM accounts WHERE is_admin = 1 AND deletion_requested_at IS NULL AND disabled = 0 AND id <> ?",
+  )
+    .bind(accountId)
+    .first<{ n: number }>();
+  if ((row?.n ?? 0) < 1)
+    throw new Error(`Kan inte ${action} det sista admin-kontot — utse en annan administratör först`);
+}
+
+export async function deleteAccount(env: Env, accountId: string): Promise<void> {
+  await assertNotLastAdmin(env, accountId, "radera");
   // Durable deletion state first: from here the account cannot log in or send,
   // and a failed cleanup below is resumed by resumePendingAccountDeletions.
   await env.DB.batch([
