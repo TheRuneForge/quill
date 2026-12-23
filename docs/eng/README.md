@@ -1,4 +1,4 @@
-# Quill
+# Politiker Kontakt
 
 A web tool for writing letters to politicians, agencies and newsrooms from your own e-mail account. Letters go out through SMTP, Microsoft Graph or Resend, and recipient data and credentials are encrypted.
 

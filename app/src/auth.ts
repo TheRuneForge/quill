@@ -609,7 +609,7 @@ export async function sendSystemMail(
         to,
         // Resend kräver att avsändaren ligger på en verifierad domän; Return-Path och
         // dess DNS-poster hanteras separat i Resend.
-        from: `Quill <${env.SYSTEM_FROM_ADDRESS}>`,
+        from: `Politiker Kontakt <${env.SYSTEM_FROM_ADDRESS}>`,
         subject,
         html,
         text: htmlToText(html),

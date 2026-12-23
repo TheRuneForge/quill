@@ -207,7 +207,7 @@ test("wiki navigation uses zensical.toml titles and stops at the end of the nav 
 
 test("docs build reports a missing repo_url in zensical.toml", (t) => {
   const root = fixture(t);
-  writeFileSync(join(root, "zensical.toml"), "[project]\nsite_name = \"Quill\"\n");
+  writeFileSync(join(root, "zensical.toml"), "[project]\nsite_name = \"Politiker Kontakt\"\n");
   const result = run(root, []);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /repo_url is missing in zensical\.toml/);

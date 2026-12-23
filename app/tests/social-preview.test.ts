@@ -30,7 +30,7 @@ test("publishes broad link-preview metadata with an absolute cache-busted image 
   assertSourceIncludes(html, `<meta name="twitter:image" content="${imageUrl}">`);
   assertSourceMatch(
     html,
-    /<meta name="twitter:image:alt" content="Quill – nå politiker direkt">/,
+    /<meta name="twitter:image:alt" content="Politiker Kontakt – nå politiker direkt">/,
   );
   assertSourceMatch(html, /max-image-preview:large/);
 });
@@ -47,7 +47,7 @@ test("allows public preview images and favicons to load cross-origin", () => {
 });
 
 test("publishes a manifest backed by the existing app icons", () => {
-  assert.equal(manifest.name, "Quill");
+  assert.equal(manifest.name, "Politiker Kontakt");
   assert.equal(manifest.id, "/");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.scope, "/");

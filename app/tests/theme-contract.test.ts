@@ -6,7 +6,7 @@ import { assertSourceMatch, compactCss } from "./compact-source.ts";
 const publicAsset = (name: string) =>
   readFileSync(new URL("../public/" + name, import.meta.url), "utf8");
 
-test("shared themes preserve Quill identity tokens", () => {
+test("shared themes preserve Politiker Kontakt identity tokens", () => {
   const theme = compactCss(publicAsset("theme.css"));
   const civic = compactCss(publicAsset("civic-polish.css"));
   const script = publicAsset("theme.js");
