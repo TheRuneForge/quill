@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+// letter-editor.js ersätter granskningssteget i app-send.js och måste ha samma
+// spärrar mot att ett brev skickas två gånger.
+test("the live send button cannot mail the recipients twice", () => {
+  const source = readFileSync(new URL("../public/letter-editor.js", import.meta.url), "utf8");
+  assert.match(source, /idempotencyKey: await draftSendKey\(payload\)/);
+  assert.match(source, /if \(sendButton\.disabled\) return;/);
+  assert.match(source, /sendButton\.disabled = true;/);
+  assert.match(source, /if \(stored\?\.digest === digest\) return stored\.key;/);
+  assert.match(source, /state\.oneTimeRecipients\?\.clear\(\);/);
+});
+
+test("a pending second factor is shown after an external sign-in", () => {
+  const boot = readFileSync(new URL("../public/app-admin.js", import.meta.url), "utf8");
+  assert.match(boot, /api\("\/api\/oauth-totp"\)[\s\S]{0,120}renderAuth\(\);\s*askOAuthTotp\(\);/);
+});
+
+test("the send key follows the letter and recipients, not the account or order", () => {
+  const source = readFileSync(new URL("../public/letter-editor.js", import.meta.url), "utf8");
+  const identity = source.match(/const identity = \[[\s\S]*?\];/)?.[0] ?? "";
+  assert.match(identity, /sorted\(payload\.areaNames\)/);
+  assert.doesNotMatch(identity, /mailCredentialId|dailyLimit|switchAfterDays/);
+  assert.match(source, /\["aborted", "cancelled"\]\.includes\(data\.status\)/);
+  assert.match(source, /if \(!data\.reachedCount\) \{\s*sessionStorage\.removeItem\("draft:sendKey"\);/);
+});

@@ -21,7 +21,15 @@ registerHooks({
 });
 
 const { default: app } = await import("../src/secure-index.ts");
-const { getSessionContext, setAccountDisabled } = await import("../src/auth.ts");
+const {
+  getSessionContext,
+  setAccountDisabled,
+  startTotpSetup,
+  confirmTotpSetup,
+  signup,
+  resetPassword,
+  setPassword,
+} = await import("../src/auth.ts");
 const { hashPassword } = await import("../../shared/crypto.ts");
 
 async function fixture() {
@@ -286,10 +294,10 @@ test("disabling or enabling an account bumps its security version", async () => 
   const env = {
     DB: {
       prepare(sql: string) {
-        statements.push(sql);
-        return { bind: () => ({ run: async () => ({}) }) };
+        if (!sql.startsWith("SELECT")) statements.push(sql);
+        return { bind: () => ({ run: () => Promise.resolve({}), first: () => Promise.resolve(null) }) };
       },
-      batch: async () => [],
+      batch: () => Promise.resolve([]),
     },
   } as unknown as import("../src/db.ts").Env;
   await setAccountDisabled(env, "account-a", true);
@@ -304,15 +312,15 @@ test("disabling or enabling an account bumps its security version", async () => 
 });
 
 test("sessions keep the account id under the legacy key and need both keys", async () => {
-  const f = await fixture();
-  const token = await f.login();
-  assert.equal(f.values.get(`session:${token}`), "account-a");
-  assert.ok(await getSessionContext(f.env, token));
-  f.values.delete(`session:${token}`);
-  assert.equal(await getSessionContext(f.env, token), null);
-  const other = await f.login();
-  f.values.delete(`sessionbind:${other}`);
-  assert.equal(await getSessionContext(f.env, other), null);
+  const setup = await fixture();
+  const token = await setup.login();
+  assert.equal(setup.values.get(`session:${token}`), "account-a");
+  assert.ok(await getSessionContext(setup.env, token));
+  setup.values.delete(`session:${token}`);
+  assert.equal(await getSessionContext(setup.env, token), null);
+  const other = await setup.login();
+  setup.values.delete(`sessionbind:${other}`);
+  assert.equal(await getSessionContext(setup.env, other), null);
 });
 
 test("signup for a registered address looks like a fresh signup when system mail is on", async (t) => {
@@ -343,12 +351,12 @@ test("signup for a registered address looks like a fresh signup when system mail
 });
 
 test("OAuth login without the matching browser cookie is rejected", async () => {
-  const f = await fixture();
-  f.values.set("oauthstate:state", "1");
+  const setup = await fixture();
+  setup.values.set("oauthstate:state", "1");
   const response = await app.fetch(
     new Request("https://example.com/api/oauth/google/callback?code=code&state=state"),
-    f.env,
-    f.context,
+    setup.env,
+    setup.context,
   );
   assert.equal(response.status, 400);
 });
@@ -398,11 +406,103 @@ test("signup over an unverified address replaces the pending account", async (t)
 });
 
 test("a TOTP code cannot be used twice", async () => {
-  const f = await fixture();
-  f.enableTotp();
+  const setup = await fixture();
+  setup.enableTotp();
   const code = await totpCode();
   const login = () =>
-    f.request("/api/login", { email: f.account.email, password: f.oldPassword, totpCode: code });
+    setup.request("/api/login", { email: setup.account.email, password: setup.oldPassword, totpCode: code });
   assert.equal((await login()).status, 200);
   assert.equal((await login()).status, 400);
+});
+
+test("an external sign-in still requires the TOTP code", async (context) => {
+  const setup = await fixture();
+  setup.enableTotp();
+  context.mock.method(globalThis, "fetch", (input: RequestInfo | URL) => {
+    if (String(input).includes("token")) return Promise.resolve(Response.json({ access_token: "test-token" }));
+    return Promise.resolve(
+      Response.json({ sub: "provider-user", email: "person@example.com", email_verified: true }),
+    );
+  });
+  setup.values.set("oauthstate:state", "1");
+  const callback = await app.fetch(
+    new Request("https://example.com/api/oauth/google/callback?code=code&state=state", {
+      headers: { Cookie: "oauth_state=state" },
+    }),
+    setup.env,
+    setup.context,
+  );
+  assert.equal(callback.status, 302);
+  assert.equal([...setup.values.keys()].filter((key) => key.startsWith("session:")).length, 0);
+  const pending = callback.headers.get("Set-Cookie")?.match(/oauth_totp=([^;]+)/)?.[1];
+  assert.ok(pending);
+  const status = await app.fetch(
+    new Request("https://example.com/api/oauth-totp", { headers: { Cookie: `oauth_totp=${pending}` } }),
+    setup.env,
+    setup.context,
+  );
+  assert.deepEqual(await status.json(), { pending: true });
+  const submit = (code: string) =>
+    app.fetch(
+      new Request("https://example.com/api/oauth-totp", {
+        method: "POST",
+        headers: { Origin: "https://example.com", Cookie: `oauth_totp=${pending}` },
+        body: JSON.stringify({ totpCode: code }),
+      }),
+      setup.env,
+      setup.context,
+    );
+  assert.equal((await submit("000000x")).status, 400);
+  const accepted = await submit(await totpCode());
+  assert.equal(accepted.status, 200);
+  const token = accepted.headers.get("Set-Cookie")?.match(/(?:^|, )session=([^;]+)/)?.[1];
+  assert.ok(token && (await getSessionContext(setup.env, token)));
+  assert.equal((await submit(await totpCode(1))).status, 400, "the pending key is single use");
+});
+
+test("an active TOTP secret cannot be replaced", async () => {
+  const setup = await fixture();
+  const token = await setup.login();
+  setup.enableTotp();
+  await assert.rejects(startTotpSetup(setup.env, "account-a"), /Stäng av 2FA/);
+  await assert.rejects(confirmTotpSetup(setup.env, "account-a", "000000"), /Stäng av 2FA/);
+  assert.ok(token);
+});
+
+test("a number cannot be used as a password", async () => {
+  const setup = await fixture();
+  await assert.rejects(signup(setup.env, "new@example.com", 1 as unknown as string), /minst 10/);
+  await assert.rejects(resetPassword(setup.env, "token", 1 as unknown as string), /minst 10/);
+  await assert.rejects(setPassword(setup.env, "account-a", 1 as unknown as string), /minst 10/);
+});
+
+test("the last administrator cannot be disabled", async () => {
+  const env = {
+    DB: {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          first: () => Promise.resolve(sql.startsWith("SELECT is_admin") ? { is_admin: 1 } : { n: 0 }),
+        }),
+      }),
+      batch: () => Promise.reject(new Error("nothing may be written")),
+    },
+  } as unknown as import("../src/db.ts").Env;
+  await assert.rejects(setAccountDisabled(env, "account-a", true), /sista admin-kontot/);
+});
+
+test("the admin page is served from the front page", async () => {
+  const setup = await fixture();
+  let served = "";
+  const env = {
+    ...setup.env,
+    ASSETS: {
+      fetch: (request: Request) => {
+        served = new URL(request.url).pathname;
+        return Promise.resolve(new Response("<html></html>"));
+      },
+    },
+  } as unknown as import("../src/db.ts").Env;
+  const { default: inner } = await import("../src/index.ts");
+  await inner.fetch(new Request("https://example.com/admin"), env, setup.context);
+  assert.equal(served, "/");
 });

@@ -130,6 +130,12 @@ emit_var() {
   done
 } >>"$vars"
 
+# wrangler dev serverar annars Local Explorer, som läser och skriver databasen,
+# sessionerna och filerna utan inloggning.
+export X_LOCAL_EXPLORER=false
+# Hämta inte request.cf vid start: det anropar Cloudflare och kan inte cachas här.
+export CLOUDFLARE_CF_FETCH_ENABLED=false
+
 cd "$site"
 "$site/node_modules/.bin/wrangler" d1 migrations apply DB --local --persist-to /data
 

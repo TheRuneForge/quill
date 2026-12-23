@@ -12,3 +12,5 @@ kontakter
 **/.env.*
 **/.dev.vars*
 !*.example.env
+**/coverage
+**/.venv*

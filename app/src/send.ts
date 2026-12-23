@@ -643,13 +643,39 @@ export async function findSendJobByIdempotencyKey(
   env: Env,
   accountId: string,
   key: string,
-): Promise<{ sendJobId: string; totalRecipients: number } | null> {
+): Promise<{
+  sendJobId: string;
+  totalRecipients: number;
+  alreadyCreated: boolean;
+  status: string;
+  reachedCount: number;
+} | null> {
+  // Räknarna på jobbet uppdateras först efter en hel omgång, så mottagarraderna
+  // räknas också: alla som inte väntar eller avbröts kan ha fått brevet.
   const row = await env.DB.prepare(
-    "SELECT id, total_recipients FROM send_jobs WHERE account_id = ? AND idempotency_key = ?",
+    `SELECT id, total_recipients, status, sent_count,
+            (SELECT COUNT(*) FROM send_job_recipients r
+              WHERE r.send_job_id = send_jobs.id AND r.status NOT IN ('pending', 'cancelled')) AS reached
+       FROM send_jobs WHERE account_id = ? AND idempotency_key = ?`,
   )
     .bind(accountId, key)
-    .first<{ id: string; total_recipients: number }>();
-  return row ? { sendJobId: row.id, totalRecipients: row.total_recipients } : null;
+    .first<{
+      id: string;
+      total_recipients: number;
+      status: string;
+      sent_count: number;
+      reached: number;
+    }>();
+  // Klienten måste kunna skilja ett redan skapat utskick från ett nytt.
+  return row
+    ? {
+        sendJobId: row.id,
+        totalRecipients: row.total_recipients,
+        alreadyCreated: true,
+        status: row.status,
+        reachedCount: Math.max(row.sent_count, row.reached),
+      }
+    : null;
 }
 
 export async function getSendJobsForAccount(env: Env, accountId: string) {

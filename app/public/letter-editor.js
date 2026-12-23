@@ -187,6 +187,7 @@
       state.files = [];
       sessionStorage.removeItem("draft:subject");
       sessionStorage.removeItem("draft:body");
+      sessionStorage.removeItem("draft:sendKey");
       intros.clearSelection();
       intros.renderOptions($("#intro-options"));
       files.value = "";
@@ -213,6 +214,62 @@
     };
   };
 
+  async function readAttachments() {
+    const attachments = [];
+    for (const file of state.files)
+      attachments.push({
+        filename: file.name,
+        contentType: file.type || "application/octet-stream",
+        mode: "attach",
+        base64Data: await file64(file),
+      });
+    return attachments;
+  }
+
+  // Har ingen nåtts kan brevet skickas på nytt. Annars behålls nyckeln, så att
+  // de som redan fått brevet inte får det en gång till.
+  function reportStoppedSend(data) {
+    if (!data.reachedCount) {
+      sessionStorage.removeItem("draft:sendKey");
+      notice(
+        "Det tidigare utskicket av brevet stoppades innan något skickades. Tryck igen för att skicka.",
+        "error",
+      );
+      return;
+    }
+    notice(
+      `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Ta bort dem ur urvalet eller ändra brevet innan du skickar igen.`,
+      "error",
+    );
+  }
+
+  // Samma brev till samma mottagare får samma nyckel tills utskicket har lyckats,
+  // även efter ”Tillbaka” eller omladdning. Konto och takt ingår inte, och
+  // ordningen spelar ingen roll: annars kunde ett nytt försök mejla alla igen.
+  async function draftSendKey(payload) {
+    const sorted = (list) => (list || []).map((item) => JSON.stringify(item)).sort();
+    const identity = [
+      payload.letterHtml,
+      payload.introText,
+      payload.subject,
+      sorted(payload.areaNames),
+      sorted(payload.excludeParties),
+      sorted(payload.excludeEmails),
+      sorted(payload.includeRoles),
+      sorted(payload.includeEmails),
+      sorted(payload.attachments),
+    ];
+    const bytes = new TextEncoder().encode(JSON.stringify(identity));
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    const stored = JSON.parse(sessionStorage.getItem("draft:sendKey") || "null");
+    if (stored?.digest === digest) return stored.key;
+    const key = crypto.randomUUID();
+    sessionStorage.setItem("draft:sendKey", JSON.stringify({ digest, key }));
+    return key;
+  }
+
   renderReview = async function () {
     const el = $("#send-step"),
       t = tools(),
@@ -238,29 +295,35 @@
       renderSend($("#root"));
     };
     $("#send-now").onclick = async () => {
+      const sendButton = $("#send-now");
+      if (sendButton.disabled) return;
       const credential = $("#credential").value;
-      if (!credential) return notice("Välj mailkonto.", "error");
+      if (!credential) {
+        notice("Välj mailkonto.", "error");
+        return;
+      }
       let letterHtml;
       try {
         letterHtml = t.sanitizeHtml(bodyHtml);
         const text = t.htmlToText(letterHtml, { validate: false });
         if (!text.trim()) throw new Error("Skriv ett brev först.");
       } catch (error) {
-        return notice(error instanceof Error ? error.message : "Kontrollera brevtexten.", "error");
+        notice(error instanceof Error ? error.message : "Kontrollera brevtexten.", "error");
+        return;
       }
-      const attachments = [];
-      for (const file of state.files)
-        attachments.push({
-          filename: file.name,
-          contentType: file.type || "application/octet-stream",
-          mode: "attach",
-          base64Data: await file64(file),
-        });
+      // Spärr mot dubbelklick; idempotensnyckeln täcker nya försök.
+      sendButton.disabled = true;
+      let attachments = [];
+      try {
+        attachments = await readAttachments();
+      } catch (error) {
+        sendButton.disabled = false;
+        notice(error instanceof Error ? error.message : "Bilagan kunde inte läsas.", "error");
+        return;
+      }
       const val = (id) => ($(id).value.trim() ? Number($(id).value) : null);
       try {
-        const data = await api("/api/send", {
-          method: "POST",
-          body: JSON.stringify({
+        const payload = {
             letterHtml,
             introText: introText || undefined,
             subject: subject || undefined,
@@ -270,17 +333,33 @@
             dailyLimit: val("#limit-now"),
             switchAfterDays: val("#switch-days"),
             nextDailyLimit: val("#limit-after"),
-          }),
+        };
+        const data = await api("/api/send", {
+          method: "POST",
+          body: JSON.stringify({ ...payload, idempotencyKey: await draftSendKey(payload) }),
         });
+        if (data.alreadyCreated && ["aborted", "cancelled"].includes(data.status)) {
+          sendButton.disabled = false;
+          reportStoppedSend(data);
+          return;
+        }
+        sessionStorage.removeItem("draft:sendKey");
         sessionStorage.removeItem("draft:subject");
         sessionStorage.removeItem("draft:body");
         intros.clearSelection();
         state.files = [];
         state.jobs = null;
-        notice(`Utskicket startades för ${num(data.totalRecipients)} mottagare.`, "success");
+        state.oneTimeRecipients?.clear();
+        notice(
+          data.alreadyCreated
+            ? "Utskicket var redan startat, så inget skickades en gång till."
+            : `Utskicket startades för ${num(data.totalRecipients)} mottagare.`,
+          "success",
+        );
         state.step = 1;
         go("jobs");
       } catch (error) {
+        sendButton.disabled = false;
         notice(error instanceof Error ? error.message : "Utskicket kunde inte startas.", "error");
       }
     };
