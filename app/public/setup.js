@@ -20,7 +20,10 @@
       credentials: "same-origin",
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Fel ${response.status}`);
+    if (!response.ok) {
+      if (data.code === "FRESH_AUTH_REQUIRED") show("#step-reauth", true);
+      throw new Error(data.error || `Fel ${response.status}`);
+    }
     return data;
   }
 
@@ -28,7 +31,7 @@
     $("#setup-intro").textContent = "Det finns ännu ingen administratör. Skapa den första.";
     $("#code-help").textContent = status.codeConfigured
       ? "Koden är värdet på SETUP_CODE. I Docker står den i loggen: docker compose logs"
-      : "Ingen kod är inställd. Lägg in hemligheten SETUP_CODE (minst 16 tecken) under Workerns Settings → Variables and Secrets och ladda om sidan.";
+      : "Koden saknas eller är kortare än 16 tecken. Hos Cloudflare: lägg in hemligheten SETUP_CODE under Workerns Settings → Variables and Secrets. I Docker: ta bort SETUP_CODE eller gör den längre och starta om. Ladda sedan om sidan.";
     show("#step-admin", true);
     show("#admin-form", status.codeConfigured);
   }
@@ -94,6 +97,19 @@
       await call("/api/setup/mail", Object.fromEntries(new FormData(event.currentTarget)));
       message("E-postinställningarna är sparade.", "success");
       await refresh();
+    } catch (error) {
+      message(error.message);
+    }
+  };
+
+  $("#reauth-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    try {
+      await call("/api/reauth", Object.fromEntries(new FormData(form)));
+      form.reset();
+      show("#step-reauth", false);
+      message("Bekräftat. Spara igen.", "success");
     } catch (error) {
       message(error.message);
     }

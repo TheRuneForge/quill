@@ -25,13 +25,14 @@ const CODE = "a-setup-code-only-the-owner-knows";
 const MAIL_KEY = toBase64(crypto.getRandomValues(new Uint8Array(32)));
 
 function fakeEnv(extra: Partial<Env> = {}) {
-  const state = { admin: false, inserts: 0, settings: new Map<string, string>(), attempts: 0 };
+  const state = { admin: false, users: false, inserts: 0, settings: new Map<string, string>(), attempts: 0 };
   const account = { id: "new-id", email: "boss@example.com", is_admin: 1, disabled: 0, security_version: 0 };
   const kv = new Map<string, string>();
   const statement = (sql: string) => {
     const bound = (...args: unknown[]) => ({
       first: async () => {
         if (sql.includes("is_admin = 1")) return state.admin ? { found: 1 } : null;
+        if (sql === "SELECT 1 AS found FROM accounts LIMIT 1") return state.users ? { found: 1 } : null;
         if (sql.startsWith("SELECT value FROM app_settings")) {
           const value = state.settings.get(args[0] as string);
           return value ? { value } : null;
@@ -175,4 +176,24 @@ test("Microsoft mail linking uses the same redirect address in both steps", asyn
   });
   await assert.rejects(exchangeMicrosoftMailCode("id", "secret", "code", "https://brev.example.com"));
   assert.equal(sent, expected);
+});
+
+test("an installation with users but no administrator keeps working", async () => {
+  const { env, state } = fakeEnv();
+  state.users = true;
+  assert.equal(await setupPending(env), false);
+});
+
+test("saved values can be removed, and a site key alone complements an environment secret", async () => {
+  const { env } = fakeEnv({ TURNSTILE_SECRET: "off" });
+  const cookie = session(await call(env, "/api/setup/admin", admin));
+  const save = (body: unknown) => call(env, "/api/setup/settings", body, cookie);
+  await save({ turnstileSiteKey: "k", turnstileSecret: "s" });
+  await save({ clearTurnstile: "1" });
+  assert.equal((await storedEnvOverrides(env)).TURNSTILE_SECRET, undefined);
+  resetSetupCaches();
+  const other = fakeEnv({ TURNSTILE_SECRET: "env-secret" }).env;
+  const otherCookie = session(await call(other, "/api/setup/admin", admin));
+  await call(other, "/api/setup/settings", { turnstileSiteKey: "site" }, otherCookie);
+  assert.equal((await storedEnvOverrides(other)).TURNSTILE_SITE_KEY, "site");
 });

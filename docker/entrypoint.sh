@@ -43,9 +43,10 @@ export MAIL_CRED_KEY
 
 # Koden som guiden kräver för den första administratören. Den skrivs till loggen,
 # som bara den som driver containern kan läsa.
+generated_code=""
 if [ -z "${SETUP_CODE:-}" ]; then
   SETUP_CODE=$(key setup-code)
-  echo "Installationskod (gäller tills den första administratören finns): ${SETUP_CODE}"
+  generated_code=$SETUP_CODE
 fi
 export SETUP_CODE
 
@@ -138,6 +139,13 @@ export CLOUDFLARE_CF_FETCH_ENABLED=false
 
 cd "$site"
 "$site/node_modules/.bin/wrangler" d1 migrations apply DB --local --persist-to /data
+
+# Koden skrivs bara ut så länge den behövs, så att den inte ligger kvar i nya loggar.
+if [ -n "$generated_code" ] && "$site/node_modules/.bin/wrangler" d1 execute DB --local --persist-to /data --json \
+  --command "SELECT COUNT(*) AS n FROM accounts WHERE is_admin = 1 AND deletion_requested_at IS NULL" |
+  grep -q '"n": 0'; then
+  echo "Installationskod (gäller tills den första administratören finns): ${generated_code}"
+fi
 
 node docker/scheduler.mjs &
 scheduler_pid=$!

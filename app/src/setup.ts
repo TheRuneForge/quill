@@ -87,10 +87,14 @@ export async function hasAdminAccount(env: Env): Promise<boolean> {
   return adminCache.value;
 }
 
-/** True until the first administrator exists. */
+/**
+ * True for a new installation: no administrator and no accounts at all. An
+ * installation that already has users keeps working without one.
+ */
 export async function setupPending(env: Env): Promise<boolean> {
   try {
-    return !(await hasAdminAccount(env));
+    if (await hasAdminAccount(env)) return false;
+    return !(await env.DB.prepare("SELECT 1 AS found FROM accounts LIMIT 1").first());
   } catch {
     return false; // Migrations not applied yet: do not trap visitors on the wizard.
   }
@@ -155,9 +159,11 @@ function appOverrides(env: Env, app: StoredApp, overrides: Overrides): void {
   fill(env, overrides, "OAUTH_GOOGLE_CLIENT_SECRET", app.googleClientSecret);
   fill(env, overrides, "OAUTH_MICROSOFT_CLIENT_ID", app.microsoftClientId);
   fill(env, overrides, "OAUTH_MICROSOFT_CLIENT_SECRET", app.microsoftClientSecret);
-  if (turnstileFromEnv(env) || !app.turnstileSiteKey || !app.turnstileSecret) return;
-  overrides.TURNSTILE_SITE_KEY = app.turnstileSiteKey;
-  overrides.TURNSTILE_SECRET = app.turnstileSecret;
+  if (turnstileFromEnv(env)) fill(env, overrides, "TURNSTILE_SITE_KEY", app.turnstileSiteKey);
+  else if (app.turnstileSiteKey && app.turnstileSecret) {
+    overrides.TURNSTILE_SITE_KEY = app.turnstileSiteKey;
+    overrides.TURNSTILE_SECRET = app.turnstileSecret;
+  } else return;
   const host = env.TURNSTILE_HOSTNAMES || env.PUBLIC_HOST || app.publicHost;
   if (host) overrides.TURNSTILE_HOSTNAMES = host.replace(/:\d+$/, "");
 }
@@ -270,7 +276,13 @@ const APP_FIELDS = [
   "microsoftClientSecret",
 ] as const;
 
-/** Empty fields keep what is already saved. */
+const CLEARABLE = {
+  clearTurnstile: ["turnstileSiteKey", "turnstileSecret"],
+  clearGoogle: ["googleClientId", "googleClientSecret"],
+  clearMicrosoft: ["microsoftClientId", "microsoftClientSecret"],
+} as const;
+
+/** Empty fields keep what is already saved; a clear box removes a whole group. */
 async function saveApp(env: Env, input: Record<string, unknown>): Promise<void> {
   if (!env.MAIL_CRED_KEY) throw new Error("MAIL_CRED_KEY saknas, så inget kan sparas krypterat än");
   const app: StoredApp = (await readApp(env)) ?? {};
@@ -278,6 +290,9 @@ async function saveApp(env: Env, input: Record<string, unknown>): Promise<void> 
   if (host) {
     if (!HOSTNAME.test(host)) throw new Error("Ange bara värdnamnet, till exempel brev.example.com");
     app.publicHost = host;
+  }
+  for (const [flag, fields] of Object.entries(CLEARABLE)) {
+    if (input[flag]) for (const field of fields) delete app[field];
   }
   for (const field of APP_FIELDS) {
     const value = String(input[field] ?? "").trim();
@@ -305,7 +320,9 @@ async function status(env: Env, url: URL) {
     mailKeyPresent: Boolean(env.MAIL_CRED_KEY),
     mail,
     publicHost: env.PUBLIC_HOST || app.publicHost || "",
-    turnstile: Boolean(turnstileFromEnv(env) || (app.turnstileSiteKey && app.turnstileSecret)),
+    turnstile: turnstileFromEnv(env)
+      ? Boolean(env.TURNSTILE_SITE_KEY || app.turnstileSiteKey)
+      : Boolean(app.turnstileSiteKey && app.turnstileSecret),
     google: Boolean(env.OAUTH_GOOGLE_CLIENT_ID || app.googleClientId),
     microsoft: Boolean(env.OAUTH_MICROSOFT_CLIENT_ID || app.microsoftClientId),
     fromEnv: {
@@ -322,7 +339,8 @@ async function firstAdmin(req: Request, env: Env, url: URL, input: Record<string
   await requireSetupCode(req, env, input.code);
   const email = await createAdmin(env, input);
   // Spara adressen man når appen på, så att länkar i mejl fungerar utan inställningar.
-  if (!env.PUBLIC_HOST && env.MAIL_CRED_KEY) await saveApp(env, { publicHost: url.host });
+  // Kontot finns redan här, så ett ogiltigt värdnamn får inte stoppa inloggningen.
+  if (!env.PUBLIC_HOST && env.MAIL_CRED_KEY) await saveApp(env, { publicHost: url.host }).catch(() => {});
   // Sign the new administrator in, so the next step can use the same visit.
   const account = await getAccountByEmail(env.DB, email);
   const token = randomId() + randomId();
