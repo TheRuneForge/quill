@@ -322,7 +322,7 @@ export async function deleteMailCredential(
       `UPDATE send_jobs SET status = 'cancelled', finished_at = ? WHERE account_id = ? AND mail_credential_id = ? AND status IN ('pending', 'sending')`,
     ).bind(now, accountId, credentialId),
     env.DB.prepare(
-      `UPDATE send_job_recipients SET status = 'cancelled', queued_at = NULL, finished_at = ? WHERE send_job_id IN (SELECT id FROM send_jobs WHERE account_id = ? AND mail_credential_id = ?) AND status IN ('pending', 'queued')`,
+      `UPDATE send_job_recipients SET status = 'cancelled', finished_at = ? WHERE send_job_id IN (SELECT id FROM send_jobs WHERE account_id = ? AND mail_credential_id = ?) AND status IN ('pending', 'queued')`,
     ).bind(now, accountId, credentialId),
     env.DB.prepare(
       `UPDATE mail_credentials SET encrypted_password = '', oauth_access_token = NULL, oauth_refresh_token = NULL, oauth_token_expires_at = NULL, revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL`,

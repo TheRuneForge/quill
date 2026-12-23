@@ -651,11 +651,13 @@ export async function findSendJobByIdempotencyKey(
   reachedCount: number;
 } | null> {
   // Räknarna på jobbet uppdateras först efter en hel omgång, så mottagarraderna
-  // räknas också: alla som inte väntar eller avbröts kan ha fått brevet.
+  // räknas också. En avbruten rad som hann läggas i kö (queued_at finns kvar) kan
+  // redan vara på väg och räknas därför som nådd.
   const row = await env.DB.prepare(
     `SELECT id, total_recipients, status, sent_count,
             (SELECT COUNT(*) FROM send_job_recipients r
-              WHERE r.send_job_id = send_jobs.id AND r.status NOT IN ('pending', 'cancelled')) AS reached
+              WHERE r.send_job_id = send_jobs.id AND r.status != 'pending'
+                AND (r.status != 'cancelled' OR r.queued_at IS NOT NULL)) AS reached
        FROM send_jobs WHERE account_id = ? AND idempotency_key = ?`,
   )
     .bind(accountId, key)
@@ -749,7 +751,7 @@ async function handleSendJobAction(
         "UPDATE send_jobs SET status = 'cancelled', finished_at = ? WHERE id = ? AND account_id = ?",
       ).bind(now, sendJobId, accountId),
       env.DB.prepare(
-        "UPDATE send_job_recipients SET status = 'cancelled', finished_at = ?, queued_at = NULL WHERE send_job_id = ? AND status IN ('pending', 'queued')",
+        "UPDATE send_job_recipients SET status = 'cancelled', finished_at = ? WHERE send_job_id = ? AND status IN ('pending', 'queued')",
       ).bind(now, sendJobId),
     ]);
     return { ok: true, status: "cancelled" };
