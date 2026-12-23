@@ -6,9 +6,14 @@ import test from "node:test";
 // spärrar mot att ett brev skickas två gånger.
 test("the live send button cannot mail the recipients twice", () => {
   const source = readFileSync(new URL("../public/letter-editor.js", import.meta.url), "utf8");
-  assert.match(source, /const idempotencyKey = crypto\.randomUUID\(\);/);
+  assert.match(source, /idempotencyKey: await draftSendKey\(payload\)/);
   assert.match(source, /if \(sendButton\.disabled\) return;/);
   assert.match(source, /sendButton\.disabled = true;/);
-  assert.match(source, /idempotencyKey,\n/);
+  assert.match(source, /if \(stored\?\.digest === digest\) return stored\.key;/);
   assert.match(source, /state\.oneTimeRecipients\?\.clear\(\);/);
+});
+
+test("a pending second factor is shown after an external sign-in", () => {
+  const boot = readFileSync(new URL("../public/app-admin.js", import.meta.url), "utf8");
+  assert.match(boot, /api\("\/api\/oauth-totp"\)[\s\S]{0,120}renderAuth\(\);\s*askOAuthTotp\(\);/);
 });

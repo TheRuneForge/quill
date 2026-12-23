@@ -24,9 +24,10 @@ if [ -f "${import}" ]; then
   bom=$(printf '\357\273\277')
   if ! awk -v bom="${bom}" 'NR == 1 && index($0, bom) == 1 { $0 = substr($0, length(bom) + 1) }
       { sub(/\r$/, "") }
-      !/^([A-Z][A-Z0-9_]*=|#|[[:space:]]*$)/ { bad = 1 }
-      END { exit bad }' "${import}"; then
-    echo "${import} has lines that are not NAME=value or # comments (save it as UTF-8). Nothing was imported." >&2
+      !/^([A-Z][A-Z0-9_]*=|[[:space:]]*(#|$))/ { printf "%s%d", (bad++ ? ", " : ""), NR }
+      END { exit bad ? 1 : 0 }' "${import}" >/tmp/import-bad-lines; then
+    bad=$(cat /tmp/import-bad-lines)
+    echo "${import}: line ${bad} is not NAME=value or a # comment (save it as UTF-8). Nothing was imported." >&2
     exit 1
   fi
   merged=$(mktemp)

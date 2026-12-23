@@ -431,10 +431,15 @@ test("an external sign-in still requires the TOTP code", async (t) => {
     f.context,
   );
   assert.equal(callback.status, 302);
-  assert.match(callback.headers.get("Location") ?? "", /\?oauth=totp$/);
   assert.equal([...f.values.keys()].filter((key) => key.startsWith("session:")).length, 0);
   const pending = callback.headers.get("Set-Cookie")?.match(/oauth_totp=([^;]+)/)?.[1];
   assert.ok(pending);
+  const status = await app.fetch(
+    new Request("https://example.com/api/oauth-totp", { headers: { Cookie: `oauth_totp=${pending}` } }),
+    f.env,
+    f.context,
+  );
+  assert.deepEqual(await status.json(), { pending: true });
   const submit = (code: string) =>
     app.fetch(
       new Request("https://example.com/api/oauth-totp", {

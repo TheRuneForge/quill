@@ -16,6 +16,7 @@ import {
   sessionRemainingSeconds,
   setAccountDisabled,
   startOAuthTotp,
+  hasPendingOAuthTotp,
   completeOAuthTotp,
   OAUTH_TOTP_TTL_SECONDS,
   deleteOwnAccount,
@@ -803,7 +804,7 @@ async function handleRequest(
       const { accountId } = await handleOAuthCallback(provider, env, code);
       const pending = await startOAuthTotp(env, accountId);
       if (pending) {
-        const headers = new Headers({ Location: "https://__PUBLIC_HOST__/?oauth=totp" });
+        const headers = new Headers({ Location: "https://__PUBLIC_HOST__/" });
         headers.append("Set-Cookie", oauthTotpCookie(pending, OAUTH_TOTP_TTL_SECONDS));
         headers.append(
           "Set-Cookie",
@@ -909,6 +910,8 @@ async function handleRequest(
     }
   }
 
+  if (url.pathname === "/api/oauth-totp" && req.method === "GET")
+    return json({ pending: await hasPendingOAuthTotp(env, getCookie(req, "oauth_totp")) });
   if (url.pathname === "/api/oauth-totp" && req.method === "POST") {
     try {
       const { totpCode } = await req.json<{ totpCode: string }>();

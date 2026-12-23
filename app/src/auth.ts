@@ -364,6 +364,10 @@ export async function startOAuthTotp(env: Env, accountId: string): Promise<strin
   return pending;
 }
 
+export async function hasPendingOAuthTotp(env: Env, pending: string | null): Promise<boolean> {
+  return Boolean(pending && (await env.SESSIONS.get(`${OAUTH_TOTP_PREFIX}${pending}`)));
+}
+
 export async function completeOAuthTotp(
   env: Env,
   pending: string | null,

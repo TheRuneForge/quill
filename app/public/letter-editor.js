@@ -213,6 +213,20 @@
     };
   };
 
+  // Samma brev till samma mottagare får samma nyckel tills utskicket har lyckats,
+  // även efter ”Tillbaka” eller omladdning. Ett ändrat utkast får en ny nyckel.
+  async function draftSendKey(payload) {
+    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    const stored = JSON.parse(sessionStorage.getItem("draft:sendKey") || "null");
+    if (stored?.digest === digest) return stored.key;
+    const key = crypto.randomUUID();
+    sessionStorage.setItem("draft:sendKey", JSON.stringify({ digest, key }));
+    return key;
+  }
+
   renderReview = async function () {
     const el = $("#send-step"),
       t = tools(),
@@ -232,9 +246,6 @@
     }
     el.innerHTML = `<div class="stack"><h2>Granska och skicka</h2>${contentError ? `<div class="notice notice--error">${esc(contentError)}</div>` : ""}<div class="kpis"><div class="kpi"><strong id="review-count">…</strong><span>Mottagare</span></div><div class="kpi"><strong>${state.credentials?.length || 0}</strong><span>Mailkonton</span></div><div class="kpi"><strong>${state.files.length}</strong><span>Bilagor</span></div></div><div class="field"><label>Skicka från</label><select class="input" id="credential"><option value="">Välj mailkonto…</option>${(state.credentials || []).map((c) => `<option value="${esc(c.id)}">${esc(c.from_address)} · ${esc(c.provider)}</option>`).join("")}</select></div><div class="card"><div class="card__title">${esc(subject || "(utan ämne)")}</div><div class="muted letter-preview-text rich-text-preview">${previewHtml}</div></div><details class="details"><summary>Avancerad utskickstakt</summary><div class="grid grid--3"><div class="field"><label>Högst per dag nu</label><input class="input" id="limit-now" type="number" min="1"></div><div class="field"><label>Växla efter dagar</label><input class="input" id="switch-days" type="number" min="1"></div><div class="field"><label>Högst per dag därefter</label><input class="input" id="limit-after" type="number" min="1"></div></div></details><div class="row"><button class="button button--secondary" id="back-compose">Tillbaka</button><button class="button button--primary" id="send-now" ${contentError ? "disabled" : ""}>Starta utskick</button></div></div>`;
     recipientCount();
-    // En nyckel per granskning: ett nytt försök efter ett uteblivet svar ger det
-    // redan skapade utskicket i stället för att mejla alla igen.
-    const idempotencyKey = crypto.randomUUID();
     $("#back-compose").onclick = () => {
       state.step = 2;
       location.hash = "send/2";
@@ -270,21 +281,22 @@
       }
       const val = (id) => ($(id).value.trim() ? Number($(id).value) : null);
       try {
-        const data = await api("/api/send", {
-          method: "POST",
-          body: JSON.stringify({
+        const payload = {
             letterHtml,
             introText: introText || undefined,
             subject: subject || undefined,
             mailCredentialId: credential,
-            idempotencyKey,
             ...filterPayload(),
             attachments,
             dailyLimit: val("#limit-now"),
             switchAfterDays: val("#switch-days"),
             nextDailyLimit: val("#limit-after"),
-          }),
+        };
+        const data = await api("/api/send", {
+          method: "POST",
+          body: JSON.stringify({ ...payload, idempotencyKey: await draftSendKey(payload) }),
         });
+        sessionStorage.removeItem("draft:sendKey");
         sessionStorage.removeItem("draft:subject");
         sessionStorage.removeItem("draft:body");
         intros.clearSelection();

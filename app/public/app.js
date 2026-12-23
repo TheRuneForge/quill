@@ -547,13 +547,12 @@ function renderAuth() {
   $("#login-form").onsubmit = loginSubmit;
   $("#signup-form").onsubmit = signupSubmit;
   $("#forgot-btn").onclick = forgotPassword;
-  if (new URLSearchParams(location.search).get("oauth") === "totp") askOAuthTotp();
 }
 // Efter Google eller Microsoft krävs fortfarande 2FA-koden.
 function askOAuthTotp() {
   showModal(
     "Ange 2FA-kod",
-    `<form id="oauth-totp-form" class="stack"><p class="muted">Ange koden från din autentiseringsapp för att slutföra inloggningen.</p><div class="field"><label for="oauth-totp">2FA-kod</label><input class="input" id="oauth-totp" name="totpCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></div><button class="button button--primary" type="submit">Logga in</button></form>`,
+    `<form id="oauth-totp-form" class="stack"><p class="muted">Ange koden från din autentiseringsapp för att slutföra inloggningen.</p><div class="field"><label for="oauth-totp">2FA-kod</label><input class="input" id="oauth-totp" name="totpCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></div><div id="oauth-totp-error"></div><button class="button button--primary" type="submit">Logga in</button></form>`,
   );
   $("#oauth-totp-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -564,7 +563,7 @@ function askOAuthTotp() {
       });
       location.replace("/");
     } catch (err) {
-      notice(err.message, "error");
+      $("#oauth-totp-error").innerHTML = `<div class="notice notice--error">${esc(err.message)}</div>`;
     }
   };
 }

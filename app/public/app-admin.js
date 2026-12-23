@@ -67,25 +67,35 @@ async function adminAccounts(force = false) {
     d.className = "admin-row";
     d.dataset.search = `${a.email} ${a.id}`.toLowerCase();
     d.innerHTML = `<div class="row row--between"><div><div class="card__title">${esc(a.email)}</div><div class="card__meta">${esc(a.id)} · ${a.is_admin ? "Admin · " : ""}${a.disabled ? "Inaktiverat" : "Aktivt"}</div></div><div class="row"><button class="button button--secondary reset">Återställ lösenord</button><button class="button button--secondary toggle">${a.disabled ? "Aktivera" : "Inaktivera"}</button>${a.email !== state.me.email ? '<button class="button button--danger remove">Radera</button>' : ""}</div></div>`;
-    $(".reset", d).onclick = async () => {
-      await api(`/api/admin/accounts/${a.id}/reset-password`, { method: "POST" });
-      notice("Återställningslänk skickad.", "success");
+    const attempt = async (action) => {
+      try {
+        await action();
+      } catch (err) {
+        notice(err.message, "error");
+      }
     };
-    $(".toggle", d).onclick = async () => {
-      await api(`/api/admin/accounts/${a.id}/toggle-disabled`, {
-        method: "POST",
-        body: JSON.stringify({ disabled: !a.disabled }),
+    $(".reset", d).onclick = () =>
+      attempt(async () => {
+        await api(`/api/admin/accounts/${a.id}/reset-password`, { method: "POST" });
+        notice("Återställningslänk skickad.", "success");
       });
-      adminCache.delete("accounts");
-      adminAccounts(true);
-    };
-    if ($(".remove", d))
-      $(".remove", d).onclick = async () => {
-        if (!confirm(`Radera ${a.email}?`)) return;
-        await api(`/api/admin/accounts/${a.id}`, { method: "DELETE" });
+    $(".toggle", d).onclick = () =>
+      attempt(async () => {
+        await api(`/api/admin/accounts/${a.id}/toggle-disabled`, {
+          method: "POST",
+          body: JSON.stringify({ disabled: !a.disabled }),
+        });
         adminCache.delete("accounts");
         adminAccounts(true);
-      };
+      });
+    if ($(".remove", d))
+      $(".remove", d).onclick = () =>
+        attempt(async () => {
+          if (!confirm(`Radera ${a.email}?`)) return;
+          await api(`/api/admin/accounts/${a.id}`, { method: "DELETE" });
+          adminCache.delete("accounts");
+          adminAccounts(true);
+        });
     host.append(d);
   }
   if (!rows.length) host.innerHTML = '<div class="empty">Inga konton.</div>';
@@ -205,7 +215,12 @@ async function boot() {
       sessionStorage.removeItem("pending:areaTypes");
       sessionStorage.setItem("pending:route", protectedRoute);
     }
-    renderPublicHome($("#root"));
+    // Efter Google eller Microsoft kan inloggningen vänta på 2FA-koden.
+    const oauthTotp = await api("/api/oauth-totp").catch(() => null);
+    if (oauthTotp?.pending) {
+      renderAuth();
+      askOAuthTotp();
+    } else renderPublicHome($("#root"));
     return;
   }
   const resumeSend = sessionStorage.getItem("pending:startSend") === "1",
