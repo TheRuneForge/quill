@@ -192,6 +192,15 @@ def home_page(web: Web, area: str, hosts: list[str], strict: bool) -> tuple[str,
     return None
 
 
+def is_register_host(host: str) -> bool:
+    return "troman" in host or "netpublicator" in host or host.startswith("fortroend")
+
+
+def is_own_topic(link: str, text: str, own: str) -> bool:
+    host = urlsplit(link).netloc.lower()
+    return (host == own or host.endswith(f".{own}")) and bool(TOPIC_RE.search(f"{link} {text}"))
+
+
 def crawl(web: Web, area: str, organ: str, home: tuple[str, str], strict: bool) -> dict | None:
     """Följ länkar om politik på områdets egen webbplats."""
     own = urlsplit(home[0]).netloc.removeprefix("www.")
@@ -203,14 +212,14 @@ def crawl(web: Web, area: str, organ: str, home: tuple[str, str], strict: bool) 
         fallback = fallback or mailto_page(area, url, page)
         wanted = []
         for link, text in links(url, page):
-            host = urlsplit(link).netloc.lower()
-            external = "troman" in host or "netpublicator" in host or host.startswith("fortroend")
-            if external and link not in tried and len(tried) < 8:
+            if is_register_host(urlsplit(link).netloc.lower()):
+                if link in tried or len(tried) >= 8:
+                    continue
                 tried.add(link)
                 found = classify(web, area, organ, link, strict)
                 if found:
                     return found
-            elif (host == own or host.endswith(f".{own}")) and link not in seen and TOPIC_RE.search(f"{link} {text}"):
+            elif link not in seen and is_own_topic(link, text, own):
                 seen.add(link)
                 wanted.append(link)
         # Sidor om fullmäktige och förtroendevalda först.
