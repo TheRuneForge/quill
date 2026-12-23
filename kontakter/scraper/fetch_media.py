@@ -32,6 +32,10 @@ import requests
 
 import sources
 from d1 import D1Client
+from mirror import remove_departed
+
+# Redaktioner vars sidor inte gick att läsa; deras kontakter raderas inte.
+FAILED: set[str] = set()
 
 UA = {"User-Agent": os.environ.get("SCRAPER_USER_AGENT", "quill-contact-refresh/1.0")}
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -85,6 +89,7 @@ def scrape_staff_page(url: str, organisation: str, role: str, domain: str) -> li
         text = visible_text(fetch_html(url))
     except Exception as exc:
         print(f"VARNING: kunde inte läsa {url}: {exc}", file=sys.stderr)
+        FAILED.add(organisation)
         return []
     lines = [re.sub(r"\s+", " ", x).strip() for x in text.splitlines() if x.strip()]
     rows: list[Contact] = []
@@ -117,6 +122,7 @@ def scrape_public_emails(
         text = visible_text(fetch_html(url))
     except Exception as exc:
         print(f"VARNING: kunde inte läsa {url}: {exc}", file=sys.stderr)
+        FAILED.add(organisation)
         return []
     rows = []
     for email in sorted({m.group(0).lower() for m in EMAIL_RE.finditer(text)}):
@@ -133,6 +139,7 @@ def scrape_recent_section_authors(section_url: str, organisation: str, role: str
         page = fetch_html(section_url)
     except Exception as exc:
         print(f"VARNING: kunde inte läsa sektion {section_url}: {exc}", file=sys.stderr)
+        FAILED.add(organisation)
         return []
     host = urlparse(section_url).netloc
     links: list[str] = []
@@ -151,6 +158,7 @@ def scrape_recent_section_authors(section_url: str, organisation: str, role: str
         try:
             raw = fetch_html(url)
         except Exception:
+            FAILED.add(organisation)
             continue
         for email in sorted({m.group(0).lower() for m in EMAIL_RE.finditer(visible_text(raw))}):
             if email.endswith("@" + domain) and is_editorial_email(email):
@@ -206,6 +214,11 @@ def main() -> None:
             print(f"FEL {c.name} <{c.email}>: {exc}", file=sys.stderr)
             fail += 1
     print(f"Synkat media till D1: {ok} ok, {fail} fel")
+    if not fail:
+        for org in sorted({c.organisation for c in rows} - FAILED):
+            fail += not remove_departed(client, "media", org, [c.email for c in rows if c.organisation == org])
+    if fail or FAILED:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

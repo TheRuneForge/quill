@@ -26,6 +26,7 @@ Miljövariabler som krävs (läses ur processmiljön, se d1.py):
 
 import os
 import random
+import re
 import smtplib
 import socket
 import string
@@ -71,7 +72,7 @@ def _connect(mx_hosts: list[tuple[int, str]]) -> smtplib.SMTP | None:
     return None
 
 
-def _classify(code: int, is_catchall: bool) -> str:
+def _classify(code: int, is_catchall: bool, message: bytes = b"") -> str:
     """Översätter en RCPT TO-svarskod till en status.
 
     2xx = accepterad (giltig, eller osäker om domänen är catch-all).
@@ -82,7 +83,10 @@ def _classify(code: int, is_catchall: bool) -> str:
     if 250 <= code < 260:
         return "catchall_unverified" if is_catchall else "valid"
     if 500 <= code < 600:
-        return "dead"
+        # 5.7.x och liknande betyder att servern inte släpper in avsändaren,
+        # inte att adressen saknas.
+        missing = code in (550, 551, 553) and not re.search(rb"\b5\.7\.\d|spam|block|denied|policy|reputation", message, re.I)
+        return "dead" if missing or re.search(rb"\b5\.1\.\d", message) else "rejected"
     if 400 <= code < 500:
         return "temporary"
     return f"unknown_code_{code}"
@@ -119,9 +123,9 @@ def probe_domain(domain: str, emails: list[str]) -> dict[str, str]:
         for e in emails:
             try:
                 smtp.mail(PROBE_FROM)
-                code, _ = smtp.rcpt(e)
+                code, message = smtp.rcpt(e)
                 smtp.rset()
-                results[e] = _classify(code, is_catchall)
+                results[e] = _classify(code, is_catchall, message)
             except smtplib.SMTPServerDisconnected:
                 # Många MX-servrar rate-limitar antalet RCPT per anslutning och
                 # stänger den. Återanslut EN gång och testa om denna adress, så
@@ -132,9 +136,9 @@ def probe_domain(domain: str, emails: list[str]) -> dict[str, str]:
                     break
                 try:
                     smtp.mail(PROBE_FROM)
-                    code, _ = smtp.rcpt(e)
+                    code, message = smtp.rcpt(e)
                     smtp.rset()
-                    results[e] = _classify(code, is_catchall)
+                    results[e] = _classify(code, is_catchall, message)
                 except smtplib.SMTPException as err:
                     results[e] = f"error_{type(err).__name__}"
             except smtplib.SMTPException as err:
@@ -182,7 +186,8 @@ def main():
             status = status_by_email.get(email, "unknown")
             counts[status] += 1
             client.run(
-                "UPDATE public_contacts SET verification_status = ?, last_verified_at = ? WHERE id = ?",
+                "UPDATE public_contacts SET verification_status = ?, last_verified_at = ? WHERE id = ? "
+                "AND COALESCE(verification_status, '') <> 'dead_via_send'",
                 [status, now_ms, contact_id],
             )
 

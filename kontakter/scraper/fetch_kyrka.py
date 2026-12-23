@@ -34,6 +34,7 @@ import requests
 
 import sources
 from d1 import D1Client
+from mirror import remove_departed
 
 
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w.-]+\.\w{2,}")
@@ -109,13 +110,18 @@ def main() -> None:
     seen: set[tuple[str, str]] = set()
 
     config = sources.load("kyrka")
+    failed: set[str] = set()
     for page in config["pages"]:
         area = page["area"]
         try:
             rows = extract(page_lines(config["base_url"], page["path"]), area)
         except Exception as exc:  # en trasig stiftsida ska inte fälla resten
             print(f"FEL {area}: {exc}", file=sys.stderr)
+            failed.add(area)
             continue
+        if not rows:  # en ändrad sidstruktur ser ut så här
+            print(f"FEL {area}: inga förtroendevalda hittades på {page['path']}", file=sys.stderr)
+            failed.add(area)
         fresh = [(n, e, area, p, r) for n, e, p, r in rows if (e.lower(), area) not in seen]
         seen.update((e.lower(), area) for _, e, _, _ in rows)
         print(f"{area}: {len(fresh)} personer")
@@ -138,6 +144,11 @@ def main() -> None:
             print(f"FEL {name} <{email}>: {exc}", file=sys.stderr)
             fail += 1
     print(f"Synkat till D1: {ok} ok, {fail} fel")
+    if not fail:
+        for area in sorted({r[2] for r in all_rows} - failed):
+            fail += not remove_departed(client, "kyrka", area, [r[1] for r in all_rows if r[2] == area])
+    if fail or failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

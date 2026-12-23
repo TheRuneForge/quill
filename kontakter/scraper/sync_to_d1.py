@@ -9,6 +9,7 @@ sparas inte i public_contacts; nämnd/organ hanteras separat.
 
 import csv
 from pathlib import Path
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -16,11 +17,16 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 
 from d1 import D1Client
+from mirror import remove_departed
 from quill_common import normalize_party
 
 RESULTAT_DIR = Path(__file__).resolve().parent.parent / "resultat"
 RESULTAT_CSV = RESULTAT_DIR / "Alla_kommuner_och_regioner.csv"
 MAX_WORKERS = 10
+
+# Uppdrag som inte är politiska mottagare. De sorteras bort här, eftersom rollen
+# inte sparas och därför inte kan användas för att rensa i efterhand.
+IRRELEVANT_ROLE = re.compile(r"revisor|nämndem[aä]n|vigselförrätt|partnerskapsförrätt|^god man$|^gode män", re.IGNORECASE)
 
 UPSERT_SQL = (
     "INSERT INTO public_contacts (id, name, email, area_name, area_type, party, role, last_scraped_at) "
@@ -54,7 +60,7 @@ def parse_csv(path: str):
     with open(path, newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
             email = (r.get("email") or "").strip()
-            if not email:
+            if not email or IRRELEVANT_ROLE.search((r.get("role") or "").strip()):
                 continue
             area = (r.get("area_name") or "").strip()
             rows.append(((r.get("name") or "").strip(), email.lower(), area, area_type_for(area), normalize_party(r.get("party"))))
@@ -101,6 +107,14 @@ def sync(rows) -> tuple[int, int]:
     return ok_count, fail_count
 
 
+def mirror(client: D1Client, rows) -> int:
+    """Ta bort dem som lämnat de områden som finns i resultatfilen. Returnerar antal stoppade."""
+    areas: dict[tuple[str, str], set[str]] = {}
+    for _name, email, area_name, area_type, _party in rows:
+        areas.setdefault((area_type, area_name), set()).add(email)
+    return sum(not remove_departed(client, kind, name, emails) for (kind, name), emails in areas.items())
+
+
 def main():
     rows = load_rows()
     if not rows:
@@ -108,6 +122,8 @@ def main():
     print(f"Hittade {len(rows)} mottagarrader. Synkar till D1...")
     ok_count, fail_count = sync(rows)
     print(f"Klart. {ok_count} synkade, {fail_count} misslyckades.")
+    if not fail_count:
+        fail_count = mirror(D1Client(), rows)
     if fail_count:
         sys.exit(1)
 

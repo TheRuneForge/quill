@@ -20,6 +20,7 @@ import time
 import requests
 
 from d1 import D1Client
+from mirror import remove_departed
 
 DEPARTMENT_NAMES = {
     "arbetsmarknadsdepartementet": "Arbetsmarknadsdepartementet",
@@ -65,6 +66,13 @@ def main():
         except (requests.RequestException, RuntimeError) as err:
             fail += 1
             print(f"FEL: {name} <{email}>: {err}")
+
+    if not fail:
+        areas: dict[str, list[str]] = {}
+        for email in emails:
+            prefix = email.split(".registrator@")[0]
+            areas.setdefault(DEPARTMENT_NAMES.get(prefix, prefix.capitalize()), []).append(email)
+        fail += sum(not remove_departed(client, "regering", name, listed) for name, listed in areas.items())
 
     print(f"Klart. {ok} synkade, {fail} misslyckades.")
     if fail > 0:

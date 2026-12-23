@@ -26,6 +26,7 @@ import time
 import requests
 
 from d1 import D1Client
+from mirror import remove_departed
 
 EP_API_BASE = "https://data.europarl.europa.eu/api/v2"
 SWEDISH_EU_AREA = "Europaparlamentet (Sverige)"
@@ -34,7 +35,7 @@ UPSERT_SQL = (
     "INSERT INTO public_contacts (id, name, email, area_name, area_type, party, role, last_scraped_at) "
     "VALUES (lower(hex(randomblob(11))), ?, ?, ?, 'eu', ?, ?, ?) "
     "ON CONFLICT(email, area_name) DO UPDATE SET name = excluded.name, party = excluded.party, role = excluded.role, "
-    "last_scraped_at = excluded.last_scraped_at, verification_status = NULL"
+    "last_scraped_at = excluded.last_scraped_at, verification_status = 'unknown'"
 )
 
 ROLE_TRANSLATION = {"Chair": "Ordförande", "Vice-Chair": "Vice ordförande", "Member": "Ledamot", "Substitute": "Suppleant"}
@@ -99,6 +100,7 @@ def main():
 
     now_ms = int(time.time() * 1000)
     ok = fail = skipped = 0
+    emails: list[str] = []
     for i, m in enumerate(meps, 1):
         mep_id = m["id"].rstrip("/").split("/")[-1]
         name = f"{m['givenName']} {m['familyName']}"
@@ -115,6 +117,7 @@ def main():
             skipped += 1
             continue
 
+        emails.append(email)
         if sync_one(client, name, email, party, role, now_ms):
             ok += 1
         else:
@@ -125,6 +128,9 @@ def main():
         time.sleep(0.3)
 
     print(f"Klart. {ok} synkade, {fail} misslyckades, {skipped} utan email.", flush=True)
+    # En ledamot vars adress inte gick att läsa får inte raderas.
+    if not fail and not skipped and not remove_departed(client, "eu", SWEDISH_EU_AREA, emails):
+        fail += 1
     if fail > 0:
         sys.exit(1)
 

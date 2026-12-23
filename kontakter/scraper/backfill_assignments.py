@@ -38,7 +38,7 @@ import sources
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 D1_NAME = os.environ.get("D1_DATABASE_NAME", "quill")
-CACHE_PATH = Path("/tmp/quill-assignments-backfill.json")
+CACHE_PATH = REPO_ROOT / "kontakter" / "resultat" / "assignments-backfill.json"
 BATCH_PEOPLE = 200
 
 # Dessa namn beskriver inte en avgränsad huvudnämnd som är rimlig att rikta ett
@@ -223,19 +223,21 @@ def sql_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def save_cache(changes: dict[str, tuple[str, set[str]]], now_ms: int) -> None:
+def save_cache(changes: dict[str, tuple[str, set[str]]], now_ms: int, complete: list[str]) -> None:
     payload = {
         "created_at_ms": now_ms,
+        "complete_areas": complete,
         "changes": {
             pid: {"area_name": area, "bodies": sorted(person_bodies, key=str.casefold)}
             for pid, (area, person_bodies) in changes.items()
         },
     }
+    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     CACHE_PATH.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     print(f"Skrapresultatet cachelagrat i {CACHE_PATH}.", flush=True)
 
 
-def load_cache() -> tuple[dict[str, tuple[str, set[str]]], int] | None:
+def load_cache() -> tuple[dict[str, tuple[str, set[str]]], int, list[str]] | None:
     if not CACHE_PATH.exists():
         return None
     try:
@@ -247,11 +249,12 @@ def load_cache() -> tuple[dict[str, tuple[str, set[str]]], int] | None:
             if item.get("area_name") and item.get("bodies")
         }
         now_ms = int(payload.get("created_at_ms") or int(time.time() * 1000))
+        complete = [str(a) for a in payload.get("complete_areas", [])]
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
     if not changes:
         return None
-    return changes, now_ms
+    return changes, now_ms, complete
 
 
 def write_batch(batch: list[tuple[str, tuple[str, set[str]]]], now_ms: int, number: int, total: int) -> None:
@@ -345,12 +348,22 @@ def write_assignments(changes: dict[str, tuple[str, set[str]]], now_ms: int) -> 
     print("Alla D1-batchar verifierade; backfill-cachen borttagen.", flush=True)
 
 
-def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, int]:
+def remove_left_assignments(complete: list[str], now_ms: int) -> None:
+    """Uppdrag som inte sågs vid en fullständig läsning av området har upphört."""
+    for area_name in complete:
+        wrangler_json(
+            "DELETE FROM public_contact_assignments WHERE source = 'troman' "
+            f"AND area_name = {sql_quote(area_name)} AND last_scraped_at < {now_ms};"
+        )
+
+
+def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, int, list[str]]:
     politician_index = load_politician_index()
     targets = [row for row in load_regioner() if row.get("typ") == "troman"]
     now_ms = int(time.time() * 1000)
     total_people = total_bodies = total_missing = 0
     changes: dict[str, tuple[str, set[str]]] = {}
+    complete: list[str] = []
 
     print(f"{len(targets)} Troman-kommuner/regioner att läsa.", flush=True)
     for index, region in enumerate(targets, 1):
@@ -363,10 +376,11 @@ def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, in
         if not base:
             continue
         person_paths = sorted(set(re.findall(r'href="(/person/[a-f0-9-]+)"', listing, re.I)))
-        area_bodies = area_missing = 0
+        area_bodies = area_missing = area_unread = 0
         for person_path in person_paths:
             page = fetch(urljoin(base.group(1), person_path), timeout=20)
             if not page:
+                area_unread += 1
                 continue
             person_bodies = bodies(page)
             emails = email_from_page(page)
@@ -391,6 +405,8 @@ def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, in
             total_people += 1
             time.sleep(0.05)
 
+        if area_bodies and not area_unread:
+            complete.append(area_name)
         total_bodies += area_bodies
         total_missing += area_missing
         print(
@@ -399,14 +415,14 @@ def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, in
             flush=True,
         )
 
-    save_cache(changes, now_ms)
-    return changes, now_ms, total_people, total_bodies, total_missing
+    save_cache(changes, now_ms, complete)
+    return changes, now_ms, total_people, total_bodies, total_missing, complete
 
 
 def main() -> None:
     cached = load_cache()
     if cached:
-        changes, now_ms = cached
+        changes, now_ms, complete = cached
         total_people = len(changes)
         total_bodies = sum(len(v[1]) for v in changes.values())
         total_missing = 0
@@ -416,9 +432,10 @@ def main() -> None:
             flush=True,
         )
     else:
-        changes, now_ms, total_people, total_bodies, total_missing = scrape_changes()
+        changes, now_ms, total_people, total_bodies, total_missing, complete = scrape_changes()
 
     write_assignments(changes, now_ms)
+    remove_left_assignments(complete, now_ms)
     print(
         f"\nKlart: {total_people} personer, {total_bodies} relevanta nämnd/organ-kopplingar, "
         f"{total_missing} profiler utan D1-match.",
