@@ -368,6 +368,45 @@ def remove_left_assignments(complete: list[str], now_ms: int) -> None:
         )
 
 
+def match_profile(page: str, area_name: str, politician_index) -> tuple[str | None, set[str]]:
+    """-> (kontaktens id eller None om profilen saknas i D1, profilens nämnder)."""
+    person_bodies = set(bodies(page))
+    emails = email_from_page(page)
+    if not person_bodies or not emails:
+        return "", set()
+    ids = (politician_index.get((area_name, email)) for email in emails)
+    return next((i for i in ids if i), None), person_bodies
+
+
+def scrape_area(region: dict, politician_index, changes) -> tuple[int, int, int, bool]:
+    """Läs ett områdes profiler in i ``changes``.
+
+    -> (personer, kopplingar, profiler utan D1-match, om allt gick att läsa).
+    """
+    area_name = region["namn"]
+    listing = fetch(region["url"])
+    base = re.match(r"(https?://[^/]+)", region["url"])
+    if not listing or not base:
+        return 0, 0, 0, False
+    people = linked = missing = unread = 0
+    for person_path in sorted(set(re.findall(r'href="(/person/[a-f0-9-]+)"', listing, re.IGNORECASE))):
+        page = fetch(urljoin(base.group(1), person_path), timeout=20)
+        if not page or "engagementTable" not in page:
+            unread += 1
+        if not page:
+            continue
+        contact_id, person_bodies = match_profile(page, area_name, politician_index)
+        if contact_id is None:
+            missing += 1
+        elif contact_id:
+            previous = changes.get(contact_id)
+            changes[contact_id] = (area_name, person_bodies | (previous[1] if previous else set()))
+            linked += len(person_bodies)
+            people += 1
+            time.sleep(0.05)
+    return people, linked, missing, bool(linked) and not unread
+
+
 def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, int, list[str]]:
     politician_index = load_politician_index()
     targets = [row for row in load_regioner() if row.get("typ") == "troman"]
@@ -378,55 +417,14 @@ def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, in
 
     print(f"{len(targets)} Troman-kommuner/regioner att läsa.", flush=True)
     for index, region in enumerate(targets, 1):
-        area_name = region["namn"]
-        print(f"[{index}/{len(targets)}] {area_name}...", flush=True)
-        listing = fetch(region["url"])
-        if not listing:
-            continue
-        base = re.match(r"(https?://[^/]+)", region["url"])
-        if not base:
-            continue
-        person_paths = sorted(set(re.findall(r'href="(/person/[a-f0-9-]+)"', listing, re.IGNORECASE)))
-        area_bodies = area_missing = area_unread = 0
-        for person_path in person_paths:
-            page = fetch(urljoin(base.group(1), person_path), timeout=20)
-            if not page:
-                area_unread += 1
-                continue
-            if "engagementTable" not in page:
-                area_unread += 1
-            person_bodies = bodies(page)
-            emails = email_from_page(page)
-            if not person_bodies or not emails:
-                continue
-
-            contact_id = None
-            for email in emails:
-                contact_id = politician_index.get((area_name, email))
-                if contact_id:
-                    break
-            if not contact_id:
-                area_missing += 1
-                continue
-
-            previous = changes.get(contact_id)
-            body_set = set(person_bodies)
-            if previous:
-                body_set.update(previous[1])
-            changes[contact_id] = (area_name, body_set)
-            area_bodies += len(person_bodies)
-            total_people += 1
-            time.sleep(0.05)
-
-        if area_bodies and not area_unread:
-            complete.append(area_name)
-        total_bodies += area_bodies
-        total_missing += area_missing
-        print(
-            f"  {area_bodies} relevanta nämnd/organ-kopplingar hittade, "
-            f"{area_missing} profiler utan D1-match",
-            flush=True,
-        )
+        print(f"[{index}/{len(targets)}] {region['namn']}...", flush=True)
+        people, linked, missing, whole = scrape_area(region, politician_index, changes)
+        if whole:
+            complete.append(region["namn"])
+        total_people += people
+        total_bodies += linked
+        total_missing += missing
+        print(f"  {linked} relevanta nämnd/organ-kopplingar hittade, {missing} profiler utan D1-match", flush=True)
 
     save_cache(changes, now_ms, complete)
     return changes, now_ms, total_people, total_bodies, total_missing, complete

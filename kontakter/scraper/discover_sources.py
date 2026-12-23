@@ -5,25 +5,25 @@ Områdena kommer från Valmyndigheten, med samma namn som partisynken använder.
 Resultatet skrivs till regioner.json i den angivna katalogen (utanför repot),
 och områden utan hittat register listas i saknas.txt.
 
-    python3 discover_sources.py ~/quill-sources
+    CONTACT_SOURCES_DIR=~/quill-sources python3 discover_sources.py
 """
 from __future__ import annotations
 
 import json
 import re
-import sys
 import unicodedata
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
-from pathlib import Path
+from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 import requests
+import sources
 from public_proxy import proxy_in_background
 from sync_party_from_val import fetch_val_rows
 from urllib3.exceptions import HTTPError
 
-LINK_RE = re.compile(r"<a\b[^>]*?href\s*=\s*[\"']([^\"'#]+)[^>]*>(.*?)</a>", re.IGNORECASE | re.DOTALL)
 TOPIC_RE = re.compile(r"politik|demokrati|fortroend|förtroend|politiker|fullm[aä]ktige|ledam[oö]t|p[aå]verka|organisation|namnder|nämnder|om-kommunen", re.IGNORECASE)
 HEADERS = {"User-Agent": "quill-contact-refresh/1.0"}
 MAX_PAGES = 80
@@ -71,16 +71,40 @@ class Web:
                     return None
                 body = response.raw.read(3_000_000, decode_content=True)
                 return response.url, body.decode(response.encoding or "utf-8", "replace")
-        except (requests.RequestException, HTTPError, OSError, ValueError, LookupError):
+        except (HTTPError, OSError, ValueError, LookupError):
             return None
 
 
+class _Links(HTMLParser):
+    """Samlar (href, länktext). Ett reguljärt uttryck blir långsamt på stora sidor."""
+
+    def __init__(self):
+        super().__init__()
+        self.found: list[list[str]] = []
+        self._open = False
+
+    def handle_starttag(self, tag, attrs):
+        href = dict(attrs).get("href")
+        if tag == "a" and href:
+            self.found.append([href, ""])
+            self._open = True
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self._open = False
+
+    def handle_data(self, data):
+        if self._open:
+            self.found[-1][1] += f" {data}"
+
+
 def links(base: str, page: str) -> list[tuple[str, str]]:
+    parser = _Links()
+    parser.feed(page)
     found = []
-    for href, label in LINK_RE.findall(page):
-        text = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", label))).strip()
+    for href, label in parser.found:
         try:
-            found.append((urljoin(base, unescape(href.strip())), text))
+            found.append((urljoin(base, href.strip().split("#")[0]), " ".join(label.split())))
         except ValueError:
             continue
     return found
@@ -98,11 +122,11 @@ def belongs_to(area: str, page: str) -> bool:
     )
 
 
-def troman_board(web: Web, url: str, organ: str, area: str) -> str | None:
+def troman_board(web: Web, url: str, organ: str, area: str, strict: bool) -> str | None:
     """Adressen till fullmäktiges sida i ett Troman-register."""
     parts = urlsplit(url)
     page = web.get(f"https://{parts.netloc}/")
-    if not page or not belongs_to(area, page[1]):
+    if not page or strict and not belongs_to(area, page[1]):
         return None
     for link, text in links(*page):
         name = text.casefold()
@@ -127,10 +151,10 @@ def netpublicator_board(web: Web, url: str, organ: str) -> tuple[str, str] | Non
     return None
 
 
-def classify(web: Web, area: str, organ: str, link: str) -> dict | None:
+def classify(web: Web, area: str, organ: str, link: str, strict: bool) -> dict | None:
     host = urlsplit(link).netloc.lower()
     if "troman" in host or "/organisation/" in link and "fortroend" in host:
-        board = troman_board(web, link, organ, area)
+        board = troman_board(web, link, organ, area, strict)
         if board:
             return {"namn": area, "typ": "troman", "url": board}
     netpub = netpublicator_board(web, link, organ)
@@ -147,26 +171,29 @@ def mailto_page(area: str, url: str, page: str) -> dict | None:
     return {"namn": area, "typ": "mailto", "url": url} if len(found) >= 15 else None
 
 
-def discover(web: Web, area: str, organ: str, hosts: list[str]) -> dict | None:
-    for name in hosts:
-        for host in (name, f"{name}kommun"):
-            board = troman_board(web, f"https://{host}.tromanpublik.se/", organ, area)
-            if board:
-                return {"namn": area, "typ": "troman", "url": board}
-    for name in hosts:
-        for prefix in REGISTER_HOSTS:
-            board = troman_board(web, f"https://{prefix}.{name}.se/", organ, area)
-            if board:
-                return {"namn": area, "typ": "troman", "url": board}
-    home = None
+def direct_register(web: Web, area: str, organ: str, hosts: list[str], strict: bool) -> dict | None:
+    """Ett Troman-register på ett av de vanliga värdnamnen."""
+    urls = [f"https://{host}.tromanpublik.se/" for name in hosts for host in (name, f"{name}kommun")]
+    urls += [f"https://{prefix}.{name}.se/" for name in hosts for prefix in REGISTER_HOSTS]
+    for url in urls:
+        board = troman_board(web, url, organ, area, strict)
+        if board:
+            return {"namn": area, "typ": "troman", "url": board}
+    return None
+
+
+def home_page(web: Web, area: str, hosts: list[str], strict: bool) -> tuple[str, str] | None:
     candidates = [f"https://{www}{host}.se/" for name in hosts for host in (name, f"{name}kommun") for www in ("www.", "")]
     for url in candidates:
         page = web.get(url)
-        if page and belongs_to(area, page[1]):
-            home = page
-            break
-    if not home:
-        return None
+        # Utan krockande namn räcker det att det alls är en kommuns sida.
+        if page and (belongs_to(area, page[1]) or not strict and "kommun" in page[1].casefold()):
+            return page
+    return None
+
+
+def crawl(web: Web, area: str, organ: str, home: tuple[str, str], strict: bool) -> dict | None:
+    """Följ länkar om politik på områdets egen webbplats."""
     own = urlsplit(home[0]).netloc.removeprefix("www.")
     queue, seen, fallback, tried = [home], {home[0]}, None, set()
     visited = 0
@@ -180,7 +207,7 @@ def discover(web: Web, area: str, organ: str, hosts: list[str]) -> dict | None:
             external = "troman" in host or "netpublicator" in host or host.startswith("fortroend")
             if external and link not in tried and len(tried) < 8:
                 tried.add(link)
-                found = classify(web, area, organ, link)
+                found = classify(web, area, organ, link, strict)
                 if found:
                     return found
             elif (host == own or host.endswith(f".{own}")) and link not in seen and TOPIC_RE.search(f"{link} {text}"):
@@ -188,33 +215,43 @@ def discover(web: Web, area: str, organ: str, hosts: list[str]) -> dict | None:
                 wanted.append(link)
         # Sidor om fullmäktige och förtroendevalda först.
         wanted.sort(key=lambda x: not re.search(r"fortroend|politiker|fullmaktige", x, re.IGNORECASE))
-        for link in wanted[:20]:
-            next_page = web.get(link)
-            if next_page:
-                queue.append(next_page)
+        queue.extend(filter(None, (web.get(link) for link in wanted[:20])))
     return fallback
 
 
+def discover(web: Web, area: str, organ: str, hosts: list[str], strict: bool = False) -> dict | None:
+    """``strict`` när flera områden delar värdnamn: då måste sidan nämna rätt namn."""
+    register = direct_register(web, area, organ, hosts, strict)
+    if register:
+        return register
+    home = home_page(web, area, hosts, strict)
+    return crawl(web, area, organ, home, strict) if home else None
+
+
 def main() -> None:
-    if len(sys.argv) != 2:
-        sys.exit("Användning: discover_sources.py <katalog för källfilerna>")
-    target = Path(sys.argv[1]).expanduser()
-    target.mkdir(parents=True, exist_ok=True)
+    # Katalogen kontrolleras av sources_dir: den måste finnas och ligga utanför repot.
+    target = sources.sources_dir()
     web = Web(proxy_in_background())
     wanted = areas(fetch_val_rows())
+    shared = Counter(host for _area, _organ, hosts in wanted for host in hosts)
     # Redan hittade källor behålls, så att en tillfällig störning inte tappar dem
     # och handgjorda rader ligger kvar.
     path = target / "regioner.json"
     known = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
     have = {source["namn"] for source in known}
+
+    def one(entry):
+        area, organ, hosts = entry
+        return area, discover(web, area, organ, hosts, any(shared[h] > 1 for h in hosts))
+
     with ThreadPoolExecutor(max_workers=12) as pool:
-        results = list(pool.map(lambda a: (a[0], discover(web, *a)), [a for a in wanted if a[0] not in have]))
-    sources = known + [source for _area, source in results if source]
+        results = list(pool.map(one, [a for a in wanted if a[0] not in have]))
+    sources_found = known + [source for _area, source in results if source]
     missing = [area for area, source in results if not source]
-    path.write_text(json.dumps(sources, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(sources_found, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (target / "saknas.txt").write_text("".join(f"{area}\n" for area in missing), encoding="utf-8")
-    kinds = {kind: sum(s["typ"] == kind for s in sources) for kind in sorted({s["typ"] for s in sources})}
-    print(f"{len(sources)} av {len(wanted)} områden hittade: {kinds}. Saknas: {len(missing)}")
+    kinds = {kind: sum(s["typ"] == kind for s in sources_found) for kind in sorted({s["typ"] for s in sources_found})}
+    print(f"{len(sources_found)} av {len(wanted)} områden hittade: {kinds}. Saknas: {len(missing)}")
 
 
 if __name__ == "__main__":

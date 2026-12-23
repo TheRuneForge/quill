@@ -867,6 +867,41 @@ def download_limited(url: str, max_bytes: int, proxy: str | None = None) -> byte
         return b"".join(chunks)
 
 
+def pdf_text(data: bytes, namn: str) -> str:
+    reader = PdfReader(BytesIO(data))
+    if len(reader.pages) > 500:
+        raise ValueError("PDF-filen innehåller fler än 500 sidor")
+    text_parts = []
+    remaining_chars = 5_000_000
+    for pdf_page in reader.pages:
+        if remaining_chars <= 0:
+            break
+        contents = pdf_page.get_contents()
+        if contents is not None and len(contents.get_data()) > PDF_MAX_PAGE_STREAM:
+            log.warning(f"{namn}: hoppar över PDF-sida med för stor innehållsström")
+            continue
+        page_text = (pdf_page.extract_text() or "")[:remaining_chars]
+        text_parts.append(page_text)
+        remaining_chars -= len(page_text)
+    return "\n".join(text_parts)
+
+
+def people_in_text(text: str, domain: str) -> set:
+    people = set()
+    for line in text.splitlines():
+        match = EMAIL_RE.search(line)
+        if not match:
+            continue
+        email = match.group(0).lower()
+        if not (email.endswith(f"@{domain}") and is_valid_email(email)):
+            continue
+        before = line[:match.start()].strip()
+        name_match = NAME_CANDIDATE_RE.search(before)
+        person_name = name_match.group(0).strip() if name_match else ""
+        people.add((person_name, email, _extract_party_anywhere(before), None))
+    return people
+
+
 async def scrape_pdf_lista(context, namn, url, domain, proxy=None):
     """Skrapar namn+mailadress-par ur en nedladdningsbar PDF-lista. Namnet plockas
     som bästa-försök ur texten som föregår e-postadressen på samma rad."""
@@ -876,35 +911,8 @@ async def scrape_pdf_lista(context, namn, url, domain, proxy=None):
         if not is_safe_network_url(url) or urlsplit(url).scheme != "https":
             raise ValueError("PDF-källan måste vara en säker HTTPS-adress")
         data = await asyncio.to_thread(download_limited, url, PDF_MAX_BYTES, proxy)
-        reader = PdfReader(BytesIO(data))
-        if len(reader.pages) > 500:
-            raise ValueError("PDF-filen innehåller fler än 500 sidor")
-        text_parts = []
-        remaining_chars = 5_000_000
-        for pdf_page in reader.pages:
-            if remaining_chars <= 0:
-                break
-            contents = pdf_page.get_contents()
-            if contents is not None and len(contents.get_data()) > PDF_MAX_PAGE_STREAM:
-                log.warning(f"{namn}: hoppar över PDF-sida med för stor innehållsström")
-                continue
-            page_text = (pdf_page.extract_text() or "")[:remaining_chars]
-            text_parts.append(page_text)
-            remaining_chars -= len(page_text)
-        text = "\n".join(text_parts)
-        for line in text.splitlines():
-            match = EMAIL_RE.search(line)
-            if not match:
-                continue
-            email = match.group(0).lower()
-            if not (email.endswith(f"@{domain}") and is_valid_email(email)):
-                continue
-            before = line[:match.start()].strip()
-            party = _extract_party_anywhere(before)
-            name_match = NAME_CANDIDATE_RE.search(before)
-            person_name = name_match.group(0).strip() if name_match else ""
-            people.add((person_name, email, party, None))
-    except (requests.RequestException, PyPdfError, OSError, ValueError, KeyError, TypeError) as e:
+        people = people_in_text(pdf_text(data, namn), domain)
+    except (PyPdfError, OSError, ValueError, KeyError, TypeError) as e:
         log.error(f"{namn}: {e}")
 
     log.info(f"{namn}: {len(people)} adresser funna")
@@ -1134,7 +1142,7 @@ async def main():
                     )
                 else:
                     raise ValueError(f"{namn}: okänd typ '{region['typ']}'")
-            except (PlaywrightError, requests.RequestException, OSError, RuntimeError, ValueError, KeyError, TypeError) as e:
+            except (PlaywrightError, OSError, RuntimeError, ValueError, KeyError, TypeError) as e:
                 log.error(f"{namn}: ohanterat fel, hoppar över ({e})")
                 failed.append(namn)
                 continue

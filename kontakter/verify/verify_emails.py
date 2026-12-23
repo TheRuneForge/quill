@@ -67,7 +67,7 @@ def _connect(mx_hosts: list[tuple[int, str]]) -> smtplib.SMTP | None:
             smtp.connect(host, 25)
             smtp.helo(HELO_NAME)
             return smtp
-        except (OSError, smtplib.SMTPException):
+        except OSError:
             continue
     return None
 
@@ -147,7 +147,7 @@ def probe_domain(domain: str, emails: list[str]) -> dict[str, str]:
                 results[e] = f"error_{type(err).__name__}"
     finally:
         # Servern har ofta redan stängt anslutningen, och resultaten är redan insamlade.
-        with contextlib.suppress(smtplib.SMTPException, OSError):
+        with contextlib.suppress(OSError):
             smtp.quit()
 
     return results
@@ -176,7 +176,7 @@ def main():
         print(f"[{i}/{len(by_domain)}] {domain} ({len(emails)} adresser)...")
         try:
             status_by_email = probe_domain(domain, emails)
-        except (smtplib.SMTPException, OSError, ValueError) as err:
+        except (OSError, ValueError) as err:
             print(f"  OVÄNTAT FEL för {domain}: {err}", file=sys.stderr)
             status_by_email = {e: "error_unexpected" for e in emails}
 

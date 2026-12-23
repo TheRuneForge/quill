@@ -102,12 +102,10 @@ def extract(lines: list[str], area_name: str) -> list[tuple[str, str, str, str]]
     return rows
 
 
-def main() -> None:
-    dry_run = "--dry-run" in sys.argv
+def read_pages(config: dict) -> tuple[list[tuple[str, str, str, str, str]], set[str]]:
+    """-> (rader, områden som inte gick att läsa)."""
     all_rows: list[tuple[str, str, str, str, str]] = []
     seen: set[tuple[str, str]] = set()
-
-    config = sources.load("kyrka")
     failed: set[str] = set()
     for page in config["pages"]:
         area = page["area"]
@@ -124,6 +122,12 @@ def main() -> None:
         seen.update((e.lower(), area) for _, e, _, _ in rows)
         print(f"{area}: {len(fresh)} personer")
         all_rows.extend(fresh)
+    return all_rows, failed
+
+
+def main() -> None:
+    dry_run = "--dry-run" in sys.argv
+    all_rows, failed = read_pages(sources.load("kyrka"))
 
     print(f"\nTotalt: {len(all_rows)} kyrkovalda")
     if dry_run:

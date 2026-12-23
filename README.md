@@ -179,7 +179,8 @@ Skripten i `kontakter/` hämtar offentliga kontaktuppgifter och speglar dem i D1
 Källistorna ligger utanför repot (se `kontakter/sources.example/`). Registren för kommuner och regioner kan sökas upp automatiskt; områden utan träff listas i `saknas.txt` och fylls i för hand:
 
 ```sh
-python3 kontakter/scraper/discover_sources.py ~/quill-sources
+mkdir -p ~/quill-sources
+CONTACT_SOURCES_DIR=~/quill-sources python3 kontakter/scraper/discover_sources.py
 ```
 
 Hela uppdateringen körs med `kontakter/scraper/quarterly_refresh.sh`. Den behöver `CONTACT_SOURCES_DIR` och, för att skriva till D1, variablerna `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` och `D1_DATABASE_ID`. Ange dem i en fil utanför repot och peka ut den med `QUILL_ENV_FILE`. Ge tokenet bara behörigheten D1: Edit.

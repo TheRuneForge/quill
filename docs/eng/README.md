@@ -179,7 +179,8 @@ The scripts in `kontakter/` fetch public contact details and mirror them in D1: 
 The source lists live outside the repository (see `kontakter/sources.example/`). The registers of municipalities and regions can be found automatically; areas without a match are listed in `saknas.txt` and filled in by hand:
 
 ```sh
-python3 kontakter/scraper/discover_sources.py ~/quill-sources
+mkdir -p ~/quill-sources
+CONTACT_SOURCES_DIR=~/quill-sources python3 kontakter/scraper/discover_sources.py
 ```
 
 The whole refresh is run with `kontakter/scraper/quarterly_refresh.sh`. It needs `CONTACT_SOURCES_DIR` and, to write to D1, the variables `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `D1_DATABASE_ID`. Put them in a file outside the repository and point to it with `QUILL_ENV_FILE`. Give the token the D1: Edit permission only.
