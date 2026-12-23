@@ -418,7 +418,10 @@ async function renderTurnstiles() {
   try {
     const { turnstileSiteKey } = await api("/api/config");
     const widgets = $$(".cf-turnstile");
-    if (!turnstileSiteKey) return widgets.forEach((el) => el.remove());
+    if (!turnstileSiteKey) {
+      widgets.forEach((el) => el.remove());
+      return;
+    }
     const t = await loadTurnstile();
     widgets.forEach((el) => {
       if (el.dataset.rendered) return;

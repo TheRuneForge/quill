@@ -44,11 +44,14 @@
     ];
     const locked = Object.entries(status.fromEnv).filter(([, set]) => set).map(([name]) => name);
     if (locked.length) parts.push(`Styrs av miljövariabler och kan inte ändras här: ${locked.join(", ")}`);
-    return parts.join(". ") + ".";
+    return `${parts.join(". ")}.`;
   }
 
   function render(status) {
-    if (!status.hasAdmin) return renderFirstAdmin(status);
+    if (!status.hasAdmin) {
+      renderFirstAdmin(status);
+      return;
+    }
     $("#setup-intro").textContent = "Det som redan finns ändras bara om du sparar.";
     show("#step-admin", false);
     show("#step-app", true);
