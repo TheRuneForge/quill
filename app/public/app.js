@@ -416,12 +416,14 @@ function loadTurnstile() {
 }
 async function renderTurnstiles() {
   try {
+    const { turnstileSiteKey } = await api("/api/config");
+    const widgets = $$(".cf-turnstile");
+    if (!turnstileSiteKey) return widgets.forEach((el) => el.remove());
     const t = await loadTurnstile();
-    $$(".cf-turnstile").forEach((el) => {
+    widgets.forEach((el) => {
       if (el.dataset.rendered) return;
       el.dataset.rendered = "1";
-      if (!el.dataset.sitekey) return el.remove();
-      t.render(el, { sitekey: el.dataset.sitekey, action: el.dataset.action });
+      t.render(el, { sitekey: turnstileSiteKey, action: el.dataset.action });
     });
   } catch {
     console.warn("Turnstile kunde inte laddas i den här webbläsaren.");
@@ -542,7 +544,7 @@ function renderAuth() {
   resetShellForAuth();
   renderNav();
   const root = $("#root");
-  root.innerHTML = `<div class="auth-page"><section class="auth-scene"><div class="auth-scene__inner"><div class="card__eyebrow">Ditt konto</div><h1>Din röst ska hitta fram.</h1><p>Logga in för att välja mottagare, skriva ditt brev och skicka från ditt eget e-postkonto.</p></div></section><div class="page page--narrow auth-content"><div class="auth-brand"><div class="card__eyebrow">Quill</div><h1>Logga in eller skapa konto.</h1><p class="muted">Plattformen blir aldrig avsändare. Du behåller kontrollen över mottagare, innehåll och takt.</p></div><div class="auth"><section class="card"><div class="card__eyebrow">Inloggning</div><h2>Logga in</h2><div class="oauth"><a class="button button--secondary" href="/api/oauth/google/start">${googleLogo}<span>Google</span></a><a class="button button--secondary" href="/api/oauth/microsoft/start">${microsoftLogo}<span>Microsoft</span></a></div><div class="divider">eller</div><form id="login-form" class="stack"><div class="field"><label for="login-email">E-post</label><input class="input" id="login-email" name="email" type="email" autocomplete="username" required></div><div class="field"><label for="login-password">Lösenord</label><input class="input" id="login-password" name="password" type="password" autocomplete="current-password" required></div><div class="field" id="totp-row" hidden><label for="login-totp">2FA-kod</label><input class="input" id="login-totp" name="totpCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></div><button class="button button--primary button--block" type="submit">Logga in</button><button class="button button--quiet button--block" id="forgot-btn" type="button">Glömt lösenord?</button></form><div id="auth-msg" class="section"></div></section><section class="card"><div class="card__eyebrow">Nytt konto</div><h2>Skapa konto</h2><form id="signup-form" class="stack"><div class="field"><label>E-post</label><input class="input" name="email" type="email" autocomplete="email" required></div><div class="field"><label>Lösenord</label><input class="input" name="password" type="password" minlength="10" autocomplete="new-password" required><span class="field__hint">Minst 10 tecken.</span></div><div class="cf-turnstile" data-sitekey="__TURNSTILE_SITE_KEY__" data-action="turnstile-spin-v1"></div><button class="button button--primary button--block" type="submit">Skapa konto</button></form><div id="signup-msg" class="section"></div></section></div></div></div>`;
+  root.innerHTML = `<div class="auth-page"><section class="auth-scene"><div class="auth-scene__inner"><div class="card__eyebrow">Ditt konto</div><h1>Din röst ska hitta fram.</h1><p>Logga in för att välja mottagare, skriva ditt brev och skicka från ditt eget e-postkonto.</p></div></section><div class="page page--narrow auth-content"><div class="auth-brand"><div class="card__eyebrow">Quill</div><h1>Logga in eller skapa konto.</h1><p class="muted">Plattformen blir aldrig avsändare. Du behåller kontrollen över mottagare, innehåll och takt.</p></div><div class="auth"><section class="card"><div class="card__eyebrow">Inloggning</div><h2>Logga in</h2><div class="oauth"><a class="button button--secondary" href="/api/oauth/google/start">${googleLogo}<span>Google</span></a><a class="button button--secondary" href="/api/oauth/microsoft/start">${microsoftLogo}<span>Microsoft</span></a></div><div class="divider">eller</div><form id="login-form" class="stack"><div class="field"><label for="login-email">E-post</label><input class="input" id="login-email" name="email" type="email" autocomplete="username" required></div><div class="field"><label for="login-password">Lösenord</label><input class="input" id="login-password" name="password" type="password" autocomplete="current-password" required></div><div class="field" id="totp-row" hidden><label for="login-totp">2FA-kod</label><input class="input" id="login-totp" name="totpCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></div><button class="button button--primary button--block" type="submit">Logga in</button><button class="button button--quiet button--block" id="forgot-btn" type="button">Glömt lösenord?</button></form><div id="auth-msg" class="section"></div></section><section class="card"><div class="card__eyebrow">Nytt konto</div><h2>Skapa konto</h2><form id="signup-form" class="stack"><div class="field"><label>E-post</label><input class="input" name="email" type="email" autocomplete="email" required></div><div class="field"><label>Lösenord</label><input class="input" name="password" type="password" minlength="10" autocomplete="new-password" required><span class="field__hint">Minst 10 tecken.</span></div><div class="cf-turnstile" data-action="turnstile-spin-v1"></div><button class="button button--primary button--block" type="submit">Skapa konto</button></form><div id="signup-msg" class="section"></div></section></div></div></div>`;
   renderTurnstiles();
   $("#login-form").onsubmit = loginSubmit;
   $("#signup-form").onsubmit = signupSubmit;
@@ -620,7 +622,7 @@ async function signupSubmit(e) {
 function forgotPassword() {
   showModal(
     "Återställ lösenord",
-    `<form id="forgot-form" class="stack"><div class="field"><label>E-post</label><input class="input" name="email" type="email" autocomplete="email" required></div><div class="cf-turnstile" data-sitekey="__TURNSTILE_SITE_KEY__" data-action="turnstile-spin-v1"></div><button class="button button--primary" type="submit">Skicka återställningslänk</button></form>`,
+    `<form id="forgot-form" class="stack"><div class="field"><label>E-post</label><input class="input" name="email" type="email" autocomplete="email" required></div><div class="cf-turnstile" data-action="turnstile-spin-v1"></div><button class="button button--primary" type="submit">Skicka återställningslänk</button></form>`,
   );
   renderTurnstiles();
   $("#forgot-form").onsubmit = async (e) => {

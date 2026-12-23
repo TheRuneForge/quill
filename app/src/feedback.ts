@@ -131,8 +131,8 @@ export async function submitFeedback(
     .run();
 
   const mailSubject = isContact
-    ? "Ny kontaktfråga — __PUBLIC_HOST__"
-    : "Ny feedback — __PUBLIC_HOST__";
+    ? "Ny kontaktfråga — Politiker Kontakt"
+    : "Ny feedback — Politiker Kontakt";
   const mailHtml = [
     replyTo
       ? `<p>Svar önskas till: ${escapeHtml(replyTo)}</p>`

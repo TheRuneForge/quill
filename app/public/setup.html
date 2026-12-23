@@ -23,9 +23,14 @@
 
         <section class="card" id="step-admin" hidden>
           <h2>1. Administratör</h2>
+          <p class="muted" id="code-help"></p>
           <form id="admin-form" class="stack">
             <div class="field">
-              <label for="admin-email">E-postadress (samma som du loggade in med i Cloudflare Access)</label>
+              <label for="admin-code">Installationskod</label>
+              <input class="input" id="admin-code" name="code" type="password" autocomplete="off" required />
+            </div>
+            <div class="field">
+              <label for="admin-email">Din e-postadress</label>
               <input class="input" id="admin-email" name="email" type="email" autocomplete="username" required />
             </div>
             <div class="field">
@@ -37,14 +42,29 @@
           </form>
         </section>
 
-        <section class="card" id="step-host" hidden>
-          <h2>2. Adress</h2>
-          <p id="host-text" class="muted"></p>
+        <section class="card" id="step-app" hidden>
+          <h2>2. Adress, spamskydd och inloggning</h2>
+          <p class="muted">Lämna ett fält tomt för att behålla det som redan är sparat. Hemliga värden visas aldrig.</p>
+          <p id="app-state" class="muted"></p>
+          <form id="app-form" class="stack">
+            <div class="field">
+              <label for="app-host">Adressen som folk besöker</label>
+              <input class="input" id="app-host" name="publicHost" />
+              <span class="field__hint">Bara värdnamnet, till exempel brev.example.com. Används i länkar i mejl.</span>
+            </div>
+            <div class="field"><label for="app-ts-key">Turnstile: webbplatsnyckel</label><input class="input" id="app-ts-key" name="turnstileSiteKey" autocomplete="off" /></div>
+            <div class="field"><label for="app-ts-secret">Turnstile: hemlig nyckel</label><input class="input" id="app-ts-secret" name="turnstileSecret" type="password" autocomplete="off" /></div>
+            <div class="field"><label for="app-g-id">Google: klient-ID (frivilligt)</label><input class="input" id="app-g-id" name="googleClientId" autocomplete="off" /></div>
+            <div class="field"><label for="app-g-secret">Google: klienthemlighet</label><input class="input" id="app-g-secret" name="googleClientSecret" type="password" autocomplete="off" /></div>
+            <div class="field"><label for="app-m-id">Microsoft: klient-ID (frivilligt)</label><input class="input" id="app-m-id" name="microsoftClientId" autocomplete="off" /></div>
+            <div class="field"><label for="app-m-secret">Microsoft: klienthemlighet</label><input class="input" id="app-m-secret" name="microsoftClientSecret" type="password" autocomplete="off" /></div>
+            <button class="button button--primary" type="submit">Spara</button>
+          </form>
         </section>
 
         <section class="card" id="step-mail" hidden>
           <h2>3. E-post för systemmeddelanden</h2>
-          <p class="muted">Används för verifieringskoder och lösenordsåterställning. Värdena sparas krypterade. Det du har satt som byggvariabel eller hemlighet går före.</p>
+          <p class="muted">Används för verifieringskoder och lösenordsåterställning. Värdena sparas krypterade. Det du har satt som miljövariabel eller hemlighet går före.</p>
           <p id="mail-state" class="muted"></p>
           <form id="mail-form" class="stack">
             <div class="field">

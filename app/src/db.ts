@@ -31,6 +31,15 @@ export interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   ADMIN_EMAIL?: string;
+  SETUP_CODE?: string;
+  PUBLIC_HOST?: string;
+  TURNSTILE_SITE_KEY?: string;
+}
+
+/** Appens publika adress för länkar i mejl och omdirigeringar till andra tjänster. */
+export function publicOrigin(env: { PUBLIC_HOST?: string }): string {
+  const host = env.PUBLIC_HOST || "localhost";
+  return /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? `http://${host}` : `https://${host}`;
 }
 
 export async function getAccountByEmail(db: D1Database, email: string) {

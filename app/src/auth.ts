@@ -20,7 +20,7 @@ import {
   verifyAccountEmail,
   deleteAccount,
   purgeAccountData,
-  type Env,
+  type Env, publicOrigin
 } from "./db";
 import { clearAttempts, enforceAttemptLimit } from "./rate-limit";
 
@@ -233,7 +233,7 @@ export async function signup(
         await sendSystemMail(
           env,
           email,
-          "Någon försökte skapa ett konto — __PUBLIC_HOST__",
+          "Någon försökte skapa ett konto — Politiker Kontakt",
           "<p>Någon försökte skapa ett konto med din e-postadress, men det finns redan ett. Om det var du kan du välja Glömt lösenord på inloggningssidan. Annars kan du bortse från det här mejlet.</p>",
         );
       } catch {
@@ -263,7 +263,7 @@ export async function signup(
   await sendSystemMail(
     env,
     email,
-    "Bekräfta din e-postadress — __PUBLIC_HOST__",
+    "Bekräfta din e-postadress — Politiker Kontakt",
     verificationEmailHtml(code),
   );
 
@@ -413,11 +413,11 @@ export async function requestPasswordReset(
     .bind(await sha256Hex(token), Date.now() + RESET_TTL_MS, account.id)
     .run();
 
-  const resetUrl = `https://__PUBLIC_HOST__/?reset=${token}`;
+  const resetUrl = `${publicOrigin(env)}/?reset=${token}`;
   const send = sendSystemMail(
     env,
     email,
-    "Återställ ditt lösenord — __PUBLIC_HOST__",
+    "Återställ ditt lösenord — Politiker Kontakt",
     `<p>Klicka för att återställa ditt lösenord: <a href="${resetUrl}">${resetUrl}</a></p><p>Länken gäller i 30 minuter. Om du inte begärt detta kan du ignorera mejlet.</p>`,
   );
   // The mail goes out in the background so the response time is the same for
@@ -536,11 +536,11 @@ export async function adminResetPassword(env: Env, targetAccountId: string): Pro
     .bind(await sha256Hex(token), Date.now() + RESET_TTL_MS, targetAccountId)
     .run();
 
-  const resetUrl = `https://__PUBLIC_HOST__/?reset=${token}`;
+  const resetUrl = `${publicOrigin(env)}/?reset=${token}`;
   await sendSystemMail(
     env,
     account.email as string,
-    "Återställ ditt lösenord — __PUBLIC_HOST__",
+    "Återställ ditt lösenord — Politiker Kontakt",
     `<p>En administratör har begärt en lösenordsåterställning åt dig. Klicka för att sätta ett nytt lösenord: <a href="${resetUrl}">${resetUrl}</a></p><p>Länken gäller i 30 minuter. Kontakta oss om du inte förväntade dig detta.</p>`,
   );
 }

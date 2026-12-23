@@ -41,6 +41,7 @@ import {
   deleteAccount,
   getAccountById,
   resumePendingAccountDeletions,
+  publicOrigin
 } from "./db";
 import {
   deletePrivateContact,
@@ -790,14 +791,14 @@ async function handleRequest(
         if (!account || (account.id as string) !== linkAccountId)
           return json({ error: "State tillhör en annan session — försök igen" }, 400);
         await handleOAuthLinkCallback(provider, env, code, linkAccountId);
-        return Response.redirect("https://__PUBLIC_HOST__/", 302);
+        return Response.redirect(`${publicOrigin(env)}/`, 302);
       }
       if (getCookie(req, "oauth_state") !== state)
         return json({ error: "State tillhör en annan webbläsare — försök igen" }, 400);
       const { accountId } = await handleOAuthCallback(provider, env, code),
         sessionToken = randomId() + randomId();
       await env.SESSIONS.put(`session:${sessionToken}`, accountId, { expirationTtl: 2592000 });
-      const resp = Response.redirect("https://__PUBLIC_HOST__/", 302),
+      const resp = Response.redirect(`${publicOrigin(env)}/`, 302),
         headers = new Headers(resp.headers);
       headers.append("Set-Cookie", setSessionCookie(sessionToken));
       headers.append(
@@ -828,7 +829,7 @@ async function handleRequest(
           expirationTtl: 600,
         });
         return Response.redirect(
-          getMicrosoftMailAuthorizeUrl(env.OAUTH_MICROSOFT_CLIENT_ID, state),
+          getMicrosoftMailAuthorizeUrl(env.OAUTH_MICROSOFT_CLIENT_ID, state, publicOrigin(env)),
           302,
         );
       }
@@ -844,7 +845,7 @@ async function handleRequest(
       await addMicrosoftGraphMailCredential(env, stateAccountId, code);
       return new Response(null, {
         status: 302,
-        headers: { Location: "https://__PUBLIC_HOST__/" },
+        headers: { Location: `${publicOrigin(env)}/` },
       });
     } catch (err) {
       return json({ error: publicMessage(err, "OAuth-fel") }, 400);
@@ -886,7 +887,7 @@ async function handleRequest(
       await handleOAuthLinkCallback(provider, env, url.searchParams.get("code") ?? "", stateAccountId);
       return new Response(null, {
         status: 302,
-        headers: { Location: "https://__PUBLIC_HOST__/" },
+        headers: { Location: `${publicOrigin(env)}/` },
       });
     } catch (err) {
       return json({ error: publicMessage(err, "OAuth-fel") }, 400);

@@ -219,7 +219,9 @@
     "OAUTH_MICROSOFT_CLIENT_ID": "__OAUTH_MICROSOFT_CLIENT_ID__",
     "ACCESS_TEAM_DOMAIN": "__ACCESS_TEAM_DOMAIN__",
     "ACCESS_AUD": "__ACCESS_AUD__",
-    "ADMIN_EMAIL": "__ADMIN_EMAIL__"
+    "ADMIN_EMAIL": "__ADMIN_EMAIL__",
+    "PUBLIC_HOST": "__PUBLIC_HOST__",
+    "TURNSTILE_SITE_KEY": "__TURNSTILE_SITE_KEY__"
   },
 
   // Outgoing e-mail through Cloudflare Email Service.

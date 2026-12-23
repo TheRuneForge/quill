@@ -1,5 +1,6 @@
-# Self-hosted copy. Set ADMIN_EMAIL and ADMIN_PASSWORD (at least 12 characters, needed on the first
-# start only) in the shell or in a .env file next to this file, then: docker compose up -d
+# Egen kopia: docker compose up -d
+# Öppna sedan http://localhost:8787 och följ guiden. Koden står i: docker compose logs
+# Inga värden krävs. De nedan är frivilliga och går före det som sparas i guiden.
 services:
   quill:
     build: .
@@ -9,8 +10,9 @@ services:
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:8787:8787"
     environment:
-      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:?Set ADMIN_EMAIL to the address of the first administrator}
+      PUBLIC_HOST: ${PUBLIC_HOST:-}
+      SETUP_CODE: ${SETUP_CODE:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SYSTEM_FROM_ADDRESS: ${SYSTEM_FROM_ADDRESS:-}
       SYSTEM_SMTP_HOST: ${SYSTEM_SMTP_HOST:-}

@@ -6,7 +6,7 @@ import { pruneVisits } from "./visits";
 import { getAccountById, type Env } from "./db";
 import type { SendJobMessage } from "../../shared/types";
 import { enforceLetterRetention, protectStoredLetterData } from "./letter-privacy";
-import { handleSetup, setupPending, storedEnvOverrides } from "./setup";
+import { handleSetup, setupPending, withStoredSettings } from "./setup";
 
 export { CredentialRateLimiter } from "./rate-limiter";
 
@@ -106,7 +106,8 @@ function needsFreshSession(method: string, pathname: string): boolean {
     return true;
   if (
     (method === "POST" && /^\/api\/oauth-link\/[a-z]+\/start$/.test(pathname)) ||
-    (method === "GET" && pathname === "/api/oauth-mail/microsoft/start")
+    (method === "GET" && pathname === "/api/oauth-mail/microsoft/start") ||
+    (method === "POST" && (pathname === "/api/setup/mail" || pathname === "/api/setup/settings"))
   )
     return true;
   return false;
@@ -164,6 +165,10 @@ function isAnonymousAuthRoute(method: string, pathname: string): boolean {
       "/api/reset-password",
       "/api/request-password-reset",
     ].includes(pathname);
+  return method === "GET" && /^\/api\/oauth\/[a-z]+\/start$/.test(pathname);
+}
+function isAccountCreation(method: string, pathname: string): boolean {
+  if (method === "POST") return pathname === "/api/signup";
   return method === "GET" && /^\/api\/oauth\/[a-z]+\/start$/.test(pathname);
 }
 async function upgradeOAuthSession(req: Request, env: Env, response: Response): Promise<void> {
@@ -343,12 +348,21 @@ async function secureFetch(req: Request, env: Env, ctx: ExecutionContext): Promi
         url.pathname,
       );
   }
+  // Före den första administratören kan inget konto skapas, så att ingen hinner före.
+  if (isAccountCreation(req.method, url.pathname) && (await setupPending(primaryEnv)))
+    return withSecurityHeaders(
+      json({ error: "Installationen är inte klar än" }, 403),
+      url.pathname,
+    );
   let appEnv = await baseAppEnvForRequest(req, primaryEnv, bearer);
-  // Mail settings saved in the setup wizard fill in what the build left empty.
-  if (url.pathname.startsWith("/api/")) {
-    const overrides = await storedEnvOverrides(primaryEnv);
-    if (Object.keys(overrides).length) appEnv = Object.assign(Object.create(appEnv), overrides);
-  }
+  // Values saved in the setup wizard fill in what the environment left empty.
+  if (url.pathname.startsWith("/api/")) appEnv = await withStoredSettings(appEnv);
+  // Webbplatsnyckeln för Turnstile är publik och hämtas av inloggningssidan.
+  if (req.method === "GET" && url.pathname === "/api/config")
+    return withSecurityHeaders(
+      json({ turnstileSiteKey: appEnv.TURNSTILE_SITE_KEY ?? "" }),
+      url.pathname,
+    );
   const response = await baseApp.fetch(req, appEnv, ctx);
   try {
     await upgradeOAuthSession(req, primaryEnv, response);
@@ -363,7 +377,8 @@ async function secureFetch(req: Request, env: Env, ctx: ExecutionContext): Promi
 
 export default {
   fetch: secureFetch,
-  queue: (batch, env) => baseApp.queue(batch, withD1Session(env, "first-primary")),
+  queue: async (batch, env) =>
+    baseApp.queue(batch, await withStoredSettings(withD1Session(env, "first-primary"))),
   scheduled: async (event: ScheduledController, env: Env, ctx: ExecutionContext) => {
     env = withD1Session(env, "first-primary");
     ctx.waitUntil(pruneVisits(env));
@@ -373,7 +388,7 @@ export default {
         .run()
         .catch(() => {}),
     );
-    await baseApp.scheduled(event, env, ctx);
+    await baseApp.scheduled(event, await withStoredSettings(env), ctx);
     await protectStoredLetterData(env);
     await enforceLetterRetention(env);
   },

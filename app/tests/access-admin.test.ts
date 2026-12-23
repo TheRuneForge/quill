@@ -304,7 +304,7 @@ test("the Worker entry answers the admin page with a session cookie and a redire
   const context = { waitUntil() {} } as unknown as ExecutionContext;
   const response = await entry.fetch(await visit(), env, context);
   assert.equal(response.status, 302);
-  assert.equal(response.headers.get("Location"), "https://__PUBLIC_HOST__/admin");
+  assert.equal(response.headers.get("Location"), "/admin");
   assert.match(response.headers.get("Set-Cookie") ?? "", /^session=[^;]+; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=86400$/);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
 });

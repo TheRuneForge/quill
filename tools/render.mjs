@@ -289,6 +289,8 @@ let replaced = 0;
       for (const name of declared) text = text.split(`__${name}__`).join(values.get(name));
       if (entry.name === "wrangler.jsonc") {
         text = text.replace(/\{\s*"pattern":\s*""[^}]*\},?\s*/g, "");
+        // Without a domain of its own the Worker would answer nowhere.
+        if (!values.get("PUBLIC_HOST")) text = text.replace('"workers_dev": false', '"workers_dev": true');
         text = text.replace(/\{[^{}]*"store_id":\s*""[^{}]*\},?\s*/g, "");
       }
       if (text !== before) {

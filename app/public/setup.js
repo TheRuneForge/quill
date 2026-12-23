@@ -24,21 +24,37 @@
     return data;
   }
 
+  function renderFirstAdmin(status) {
+    $("#setup-intro").textContent = "Det finns ännu ingen administratör. Skapa den första.";
+    $("#code-help").textContent = status.codeConfigured
+      ? "Koden är värdet på SETUP_CODE. I Docker står den i loggen: docker compose logs"
+      : "Ingen kod är inställd. Lägg in hemligheten SETUP_CODE (minst 16 tecken) under Workerns Settings → Variables and Secrets och ladda om sidan.";
+    show("#step-admin", true);
+    show("#admin-form", status.codeConfigured);
+  }
+
+  function appState(status) {
+    const parts = [
+      `Spamskydd: ${status.turnstile ? "inställt" : "inte inställt, så nya konton kan inte skapas i Cloudflare"}`,
+      `Google: ${status.google ? "inställt" : "av"}`,
+      `Microsoft: ${status.microsoft ? "inställt" : "av"}`,
+    ];
+    const locked = Object.entries(status.fromEnv).filter(([, set]) => set).map(([name]) => name);
+    if (locked.length) parts.push(`Styrs av miljövariabler och kan inte ändras här: ${locked.join(", ")}`);
+    return parts.join(". ") + ".";
+  }
+
   function render(status) {
-    $("#setup-intro").textContent = status.hasAdmin
-      ? "Du kör guiden igen. Det som redan finns ändras bara om du sparar."
-      : "Det finns ännu ingen administratör. Skapa den första och ställ in e-posten.";
-    show("#step-admin", !status.hasAdmin);
-    if (status.accessEmail && !$("#admin-email").value) $("#admin-email").value = status.accessEmail;
-    show("#step-host", true);
-    show("#step-mail", status.hasAdmin);
-    show("#step-done", status.hasAdmin);
-    const same = status.host.configured === status.host.current;
-    $("#host-text").textContent = same
-      ? `Appen är byggd för ${status.host.configured} och nås på samma adress.`
-      : `Appen är byggd för ${status.host.configured}, men du når den på ${status.host.current}. Länkar i mejl använder ${status.host.configured}. Ändra PUBLIC_HOST i bygget om det är fel.`;
-    $("#mail-state").textContent = status.buildMail
-      ? "E-post är redan inställd i bygget."
+    if (!status.hasAdmin) return renderFirstAdmin(status);
+    $("#setup-intro").textContent = "Det som redan finns ändras bara om du sparar.";
+    show("#step-admin", false);
+    show("#step-app", true);
+    show("#step-mail", true);
+    show("#step-done", true);
+    $("#app-host").placeholder = status.publicHost || status.currentHost;
+    $("#app-state").textContent = appState(status);
+    $("#mail-state").textContent = status.fromEnv.mail
+      ? "E-post är redan inställd i miljön."
       : status.mail
         ? `Sparad: ${status.mail.kind === "resend" ? "Resend" : "SMTP"} från ${status.mail.from}.`
         : "Ingen e-post är inställd än.";
@@ -77,6 +93,19 @@
     try {
       await call("/api/setup/mail", Object.fromEntries(new FormData(event.currentTarget)));
       message("E-postinställningarna är sparade.", "success");
+      await refresh();
+    } catch (error) {
+      message(error.message);
+    }
+  };
+
+  $("#app-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    try {
+      await call("/api/setup/settings", Object.fromEntries(new FormData(form)));
+      form.reset();
+      message("Inställningarna är sparade.", "success");
       await refresh();
     } catch (error) {
       message(error.message);

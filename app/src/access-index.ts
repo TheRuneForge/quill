@@ -56,7 +56,7 @@ export default {
           new Response(null, {
             status: 302,
             headers: {
-              Location: "https://__PUBLIC_HOST__/admin",
+              Location: "/admin",
               "Set-Cookie": `session=${sessionToken}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${ACCESS_SESSION_SECONDS}`,
               "Cache-Control": "no-store",
               "Referrer-Policy": "no-referrer",

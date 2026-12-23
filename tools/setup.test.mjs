@@ -203,7 +203,6 @@ test("rejects malformed input before any request", async () => {
   for (const bad of [
     { CLOUDFLARE_API_TOKEN: "" },
     { CLOUDFLARE_API_TOKEN: "short token!" },
-    { PUBLIC_HOST: "" },
     { PUBLIC_HOST: "https://letters.example.com/" },
     { CLOUDFLARE_ACCOUNT_ID: "xyz" },
     { D1_DATABASE_NAME: "bad name; drop" },

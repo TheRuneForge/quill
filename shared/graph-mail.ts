@@ -5,7 +5,7 @@
 // "Logga in med Microsoft" (OAUTH_MICROSOFT_CLIENT_ID/SECRET), men begär
 // extra scopes (Mail.Send + offline_access) i just detta flöde.
 
-const REDIRECT_URI = "https://__PUBLIC_HOST__/api/oauth-mail/microsoft/callback";
+const callbackUrl = (origin: string) => `${origin}/api/oauth-mail/microsoft/callback`;
 // User.Read krävs för GET /me nedan (hämtar avsändaradressen). openid/email/
 // profile ger bara id_token-claims, inte Graph-åtkomst — utan User.Read ger
 // /me 403 och kopplingen kraschar med "Kunde inte hämta din e-postadress".
@@ -19,10 +19,10 @@ export interface GraphTokens {
   email: string;
 }
 
-export function getMicrosoftMailAuthorizeUrl(clientId: string, state: string): string {
+export function getMicrosoftMailAuthorizeUrl(clientId: string, state: string, origin: string): string {
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: REDIRECT_URI,
+    redirect_uri: callbackUrl(origin),
     response_type: "code",
     scope: MAIL_SEND_SCOPE,
     response_mode: "query",
@@ -43,7 +43,7 @@ export async function exchangeMicrosoftMailCode(
       client_id: clientId,
       client_secret: clientSecret,
       code,
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: callbackUrl(origin),
       grant_type: "authorization_code",
       scope: MAIL_SEND_SCOPE,
     }),

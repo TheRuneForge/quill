@@ -129,3 +129,9 @@ test("render excludes a prepared documentation environment from the output", (t)
   assert.ok(existsSync(join(output, "requirements-docs.txt")));
   assert.ok(existsSync(join(root, ".venv-docs", "bin", "zensical")));
 });
+
+test("without PUBLIC_HOST the Worker is reachable on workers.dev and has no route", () => {
+  const source = readFileSync(new URL("./render.mjs", import.meta.url), "utf8");
+  assert.match(source, /if \(!values\.get\("PUBLIC_HOST"\)\) text = text\.replace\('"workers_dev": false', '"workers_dev": true'\)/);
+  assert.match(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"), /"workers_dev": false/);
+});

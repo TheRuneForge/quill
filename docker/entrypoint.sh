@@ -8,8 +8,9 @@ set -eu
 # Saved settings from a one-time /data/import.env (see import-settings.sh).
 . /opt/app/docker/import-settings.sh
 
-: "${PUBLIC_HOST:=localhost}"
-: "${SYSTEM_FROM_ADDRESS:=noreply@example.com}"
+# Tomma värden ställs in i installationsguiden (/setup).
+: "${PUBLIC_HOST:=}"
+: "${SYSTEM_FROM_ADDRESS:=}"
 : "${TURNSTILE_SITE_KEY:=}"
 : "${TURNSTILE_SECRET:=off}"
 : "${TURNSTILE_HOSTNAMES:=$PUBLIC_HOST}"
@@ -40,6 +41,14 @@ key() {
 }
 export MAIL_CRED_KEY
 
+# Koden som guiden kräver för den första administratören. Den skrivs till loggen,
+# som bara den som driver containern kan läsa.
+if [ -z "${SETUP_CODE:-}" ]; then
+  SETUP_CODE=$(key setup-code)
+  echo "Installationskod (gäller tills den första administratören finns): ${SETUP_CODE}"
+fi
+export SETUP_CODE
+
 # Placeholder values for the rendered copy; resource ids only matter on Cloudflare.
 export PUBLIC_HOST SYSTEM_FROM_ADDRESS TURNSTILE_SITE_KEY TURNSTILE_HOSTNAMES
 export ZONE_NAME="" D1_DATABASE_NAME=quill D1_DATABASE_ID=local KV_SESSIONS_ID=local
@@ -65,7 +74,10 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/\1/p' "$app/cloudflare.example.env" | while read -r name; do
-  printf '%s=%s\n' "$name" "$(printenv "$name" || true)"
+  value=$(printenv "$name" || true)
+  # Sidornas metadata behöver ett värdnamn även innan guiden har satt ett.
+  if [ "$name" = PUBLIC_HOST ] && [ -z "$value" ]; then value=localhost; fi
+  printf '%s=%s\n' "$name" "$value"
 done >"$values"
 site=/srv/site
 node /opt/app/tools/render.mjs "$values" "$site" >/dev/null
@@ -111,7 +123,7 @@ emit_var() {
     esac
     printf "%s='%s'\n" "$name" "$value"
   done
-  for name in ADMIN_EMAIL ADMIN_PASSWORD SYSTEM_SMTP_HOST SYSTEM_SMTP_PORT SYSTEM_SMTP_USER SYSTEM_SMTP_PASSWORD \
+  for name in SETUP_CODE PUBLIC_HOST TURNSTILE_SITE_KEY ADMIN_EMAIL ADMIN_PASSWORD SYSTEM_SMTP_HOST SYSTEM_SMTP_PORT SYSTEM_SMTP_USER SYSTEM_SMTP_PASSWORD \
     FEEDBACK_NOTIFY_EMAIL RESEND_API_KEY LETTER_DATA_KEY VISITOR_SALT OAUTH_GOOGLE_CLIENT_ID \
     OAUTH_GOOGLE_CLIENT_SECRET OAUTH_MICROSOFT_CLIENT_ID OAUTH_MICROSOFT_CLIENT_SECRET; do
     emit_var "$name"

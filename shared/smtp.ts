@@ -43,7 +43,7 @@ async function openConnection(host: string, port: number): Promise<Connection> {
 
   try {
     await expect(await read(), 220, "Servern svarade inte med 220 vid anslutning");
-    await write("EHLO __PUBLIC_HOST__");
+    await write("EHLO politikerkontakt.invalid");
     await expect(await read(), 250, "Servern accepterade inte EHLO");
 
     if (!useDirectTls) {
@@ -54,7 +54,7 @@ async function openConnection(host: string, port: number): Promise<Connection> {
       socket = await socket.startTls();
       writer = socket.writable.getWriter();
       reader = socket.readable.getReader();
-      await write("EHLO __PUBLIC_HOST__");
+      await write("EHLO politikerkontakt.invalid");
       await expect(await read(), 250, "Servern accepterade inte EHLO efter STARTTLS");
     }
 
