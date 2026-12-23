@@ -24,10 +24,10 @@
         <section class="card" id="step-reauth" hidden>
           <h2>Bekräfta att det är du</h2>
           <form id="reauth-form" class="stack">
-            <div class="field"><label for="reauth-password">Lösenord</label><input class="input" id="reauth-password" name="password" type="password" autocomplete="current-password" required /></div>
+            <div class="field"><label for="reauth-password">Lösenord (om du har ett)</label><input class="input" id="reauth-password" name="password" type="password" autocomplete="current-password" /></div>
             <div class="field"><label for="reauth-totp">2FA-kod (om du har det)</label><input class="input" id="reauth-totp" name="totpCode" inputmode="numeric" autocomplete="one-time-code" /></div>
             <button class="button button--primary" type="submit">Bekräfta</button>
-            <p class="field__hint">Loggar du in med Google eller Microsoft: logga ut och in igen i appen och kom tillbaka hit.</p>
+            <p class="field__hint">Saknar du både lösenord och 2FA: logga ut, logga in igen (med Google, Microsoft eller via /admin) och kom tillbaka hit.</p>
           </form>
         </section>
 
