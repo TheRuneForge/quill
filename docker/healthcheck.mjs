@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import http from "node:http";
 
-const PATH = "/";
+// Startsidan leder till guiden tills installationen är klar, så fråga en sida som alltid svarar.
+const PATH = "/api/config";
 
 let port = 8787;
 try {

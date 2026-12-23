@@ -309,6 +309,24 @@ test("the Worker entry answers the admin page with a session cookie and a redire
   assert.equal(response.headers.get("Cache-Control"), "no-store");
 });
 
+test("an administrator with 2FA is asked for the code instead of being signed in", async () => {
+  resetAccessCertCacheForTests();
+  const { sqlite, env } = setup();
+  sqlite
+    .prepare(
+      `INSERT INTO accounts (id, email, password_hash, password_salt, email_verified, is_admin, totp_enabled, created_at)
+       VALUES ('boss', ?, 'h', 's', 1, 1, 1, 1)`,
+    )
+    .run(ADMIN);
+  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  const response = await entry.fetch(await visit(), env, context);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("Location"), "/");
+  const cookie = response.headers.get("Set-Cookie") ?? "";
+  assert.match(cookie, /^oauth_totp=[^;]+; HttpOnly; Secure; SameSite=Lax; Path=\/api\/oauth-totp/);
+  assert.doesNotMatch(cookie, /session=/);
+});
+
 test("the admin API and other methods never mint a session", async () => {
   resetAccessCertCacheForTests();
   const { sqlite, env } = setup();

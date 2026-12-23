@@ -10,7 +10,7 @@
 import { hashPassword, randomId } from "../../shared/crypto";
 import { validateMailboxAddress } from "../../shared/input-safety";
 import { getAccountByEmail, purgeAccountData, type Env } from "./db";
-import { getAccountFromSession, writeSession } from "./auth";
+import { getAccountFromSession, startOAuthTotp, writeSession } from "./auth";
 import { markAdminExists } from "./setup";
 
 const ASSERTION_HEADER = "cf-access-jwt-assertion";
@@ -206,6 +206,22 @@ function cookieValue(request: Request, name: string): string | null {
 }
 
 /**
+ * A pending second step for an Access-verified administrator with 2FA: returns the
+ * temporary key that lets the sign-in page ask for the code, or null when there is
+ * nothing to ask.
+ */
+export async function startAccessAdminTotp(request: Request, env: Env, now = Date.now()): Promise<string | null> {
+  const email = await verifiedAccessEmail(request, env, now);
+  if (!email || !adminEmails(env).includes(email)) return null;
+  const account = await getAccountByEmail(env.DB, email);
+  if (!account?.is_admin || !account.totp_enabled || account.disabled || account.deletion_requested_at)
+    return null;
+  const current = await getAccountFromSession(env, cookieValue(request, "session"));
+  if (current?.id === account.id) return null;
+  return startOAuthTotp(env, account.id as string);
+}
+
+/**
  * Signs the Access-verified administrator in. Returns a new session token, or
  * null when nothing should change: no verified assertion, an address that is
  * not listed in ADMIN_EMAIL, a disabled account, or a session that already
@@ -261,6 +277,8 @@ export async function signInAccessAdmin(request: Request, env: Env, now = Date.n
   }
   if (!account || !account.is_admin || account.disabled) return null;
   markAdminExists();
+  // Access ersätter lösenordet, inte den andra faktorn.
+  if (account.totp_enabled) return null;
 
   const sessionToken = randomId() + randomId();
   await writeSession(env, sessionToken, account, now, ACCESS_SESSION_SECONDS);
