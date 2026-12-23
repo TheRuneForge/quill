@@ -28,10 +28,3 @@ test("the send key follows the letter and recipients, not the account or order",
   assert.match(source, /\["aborted", "cancelled"\]\.includes\(data\.status\)/);
   assert.match(source, /if \(!data\.reachedCount\) \{\s*forgetSendKey\(data\.digest\);/);
 });
-
-test("cancelling keeps the trace of recipients that may already be on their way", () => {
-  for (const file of ["../src/send.ts", "../src/mail-credentials.ts"]) {
-    const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(source, /status = 'cancelled'[^"`]*queued_at = NULL/);
-  }
-});
