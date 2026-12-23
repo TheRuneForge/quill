@@ -1,0 +1,27 @@
+# Utan den här filen gissar DeepSource hur koden körs och tolkar ES-moduler som vanliga skript.
+version = 1
+
+[[analyzers]]
+name = "javascript"
+
+  [analyzers.meta]
+  environment = ["browser", "nodejs"]
+  module_system = "es-modules"
+
+[[analyzers]]
+name = "python"
+
+  [analyzers.meta]
+  runtime_version = "3.x.x"
+
+[[analyzers]]
+name = "docker"
+
+[[analyzers]]
+name = "shell"
+
+[[analyzers]]
+name = "sql"
+
+[[analyzers]]
+name = "secrets"
