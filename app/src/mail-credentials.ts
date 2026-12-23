@@ -6,7 +6,7 @@ import {
   updateStoredSmtpCredentialPasswordWithDeps,
 } from "./smtp-credential-test";
 import { exchangeMicrosoftMailCode } from "../../shared/graph-mail";
-import type { Env } from "./db";
+import { publicOrigin, type Env } from "./db";
 import { enforceAttemptLimit } from "./rate-limit";
 
 export const MICROSOFT_GRAPH_DAILY_LIMIT = 300;
@@ -187,6 +187,7 @@ export async function addMicrosoftGraphMailCredential(
     env.OAUTH_MICROSOFT_CLIENT_ID!,
     env.OAUTH_MICROSOFT_CLIENT_SECRET!,
     code,
+    publicOrigin(env),
   );
   const email = validateMailboxAddress(tokens.email, "Microsoft-kontots e-postadress");
   const id = randomId();

@@ -162,3 +162,17 @@ test("the container's Turnstile off switch can be replaced from the wizard", asy
   await call(env, "/api/setup/settings", { turnstileSiteKey: "k", turnstileSecret: "s" }, cookie);
   assert.equal((await storedEnvOverrides(env)).TURNSTILE_SECRET, "s");
 });
+
+test("Microsoft mail linking uses the same redirect address in both steps", async (context) => {
+  const { exchangeMicrosoftMailCode, getMicrosoftMailAuthorizeUrl } = await import("../../shared/graph-mail.ts");
+  const expected = "https://brev.example.com/api/oauth-mail/microsoft/callback";
+  const authorize = new URL(getMicrosoftMailAuthorizeUrl("id", "state", "https://brev.example.com"));
+  assert.equal(authorize.searchParams.get("redirect_uri"), expected);
+  let sent = "";
+  context.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    sent ||= new URLSearchParams(init?.body as URLSearchParams).get("redirect_uri") ?? "";
+    return new Response("nej", { status: 400 });
+  });
+  await assert.rejects(exchangeMicrosoftMailCode("id", "secret", "code", "https://brev.example.com"));
+  assert.equal(sent, expected);
+});

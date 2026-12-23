@@ -169,8 +169,8 @@ function isAnonymousAuthRoute(method: string, pathname: string): boolean {
   return method === "GET" && /^\/api\/oauth\/[a-z]+\/start$/.test(pathname);
 }
 function isAccountCreation(method: string, pathname: string): boolean {
-  if (method === "POST") return pathname === "/api/signup";
-  return method === "GET" && /^\/api\/oauth\/[a-z]+\/start$/.test(pathname);
+  if (method === "POST" && pathname === "/api/signup") return true;
+  return /^\/api\/oauth\/[a-z]+\/start$/.test(pathname);
 }
 async function upgradeOAuthSession(req: Request, env: Env, response: Response): Promise<void> {
   const pathname = new URL(req.url).pathname;

@@ -19,10 +19,10 @@ export interface GraphTokens {
   email: string;
 }
 
-export function getMicrosoftMailAuthorizeUrl(clientId: string, state: string, origin: string): string {
+export function getMicrosoftMailAuthorizeUrl(clientId: string, state: string, appOrigin: string): string {
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: callbackUrl(origin),
+    redirect_uri: callbackUrl(appOrigin),
     response_type: "code",
     scope: MAIL_SEND_SCOPE,
     response_mode: "query",
@@ -35,6 +35,7 @@ export async function exchangeMicrosoftMailCode(
   clientId: string,
   clientSecret: string,
   code: string,
+  appOrigin: string,
 ): Promise<GraphTokens> {
   const tokenResp = await fetch("https://login.microsoftonline.com/common/oauth2/v2.0/token", {
     method: "POST",
@@ -43,7 +44,7 @@ export async function exchangeMicrosoftMailCode(
       client_id: clientId,
       client_secret: clientSecret,
       code,
-      redirect_uri: callbackUrl(origin),
+      redirect_uri: callbackUrl(appOrigin),
       grant_type: "authorization_code",
       scope: MAIL_SEND_SCOPE,
     }),

@@ -811,7 +811,7 @@ async function handleRequest(
       const { accountId } = await handleOAuthCallback(provider, env, code);
       const pending = await startOAuthTotp(env, accountId);
       if (pending) {
-        const headers = new Headers({ Location: "https://__PUBLIC_HOST__/" });
+        const headers = new Headers({ Location: `${publicOrigin(env)}/` });
         headers.append("Set-Cookie", oauthTotpCookie(pending, OAUTH_TOTP_TTL_SECONDS));
         headers.append(
           "Set-Cookie",
