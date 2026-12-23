@@ -172,6 +172,18 @@ After the first administrator exists the wizard answers only a signed-in adminis
 
 The old Deploy workflow used these repository secrets, which are now unused and can be deleted when you are ready: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` and `DONATION_HTML`. Copy the non-secret ones to the build variables first.
 
+## The contact register
+
+The scripts in `kontakter/` fetch public contact details and mirror them in D1: whoever is no longer in a source is removed. If a source shrinks to less than half, nothing is deleted, because that usually means the fetch is broken. Run them once a quarter.
+
+The source lists live outside the repository (see `kontakter/sources.example/`). The registers of municipalities and regions can be found automatically; areas without a match are listed in `saknas.txt` and filled in by hand:
+
+```sh
+python3 kontakter/scraper/discover_sources.py ~/quill-sources
+```
+
+The whole refresh is run with `kontakter/scraper/quarterly_refresh.sh`. It needs `CONTACT_SOURCES_DIR` and, to write to D1, the variables `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `D1_DATABASE_ID`. Put them in a file outside the repository and point to it with `QUILL_ENV_FILE`. Give the token the D1: Edit permission only.
+
 ## Develop
 
 ```sh

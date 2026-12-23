@@ -1117,6 +1117,8 @@ async def main():
                 source_types[namn] = region["typ"]
                 emails = {email for _, email, _, _ in people}
                 spara_vcf(namn, emails, str(Path(OUT_DIR) / f"{region_filename(namn)}.vcf"))
+                # Sparas efter varje område, så att ett avbrott inte kostar allt.
+                spara_csv(alla_people, source_types, f"{OUT_DIR}/Alla_kommuner_och_regioner.csv")
 
             await asyncio.sleep(2)
 
