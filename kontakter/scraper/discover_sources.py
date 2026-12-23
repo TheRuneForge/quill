@@ -201,6 +201,22 @@ def is_own_topic(link: str, text: str, own: str) -> bool:
     return (host == own or host.endswith(f".{own}")) and bool(TOPIC_RE.search(f"{link} {text}"))
 
 
+def sift_links(url: str, page: str, own: str, seen: set, tried: set) -> tuple[list[str], list[str]]:
+    """-> (nya registerlänkar att pröva, nya egna sidor om politik att läsa)."""
+    registers, wanted = [], []
+    for link, text in links(url, page):
+        if is_register_host(urlsplit(link).netloc.lower()):
+            if link not in tried and len(tried) < 8:
+                tried.add(link)
+                registers.append(link)
+        elif link not in seen and is_own_topic(link, text, own):
+            seen.add(link)
+            wanted.append(link)
+    # Sidor om fullmäktige och förtroendevalda först.
+    wanted.sort(key=lambda x: not re.search(r"fortroend|politiker|fullmaktige", x, re.IGNORECASE))
+    return registers, wanted
+
+
 def crawl(web: Web, area: str, organ: str, home: tuple[str, str], strict: bool) -> dict | None:
     """Följ länkar om politik på områdets egen webbplats."""
     own = urlsplit(home[0]).netloc.removeprefix("www.")
@@ -210,20 +226,11 @@ def crawl(web: Web, area: str, organ: str, home: tuple[str, str], strict: bool) 
         url, page = queue.pop(0)
         visited += 1
         fallback = fallback or mailto_page(area, url, page)
-        wanted = []
-        for link, text in links(url, page):
-            if is_register_host(urlsplit(link).netloc.lower()):
-                if link in tried or len(tried) >= 8:
-                    continue
-                tried.add(link)
-                found = classify(web, area, organ, link, strict)
-                if found:
-                    return found
-            elif link not in seen and is_own_topic(link, text, own):
-                seen.add(link)
-                wanted.append(link)
-        # Sidor om fullmäktige och förtroendevalda först.
-        wanted.sort(key=lambda x: not re.search(r"fortroend|politiker|fullmaktige", x, re.IGNORECASE))
+        registers, wanted = sift_links(url, page, own, seen, tried)
+        for link in registers:
+            found = classify(web, area, organ, link, strict)
+            if found:
+                return found
         queue.extend(filter(None, (web.get(link) for link in wanted[:20])))
     return fallback
 

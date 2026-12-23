@@ -73,8 +73,6 @@ def test_d1_client_builds_url_from_validated_identifiers(monkeypatch):
 
 
 def test_d1_client_rejects_path_and_url_delimiters_in_identifiers(monkeypatch):
-    import pytest
-
     base_env(monkeypatch)
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf-token")
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a" * 31 + "/evil")

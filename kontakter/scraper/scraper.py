@@ -878,7 +878,7 @@ def pdf_text(data: bytes, namn: str) -> str:
             break
         contents = pdf_page.get_contents()
         if contents is not None and len(contents.get_data()) > PDF_MAX_PAGE_STREAM:
-            log.warning(f"{namn}: hoppar över PDF-sida med för stor innehållsström")
+            log.warning("%s: hoppar över PDF-sida med för stor innehållsström", namn)
             continue
         page_text = (pdf_page.extract_text() or "")[:remaining_chars]
         text_parts.append(page_text)
@@ -902,7 +902,7 @@ def people_in_text(text: str, domain: str) -> set:
     return people
 
 
-async def scrape_pdf_lista(context, namn, url, domain, proxy=None):
+async def scrape_pdf_lista(namn, url, domain, proxy=None):
     """Skrapar namn+mailadress-par ur en nedladdningsbar PDF-lista. Namnet plockas
     som bästa-försök ur texten som föregår e-postadressen på samma rad."""
     people = set()
@@ -1130,7 +1130,7 @@ async def main():
                 elif region["typ"] == "mailto":
                     people = await scrape_mailto(context, namn, region["url"])
                 elif region["typ"] == "pdf":
-                    people = await scrape_pdf_lista(context, namn, region["url"], region["domain"], proxy)
+                    people = await scrape_pdf_lista(namn, region["url"], region["domain"], proxy)
                 elif region["typ"] == "namnlista":
                     people = await scrape_namnlista(
                         context, namn,
@@ -1189,7 +1189,7 @@ async def main():
     spara_csv(alla_people, source_types, f"{OUT_DIR}/Alla_kommuner_och_regioner.csv")
     spara_gissade(alla_people, source_types, f"{OUT_DIR}/gissade_adresser.txt")
 
-    log.info(f"Klar. {len(alla)} unika adresser från {len(alla_people)} regioner.")
+    log.info("Klar. %d unika adresser från %d regioner.", len(alla), len(alla_people))
     if failed:
         log.error(f"Inga adresser från: {', '.join(failed)}")
     return failed
