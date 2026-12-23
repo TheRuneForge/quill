@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Quiller scraper
 Hämtar e-postadresser till förtroendevalda i svenska regioner.
@@ -16,26 +15,28 @@ import itertools
 import logging
 import os
 import re
-import sys
 import socket
+import sys
 import tempfile
 import unicodedata
-from pathlib import Path
-import requests
 from io import BytesIO
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
-from playwright.async_api import async_playwright, Error as PlaywrightError
-from pypdf import PdfReader
 
+import requests
 import sources
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import async_playwright
 from public_proxy import start_proxy
-
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 from quill_common import (
     PARTY_ALIASES,
     normalize_party,
-    party_from_parens as _extract_party_from_parens,
-    party_anywhere as _extract_party_anywhere,
 )
+from quill_common import party_anywhere as _extract_party_anywhere
+from quill_common import party_from_parens as _extract_party_from_parens
+
 
 def _has_control_characters(value: str) -> bool:
     return any(ord(char) < 32 or ord(char) == 127 for char in value)
@@ -195,7 +196,7 @@ def trusted_profile_hosts(source_url: str) -> set[str]:
     if parsed.scheme != "https" or not parsed.hostname or not is_safe_network_url(source_url):
         raise ValueError(f"Unsafe source URL: {source_url}")
     host = parsed.hostname.rstrip(".").lower()
-    base = host[4:] if host.startswith("www.") else host
+    base = host.removeprefix("www.")
     return {base, f"www.{base}"}
 
 
@@ -882,7 +883,7 @@ async def scrape_pdf_lista(context, namn, url, domain, proxy=None):
             name_match = NAME_CANDIDATE_RE.search(before)
             person_name = name_match.group(0).strip() if name_match else ""
             people.add((person_name, email, party, None))
-    except Exception as e:
+    except (requests.RequestException, PyPdfError, OSError, ValueError, KeyError, TypeError) as e:
         log.error(f"{namn}: {e}")
 
     log.info(f"{namn}: {len(people)} adresser funna")
@@ -1103,7 +1104,7 @@ async def main():
                     )
                 else:
                     raise ValueError(f"{namn}: okänd typ '{region['typ']}'")
-            except Exception as e:
+            except (PlaywrightError, requests.RequestException, OSError, RuntimeError, ValueError, KeyError, TypeError) as e:
                 log.error(f"{namn}: ohanterat fel, hoppar över ({e})")
                 failed.append(namn)
                 continue

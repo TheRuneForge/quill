@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Synkar akademiska offentliga yrkeskontakter till D1.
 
 Kontakterna läses från academics.json i källkatalogen (se sources.py); koden
@@ -173,6 +172,7 @@ def main() -> None:
         print(f"Skrev {len(rows)} idempotenta akademikontakter till {args.sql_file}")
         return
 
+    import requests
     from d1 import D1Client
     from mirror import remove_departed
 
@@ -196,7 +196,7 @@ def main() -> None:
                 ],
             )
             ok += 1
-        except Exception as exc:
+        except (requests.RequestException, RuntimeError) as exc:
             print(f"FEL {row.name} <{row.email}>: {exc}")
             fail += 1
 

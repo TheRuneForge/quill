@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Hämtar Sveriges nuvarande ledamöter i Europaparlamentet via parlamentets
 öppna data-API och synkar dem till D1-tabellen `public_contacts` som
@@ -24,7 +23,6 @@ import sys
 import time
 
 import requests
-
 from d1 import D1Client
 from mirror import remove_departed
 

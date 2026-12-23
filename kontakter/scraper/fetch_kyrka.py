@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Hämtar Svenska kyrkans kyrkovalda förtroendevalda till D1-tabellen
 `public_contacts` (area_type='kyrka').
@@ -31,11 +30,9 @@ import sys
 import time
 
 import requests
-
 import sources
 from d1 import D1Client
 from mirror import remove_departed
-
 
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w.-]+\.\w{2,}")
 GROUP_RE = re.compile(r"\(([A-Za-zÅÄÖåäö]{1,10})\)")
@@ -115,7 +112,7 @@ def main() -> None:
         area = page["area"]
         try:
             rows = extract(page_lines(config["base_url"], page["path"]), area)
-        except Exception as exc:  # en trasig stiftsida ska inte fälla resten
+        except requests.RequestException as exc:  # en trasig stiftsida ska inte fälla resten
             print(f"FEL {area}: {exc}", file=sys.stderr)
             failed.add(area)
             continue
@@ -140,7 +137,7 @@ def main() -> None:
         try:
             client.run(UPSERT_SQL, [name, email, area, party, role, now_ms])
             ok += 1
-        except Exception as exc:
+        except (requests.RequestException, RuntimeError) as exc:
             print(f"FEL {name} <{email}>: {exc}", file=sys.stderr)
             fail += 1
     print(f"Synkat till D1: {ok} ok, {fail} fel")

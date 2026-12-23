@@ -47,7 +47,7 @@ async def _handle(client: asyncio.StreamReader, reply: asyncio.StreamWriter) -> 
             return
         upstream, sender = await asyncio.wait_for(asyncio.open_connection(address, 443), 30)
         reply.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-    except (OSError, ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+    except (TimeoutError, OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
         reply.close()
         return
     await asyncio.gather(_pipe(client, sender), _pipe(upstream, reply))

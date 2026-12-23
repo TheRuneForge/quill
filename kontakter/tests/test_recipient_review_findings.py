@@ -1,7 +1,8 @@
-from test_mirror import migrated_db
-from pathlib import Path
 import importlib.util
 import sys
+from pathlib import Path
+
+from test_mirror import migrated_db
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRAPER = ROOT / "scraper"

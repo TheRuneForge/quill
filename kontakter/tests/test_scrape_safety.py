@@ -1,9 +1,10 @@
 import asyncio
 
 import public_proxy
-import scraper as sc
 import sync_to_d1
 import verify_emails
+
+import scraper as sc
 
 
 def test_proxy_refuses_local_addresses_and_plain_http():

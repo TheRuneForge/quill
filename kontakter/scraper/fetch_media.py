@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Synkar redaktionella kontaktvägar för nyhetsorganisationer.
 
 Vilka redaktioner, sidor och fasta funktionsadresser som används står i
@@ -29,7 +28,6 @@ from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
 
 import requests
-
 import sources
 from d1 import D1Client
 from mirror import remove_departed
@@ -39,9 +37,9 @@ FAILED: set[str] = set()
 
 UA = {"User-Agent": os.environ.get("SCRAPER_USER_AGENT", "quill-contact-refresh/1.0")}
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-HREF_RE = re.compile(r'href=["\']([^"\']+)["\']', re.I)
+HREF_RE = re.compile(r'href=["\']([^"\']+)["\']', re.IGNORECASE)
 NON_EDITORIAL_LOCALS = {"kundservice"}
-PLACEHOLDER_LOCAL_RE = re.compile(r"(?:^|[._-])(?:f[oö]rnamn|rnamn)[._-]+efternamn(?:$|[._-])", re.I)
+PLACEHOLDER_LOCAL_RE = re.compile(r"(?:^|[._-])(?:f[oö]rnamn|rnamn)[._-]+efternamn(?:$|[._-])", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -87,7 +85,7 @@ def scrape_staff_page(url: str, organisation: str, role: str, domain: str) -> li
     """En personalsida där varje adress föregås av namn och befattning."""
     try:
         text = visible_text(fetch_html(url))
-    except Exception as exc:
+    except requests.RequestException as exc:
         print(f"VARNING: kunde inte läsa {url}: {exc}", file=sys.stderr)
         FAILED.add(organisation)
         return []
@@ -104,7 +102,7 @@ def scrape_staff_page(url: str, organisation: str, role: str, domain: str) -> li
             r"\b(ansvarig utgivare|programredaktör|planeringsredaktör|publiceringsredaktör|"
             r"nyhetsredaktör|redaktör och researcher|redaktör|reporter|programredigerare)\b",
             before,
-            re.I,
+            re.IGNORECASE,
         )
         if not role_match:
             continue
@@ -120,7 +118,7 @@ def scrape_public_emails(
 ) -> list[Contact]:
     try:
         text = visible_text(fetch_html(url))
-    except Exception as exc:
+    except requests.RequestException as exc:
         print(f"VARNING: kunde inte läsa {url}: {exc}", file=sys.stderr)
         FAILED.add(organisation)
         return []
@@ -137,7 +135,7 @@ def scrape_public_emails(
 def scrape_recent_section_authors(section_url: str, organisation: str, role: str, domain: str, max_articles: int = 20) -> list[Contact]:
     try:
         page = fetch_html(section_url)
-    except Exception as exc:
+    except requests.RequestException as exc:
         print(f"VARNING: kunde inte läsa sektion {section_url}: {exc}", file=sys.stderr)
         FAILED.add(organisation)
         return []
@@ -157,7 +155,7 @@ def scrape_recent_section_authors(section_url: str, organisation: str, role: str
     for url in links:
         try:
             raw = fetch_html(url)
-        except Exception:
+        except requests.RequestException:
             FAILED.add(organisation)
             continue
         for email in sorted({m.group(0).lower() for m in EMAIL_RE.finditer(visible_text(raw))}):
@@ -210,7 +208,7 @@ def main() -> None:
         try:
             client.run(UPSERT_SQL, [c.name, c.email, c.organisation, c.role, now_ms])
             ok += 1
-        except Exception as exc:
+        except (requests.RequestException, RuntimeError) as exc:
             print(f"FEL {c.name} <{c.email}>: {exc}", file=sys.stderr)
             fail += 1
     print(f"Synkat media till D1: {ok} ok, {fail} fel")

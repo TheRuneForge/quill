@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Delad Cloudflare D1-klient för alla sync-/export-/verify-skript.
 
 Ett enda ställe för auth, URL-bygge och felhantering mot D1:s HTTP-API, så att

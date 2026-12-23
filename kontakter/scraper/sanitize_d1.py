@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Sanitera befintlig mottagardata i D1 utan att skrapa nya källor.
 
 Behåller endast information som behövs för mottagarurvalet: person, område,
@@ -11,10 +10,10 @@ from __future__ import annotations
 
 import argparse
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import d1
 

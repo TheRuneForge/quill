@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Fyller i partibeteckning för redan skrapade kommun- och regionpolitiker i
 D1-tabellen `public_contacts`, genom att matcha namn mot Valmyndighetens öppna
@@ -30,7 +29,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
-
 from d1 import D1Client
 
 VAL_CSV_URL = "https://resultat.val.se/filer/val2022/info/nuvarande_ledamoter.csv"

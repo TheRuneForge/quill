@@ -1,8 +1,9 @@
-import json
-import pytest
-from pathlib import Path
 import importlib.util
+import json
 import sys
+from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRAPER = ROOT / "scraper"

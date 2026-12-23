@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Hämtar Sveriges riksdags 349 nuvarande ledamöter via riksdagens öppna API
 (data.riksdagen.se) och synkar till D1-tabellen `public_contacts`
@@ -24,7 +23,6 @@ import sys
 import time
 
 import requests
-
 from d1 import D1Client
 from mirror import remove_departed
 

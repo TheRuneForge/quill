@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Synkar regeringens 11 departement (registratorsadresser) till D1-tabellen
 `public_contacts` (area_type='regering').
@@ -18,7 +17,6 @@ import sys
 import time
 
 import requests
-
 from d1 import D1Client
 from mirror import remove_departed
 

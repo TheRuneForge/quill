@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Synka skrapad mottagardata till D1.
 
 Applikationsdata innehåller bara det som behövs för mottagarurvalet:
@@ -8,14 +7,13 @@ sparas inte i public_contacts; nämnd/organ hanteras separat.
 """
 
 import csv
-from pathlib import Path
 import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 import requests
-
 from d1 import D1Client
 from mirror import remove_departed
 from quill_common import normalize_party

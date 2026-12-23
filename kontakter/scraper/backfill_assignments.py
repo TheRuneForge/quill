@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Bakåtfyll relevanta politiska huvudnämnder/organ från Troman-profiler till D1.
 
 Endast organ som faktiskt är användbara som mottagarfilter sparas: kommun-/
@@ -31,9 +30,8 @@ import time
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-import requests
-
 import d1
+import requests
 import sources
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -89,7 +87,7 @@ def clean_text(fragment: str) -> str:
 
 def email_from_page(page_html: str) -> set[str]:
     emails = set()
-    for href in re.findall(r'href="(mailto:[^"]+)"', page_html, re.I):
+    for href in re.findall(r'href="(mailto:[^"]+)"', page_html, re.IGNORECASE):
         email = href[7:].split("?", 1)[0].strip().lower()
         if "@" in email:
             emails.add(email)
@@ -129,15 +127,15 @@ def normalize_body(raw_body: str) -> str | None:
 
 
 def bodies(page_html: str) -> list[str]:
-    match = re.search(r'id="engagementTable:tbody_element"(.*?)</table>', page_html, re.S | re.I)
+    match = re.search(r'id="engagementTable:tbody_element"(.*?)</table>', page_html, re.DOTALL | re.IGNORECASE)
     if not match:
-        match = re.search(r'<table[^>]*id="engagementTable"[^>]*>(.*?)</table>', page_html, re.S | re.I)
+        match = re.search(r'<table[^>]*id="engagementTable"[^>]*>(.*?)</table>', page_html, re.DOTALL | re.IGNORECASE)
     if not match:
         return []
     found: list[str] = []
     seen: set[str] = set()
-    for row in re.finditer(r"<tr[^>]*>(.*?)</tr>", match.group(1), re.S | re.I):
-        cells = re.findall(r"<td[^>]*>(.*?)</td>", row.group(1), re.S | re.I)
+    for row in re.finditer(r"<tr[^>]*>(.*?)</tr>", match.group(1), re.DOTALL | re.IGNORECASE):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", row.group(1), re.DOTALL | re.IGNORECASE)
         if not cells:
             continue
         body = normalize_body(clean_text(cells[0]))
@@ -167,6 +165,7 @@ def wrangler_json(sql: str) -> object:
         cwd=REPO_ROOT / "app",  # the pinned wrangler lives in app/node_modules
         text=True,
         capture_output=True,
+        check=False,
     )
     if proc.returncode != 0:
         if proc.stdout:
@@ -293,6 +292,7 @@ def write_batch(batch: list[tuple[str, tuple[str, set[str]]]], now_ms: int, numb
         proc = subprocess.run(
             wrangler_args() + ["--file", str(tmp_path), "--yes"],
             cwd=REPO_ROOT / "app",  # the pinned wrangler lives in app/node_modules
+            check=False,
         )
         if proc.returncode != 0:
             sys.exit(
@@ -375,7 +375,7 @@ def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, in
         base = re.match(r"(https?://[^/]+)", region["url"])
         if not base:
             continue
-        person_paths = sorted(set(re.findall(r'href="(/person/[a-f0-9-]+)"', listing, re.I)))
+        person_paths = sorted(set(re.findall(r'href="(/person/[a-f0-9-]+)"', listing, re.IGNORECASE)))
         area_bodies = area_missing = area_unread = 0
         for person_path in person_paths:
             page = fetch(urljoin(base.group(1), person_path), timeout=20)
