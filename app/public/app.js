@@ -563,7 +563,10 @@ function askOAuthTotp() {
       });
       location.replace("/");
     } catch (err) {
-      $("#oauth-totp-error").innerHTML = `<div class="notice notice--error">${esc(err.message)}</div>`;
+      const host = $("#oauth-totp-error");
+      // Rutan kan ha stängts medan koden kontrollerades.
+      if (host) host.innerHTML = `<div class="notice notice--error">${esc(err.message)}</div>`;
+      else notice(err.message, "error");
     }
   };
 }

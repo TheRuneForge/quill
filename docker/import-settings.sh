@@ -22,11 +22,10 @@ if [ -f "${import}" ]; then
   # En rad som skulle kastas gör att hela filen sparas, så att inget försvinner obemärkt.
   # Byte order mark, som Windows-program kan skriva först, hör inte till raden.
   bom=$(printf '\357\273\277')
-  if ! awk -v bom="${bom}" 'NR == 1 && index($0, bom) == 1 { $0 = substr($0, length(bom) + 1) }
+  if ! bad=$(awk -v bom="${bom}" 'NR == 1 && index($0, bom) == 1 { $0 = substr($0, length(bom) + 1) }
       { sub(/\r$/, "") }
       !/^([A-Z][A-Z0-9_]*=|[[:space:]]*(#|$))/ { printf "%s%d", (bad++ ? ", " : ""), NR }
-      END { exit bad ? 1 : 0 }' "${import}" >/tmp/import-bad-lines; then
-    bad=$(cat /tmp/import-bad-lines)
+      END { exit bad ? 1 : 0 }' "${import}"); then
     echo "${import}: line ${bad} is not NAME=value or a # comment (save it as UTF-8). Nothing was imported." >&2
     exit 1
   fi

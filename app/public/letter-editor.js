@@ -187,6 +187,7 @@
       state.files = [];
       sessionStorage.removeItem("draft:subject");
       sessionStorage.removeItem("draft:body");
+      sessionStorage.removeItem("draft:sendKey");
       intros.clearSelection();
       intros.renderOptions($("#intro-options"));
       files.value = "";
@@ -214,9 +215,22 @@
   };
 
   // Samma brev till samma mottagare får samma nyckel tills utskicket har lyckats,
-  // även efter ”Tillbaka” eller omladdning. Ett ändrat utkast får en ny nyckel.
+  // även efter ”Tillbaka” eller omladdning. Konto och takt ingår inte, och
+  // ordningen spelar ingen roll: annars kunde ett nytt försök mejla alla igen.
   async function draftSendKey(payload) {
-    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    const sorted = (list) => (list || []).map((item) => JSON.stringify(item)).sort();
+    const identity = [
+      payload.letterHtml,
+      payload.introText,
+      payload.subject,
+      sorted(payload.areaNames),
+      sorted(payload.excludeParties),
+      sorted(payload.excludeEmails),
+      sorted(payload.includeRoles),
+      sorted(payload.includeEmails),
+      sorted(payload.attachments),
+    ];
+    const bytes = new TextEncoder().encode(JSON.stringify(identity));
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
       b.toString(16).padStart(2, "0"),
     ).join("");
@@ -297,13 +311,26 @@
           body: JSON.stringify({ ...payload, idempotencyKey: await draftSendKey(payload) }),
         });
         sessionStorage.removeItem("draft:sendKey");
+        if (data.alreadyCreated && data.status === "aborted") {
+          sendButton.disabled = false;
+          return notice(
+            "Ett tidigare utskick av samma brev är avbrutet. Se Utskick, och tryck igen om du vill skicka på nytt.",
+            "error",
+          );
+        }
         sessionStorage.removeItem("draft:subject");
         sessionStorage.removeItem("draft:body");
+      sessionStorage.removeItem("draft:sendKey");
         intros.clearSelection();
         state.files = [];
         state.jobs = null;
         state.oneTimeRecipients?.clear();
-        notice(`Utskicket startades för ${num(data.totalRecipients)} mottagare.`, "success");
+        notice(
+          data.alreadyCreated
+            ? "Utskicket var redan startat, så inget skickades en gång till."
+            : `Utskicket startades för ${num(data.totalRecipients)} mottagare.`,
+          "success",
+        );
         state.step = 1;
         go("jobs");
       } catch (error) {

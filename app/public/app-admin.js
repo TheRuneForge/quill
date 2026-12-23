@@ -86,7 +86,7 @@ async function adminAccounts(force = false) {
           body: JSON.stringify({ disabled: !a.disabled }),
         });
         adminCache.delete("accounts");
-        adminAccounts(true);
+        await adminAccounts(true);
       });
     if ($(".remove", d))
       $(".remove", d).onclick = () =>
@@ -94,7 +94,7 @@ async function adminAccounts(force = false) {
           if (!confirm(`Radera ${a.email}?`)) return;
           await api(`/api/admin/accounts/${a.id}`, { method: "DELETE" });
           adminCache.delete("accounts");
-          adminAccounts(true);
+          await adminAccounts(true);
         });
     host.append(d);
   }
@@ -215,12 +215,14 @@ async function boot() {
       sessionStorage.removeItem("pending:areaTypes");
       sessionStorage.setItem("pending:route", protectedRoute);
     }
-    // Efter Google eller Microsoft kan inloggningen vänta på 2FA-koden.
+    renderPublicHome($("#root"));
+    // Efter Google eller Microsoft kan inloggningen vänta på 2FA-koden. Startsidan
+    // visas först, så att den inte väntar på svaret.
     const oauthTotp = await api("/api/oauth-totp").catch(() => null);
     if (oauthTotp?.pending) {
       renderAuth();
       askOAuthTotp();
-    } else renderPublicHome($("#root"));
+    }
     return;
   }
   const resumeSend = sessionStorage.getItem("pending:startSend") === "1",

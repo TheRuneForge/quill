@@ -643,13 +643,26 @@ export async function findSendJobByIdempotencyKey(
   env: Env,
   accountId: string,
   key: string,
-): Promise<{ sendJobId: string; totalRecipients: number } | null> {
+): Promise<{
+  sendJobId: string;
+  totalRecipients: number;
+  alreadyCreated: true;
+  status: string;
+} | null> {
   const row = await env.DB.prepare(
-    "SELECT id, total_recipients FROM send_jobs WHERE account_id = ? AND idempotency_key = ?",
+    "SELECT id, total_recipients, status FROM send_jobs WHERE account_id = ? AND idempotency_key = ?",
   )
     .bind(accountId, key)
-    .first<{ id: string; total_recipients: number }>();
-  return row ? { sendJobId: row.id, totalRecipients: row.total_recipients } : null;
+    .first<{ id: string; total_recipients: number; status: string }>();
+  // Klienten måste kunna skilja ett redan skapat utskick från ett nytt.
+  return row
+    ? {
+        sendJobId: row.id,
+        totalRecipients: row.total_recipients,
+        alreadyCreated: true,
+        status: row.status,
+      }
+    : null;
 }
 
 export async function getSendJobsForAccount(env: Env, accountId: string) {

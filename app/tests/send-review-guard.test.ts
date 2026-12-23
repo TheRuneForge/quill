@@ -17,3 +17,11 @@ test("a pending second factor is shown after an external sign-in", () => {
   const boot = readFileSync(new URL("../public/app-admin.js", import.meta.url), "utf8");
   assert.match(boot, /api\("\/api\/oauth-totp"\)[\s\S]{0,120}renderAuth\(\);\s*askOAuthTotp\(\);/);
 });
+
+test("the send key follows the letter and recipients, not the account or order", () => {
+  const source = readFileSync(new URL("../public/letter-editor.js", import.meta.url), "utf8");
+  const identity = source.match(/const identity = \[[\s\S]*?\];/)?.[0] ?? "";
+  assert.match(identity, /sorted\(payload\.areaNames\)/);
+  assert.doesNotMatch(identity, /mailCredentialId|dailyLimit|switchAfterDays/);
+  assert.match(source, /data\.alreadyCreated && data\.status === "aborted"/);
+});
