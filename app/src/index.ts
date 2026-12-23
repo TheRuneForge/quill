@@ -621,7 +621,13 @@ const AUTHED_ROUTES: RouteDef[] = [
         const existing = idempotencyKey
           ? await findSendJobByIdempotencyKey(c.env, c.accountId, idempotencyKey)
           : null;
-        if (existing) return json(existing);
+        if (existing) {
+          // Jobbet kan vara det som den här begäran själv hann skapa.
+          const own = await c.env.DB.prepare("SELECT 1 FROM send_jobs WHERE letter_id = ? LIMIT 1")
+            .bind(letterId)
+            .first();
+          return json(own ? { ...existing, alreadyCreated: false } : existing);
+        }
         throw error;
       }
       const retentionMs = requestedRetentionMs(c.req);

@@ -23,5 +23,6 @@ test("the send key follows the letter and recipients, not the account or order",
   const identity = source.match(/const identity = \[[\s\S]*?\];/)?.[0] ?? "";
   assert.match(identity, /sorted\(payload\.areaNames\)/);
   assert.doesNotMatch(identity, /mailCredentialId|dailyLimit|switchAfterDays/);
-  assert.match(source, /data\.alreadyCreated && data\.status === "aborted"/);
+  assert.match(source, /\["aborted", "cancelled"\]\.includes\(data\.status\)/);
+  assert.match(source, /if \(!data\.reachedCount\) \{\s*sessionStorage\.removeItem\("draft:sendKey"\);/);
 });

@@ -310,17 +310,25 @@
           method: "POST",
           body: JSON.stringify({ ...payload, idempotencyKey: await draftSendKey(payload) }),
         });
-        sessionStorage.removeItem("draft:sendKey");
-        if (data.alreadyCreated && data.status === "aborted") {
+        if (data.alreadyCreated && ["aborted", "cancelled"].includes(data.status)) {
           sendButton.disabled = false;
+          // Har ingen nåtts kan brevet skickas på nytt. Annars behålls nyckeln,
+          // så att de som redan fått brevet inte får det en gång till.
+          if (!data.reachedCount) {
+            sessionStorage.removeItem("draft:sendKey");
+            return notice(
+              "Det tidigare utskicket av brevet stoppades innan något skickades. Tryck igen för att skicka.",
+              "error",
+            );
+          }
           return notice(
-            "Ett tidigare utskick av samma brev är avbrutet. Se Utskick, och tryck igen om du vill skicka på nytt.",
+            `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Ta bort dem ur urvalet eller ändra brevet innan du skickar igen.`,
             "error",
           );
         }
+        sessionStorage.removeItem("draft:sendKey");
         sessionStorage.removeItem("draft:subject");
         sessionStorage.removeItem("draft:body");
-      sessionStorage.removeItem("draft:sendKey");
         intros.clearSelection();
         state.files = [];
         state.jobs = null;
