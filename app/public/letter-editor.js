@@ -231,12 +231,13 @@
   function reportStoppedSend(data) {
     if (!data.reachedCount) {
       sessionStorage.removeItem("draft:sendKey");
-      return notice(
+      notice(
         "Det tidigare utskicket av brevet stoppades innan något skickades. Tryck igen för att skicka.",
         "error",
       );
+      return;
     }
-    return notice(
+    notice(
       `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Ta bort dem ur urvalet eller ändra brevet innan du skickar igen.`,
       "error",
     );
@@ -297,23 +298,28 @@
       const sendButton = $("#send-now");
       if (sendButton.disabled) return;
       const credential = $("#credential").value;
-      if (!credential) return notice("Välj mailkonto.", "error");
+      if (!credential) {
+        notice("Välj mailkonto.", "error");
+        return;
+      }
       let letterHtml;
       try {
         letterHtml = t.sanitizeHtml(bodyHtml);
         const text = t.htmlToText(letterHtml, { validate: false });
         if (!text.trim()) throw new Error("Skriv ett brev först.");
       } catch (error) {
-        return notice(error instanceof Error ? error.message : "Kontrollera brevtexten.", "error");
+        notice(error instanceof Error ? error.message : "Kontrollera brevtexten.", "error");
+        return;
       }
       // Spärr mot dubbelklick; idempotensnyckeln täcker nya försök.
       sendButton.disabled = true;
-      let attachments;
+      let attachments = [];
       try {
         attachments = await readAttachments();
       } catch (error) {
         sendButton.disabled = false;
-        return notice(error instanceof Error ? error.message : "Bilagan kunde inte läsas.", "error");
+        notice(error instanceof Error ? error.message : "Bilagan kunde inte läsas.", "error");
+        return;
       }
       const val = (id) => ($(id).value.trim() ? Number($(id).value) : null);
       try {
@@ -334,7 +340,8 @@
         });
         if (data.alreadyCreated && ["aborted", "cancelled"].includes(data.status)) {
           sendButton.disabled = false;
-          return reportStoppedSend(data);
+          reportStoppedSend(data);
+          return;
         }
         sessionStorage.removeItem("draft:sendKey");
         sessionStorage.removeItem("draft:subject");
