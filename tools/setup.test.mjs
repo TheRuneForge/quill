@@ -337,8 +337,8 @@ test("the fixed names match wrangler.jsonc and nothing else is hard-coded there"
 
 test("README shows the exact Workers Builds commands", () => {
   const text = readFileSync(join(root, "README.md"), "utf8");
-  assert.ok(text.includes(`Build command: \`${BUILD_COMMAND}\``), `README.md: build command`);
-  assert.ok(text.includes(`Deploy command: \`${DEPLOY_COMMAND}\``), `README.md: deploy command`);
+  assert.ok(text.includes(`Build command: \`${BUILD_COMMAND}\``), "README.md: build command");
+  assert.ok(text.includes(`Deploy command: \`${DEPLOY_COMMAND}\``), "README.md: deploy command");
 });
 
 test("no GitHub workflow deploys; Workers Builds does", () => {
