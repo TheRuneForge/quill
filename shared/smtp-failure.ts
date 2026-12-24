@@ -1,6 +1,12 @@
 export class SmtpError extends Error {}
 /** Network-level failure (timeout, dropped connection): retry. */
 export class SmtpTransportError extends SmtpError {}
+/** Brevet skickades men servern bekräftade inget: det kan ha kommit fram. */
+export class UncertainDeliveryError extends Error {
+  constructor() {
+    super("Osäker leverans: servern bekräftade inte. Brevet kan ha kommit fram.");
+  }
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error ?? "");

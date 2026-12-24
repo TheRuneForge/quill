@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { findSendJobByIdempotencyKey, updateSendJobRate } from "../src/send";
+import { isTransientSmtpFailure, UncertainDeliveryError } from "../../shared/smtp-failure";
+import {
+  findSendJobByIdempotencyKey,
+  recoverStaleQueuedRecipients,
+  updateSendJobRate,
+} from "../src/send";
 
 // Kör avbryt och ta bort mot en riktig SQLite med appens migrationer.
 function setup() {
@@ -66,17 +71,19 @@ function setup() {
       queued_at: 1,
     });
   const onItsWay = (email: string) =>
-    insert("send_reservations", {
-      send_job_id: "job",
-      recipient_email: email,
-      account_id: "acc",
-      mail_credential_id: "cred",
-      reserved_at: Date.now(),
-      expires_at: Date.now() + 60_000,
-    });
+    db.prepare("UPDATE send_job_recipients SET attempted_at = ? WHERE recipient_email = ?").run(
+      Date.now(),
+      email,
+    );
+  const rows = () =>
+    db.prepare("SELECT recipient_email, status FROM send_job_recipients ORDER BY 1").all() as {
+      recipient_email: string;
+      status: string;
+    }[];
+  const job = () => db.prepare("SELECT * FROM send_jobs").get() as Record<string, unknown>;
   const lookup = () => findSendJobByIdempotencyKey(env, "acc", "key");
   const act = (action: "cancel" | "delete") => updateSendJobRate(env, "acc", "job", { action });
-  return { act, lookup, onItsWay };
+  return { act, lookup, onItsWay, rows, job, env };
 }
 
 test("cancelling before anything left the queue reaches nobody", async () => {
@@ -107,4 +114,48 @@ test("deleting a job that reached nobody removes it", async () => {
   await act("cancel");
   await act("delete");
   assert.equal(await lookup(), null);
+});
+
+test("a delivery that never reported back is closed instead of sent again", async () => {
+  const { onItsWay, rows, job, env } = setup();
+  onItsWay("a@x.example");
+  await recoverStaleQueuedRecipients(env, Date.now() + 3 * 60 * 60 * 1000);
+  assert.deepEqual(
+    rows().map((r) => r.status),
+    ["bounce", "pending"],
+  );
+  assert.equal(job().bounce_count, 1);
+});
+
+test("the consumer claims a recipient before mailing and guards a finished job", () => {
+  const queue = readFileSync(new URL("../src/send-queue.ts", import.meta.url), "utf8");
+  assert.ok(queue.indexOf("await claimDelivery(") < queue.indexOf("await sendOneMail("));
+  assert.match(queue, /if \(!\(err instanceof UncertainDeliveryError\)\)\s*await clearDeliveryMark/);
+  assert.match(queue, /if \(!job \|\| !\["pending", "sending"\]\.includes\(job\.status\)\) return;/);
+  assert.match(queue, /deleted_at IS NOT NULL\) THEN '' ELSE \?4 END/);
+});
+
+test("an unconfirmed delivery is never retried automatically", () => {
+  assert.equal(isTransientSmtpFailure(new UncertainDeliveryError()), false);
+  const smtp = readFileSync(new URL("../../shared/smtp.ts", import.meta.url), "utf8");
+  assert.match(smtp, /write\(`\$\{stuffed\}[\s\S]{0,120}throw new UncertainDeliveryError\(\);/);
+});
+
+test("retrying skips a recipient that may already have the letter", async () => {
+  const { act, onItsWay, rows, env } = setup();
+  onItsWay("a@x.example");
+  await act("cancel");
+  // Bara omläggningen testas, så mailkontot och kön behöver finnas men inget mer.
+  const credentials = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) =>
+    sql.includes("FROM mail_credentials")
+      ? { bind: () => ({ first: async () => ({ account_id: "acc", daily_cap: null }) }) }
+      : sql.includes("FROM accounts")
+        ? { bind: () => ({ first: async () => ({ daily_send_cap: 0 }) }) }
+        : credentials(sql)) as typeof env.DB.prepare;
+  await act("retry");
+  assert.deepEqual(
+    rows().map((r) => r.status),
+    ["cancelled", "pending"],
+  );
 });

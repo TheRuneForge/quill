@@ -32,7 +32,7 @@ test("disabled accounts are not sent for and their jobs are aborted", () => {
 
 test("deleting a job that sent today hides it and keeps the quota rows", () => {
   // Nyckeln måste finnas kvar, annars kan samma brev skickas en gång till.
-  assertSourceMatch(send, /UPDATE send_jobs SET deleted_at = \?1, content_delete_at = \?1, sent_count = \?2 WHERE id = \?3 AND account_id = \?4/);
+  assertSourceMatch(send, /UPDATE send_jobs SET deleted_at = \?1, content_delete_at = \?1, reached_count = \?2 WHERE id = \?3 AND account_id = \?4/);
   assert.doesNotMatch(send, /idempotency_key = NULL/);
   assertSourceMatch(send, /DELETE FROM send_job_recipients WHERE send_job_id = \?/);
   assertSourceMatch(send, /sj\.deleted_at IS NULL/);
