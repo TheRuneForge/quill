@@ -76,6 +76,10 @@ jobs:
                   detaljer: "Fynd nr: \(.number)\nRegel: \(.rule.id)\nAllvarlighet: \(.rule.severity // "okänd")\nPlats: \(.location.path):\(.location.start_line)\n\n\(.message.text // "")"
                 }]'
                 ;;
+              *)
+                echo "::error::Okänd källa: $1" >&2
+                return 1
+                ;;
             esac
           }
 
