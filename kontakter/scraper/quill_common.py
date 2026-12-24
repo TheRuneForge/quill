@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Delade hjälpfunktioner för parti- och mailto-hantering."""
 from __future__ import annotations
 

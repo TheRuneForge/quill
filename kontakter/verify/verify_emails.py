@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Periodisk verifiering av e-postadresser i D1-tabellen `public_contacts`
 (quill-projektet). Körs via cron/systemd-timer på en egen server — INTE
@@ -24,19 +23,21 @@ Miljövariabler som krävs (läses ur processmiljön, se d1.py):
   D1_DATABASE_UUID
 """
 
+import contextlib
 import os
 import random
+import re
 import smtplib
-import socket
 import string
 import sys
 import time
 from collections import defaultdict
 
+import dns.exception
 import dns.resolver
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scraper"))
-from d1 import D1Client  # noqa: E402
+from d1 import D1Client
 
 SMTP_TIMEOUT = 10
 DELAY_BETWEEN_DOMAINS = 1.5  # sekunder — var en god nätgranne, ingen brådska
@@ -53,7 +54,7 @@ def resolve_mx(domain: str):
     try:
         answers = dns.resolver.resolve(domain, "MX", lifetime=10)
         return sorted(((r.preference, str(r.exchange).rstrip(".")) for r in answers), key=lambda x: x[0])
-    except Exception:
+    except dns.exception.DNSException:
         return []
 
 
@@ -66,12 +67,12 @@ def _connect(mx_hosts: list[tuple[int, str]]) -> smtplib.SMTP | None:
             smtp.connect(host, 25)
             smtp.helo(HELO_NAME)
             return smtp
-        except (socket.error, smtplib.SMTPException):
+        except OSError:
             continue
     return None
 
 
-def _classify(code: int, is_catchall: bool) -> str:
+def _classify(code: int, is_catchall: bool, message: bytes = b"") -> str:
     """Översätter en RCPT TO-svarskod till en status.
 
     2xx = accepterad (giltig, eller osäker om domänen är catch-all).
@@ -82,7 +83,12 @@ def _classify(code: int, is_catchall: bool) -> str:
     if 250 <= code < 260:
         return "catchall_unverified" if is_catchall else "valid"
     if 500 <= code < 600:
-        return "dead"
+        # 5.7.x och liknande betyder att servern inte släpper in avsändaren,
+        # inte att adressen saknas.
+        if re.search(rb"sender", message, re.IGNORECASE):
+            return "rejected"
+        missing = code in (550, 551, 553) and not re.search(rb"\b5\.7\.\d|spam|block|denied|policy|reputation", message, re.IGNORECASE)
+        return "dead" if missing or re.search(rb"\b5\.1\.[1236]\b", message) else "rejected"
     if 400 <= code < 500:
         return "temporary"
     return f"unknown_code_{code}"
@@ -119,9 +125,9 @@ def probe_domain(domain: str, emails: list[str]) -> dict[str, str]:
         for e in emails:
             try:
                 smtp.mail(PROBE_FROM)
-                code, _ = smtp.rcpt(e)
+                code, message = smtp.rcpt(e)
                 smtp.rset()
-                results[e] = _classify(code, is_catchall)
+                results[e] = _classify(code, is_catchall, message)
             except smtplib.SMTPServerDisconnected:
                 # Många MX-servrar rate-limitar antalet RCPT per anslutning och
                 # stänger den. Återanslut EN gång och testa om denna adress, så
@@ -132,21 +138,17 @@ def probe_domain(domain: str, emails: list[str]) -> dict[str, str]:
                     break
                 try:
                     smtp.mail(PROBE_FROM)
-                    code, _ = smtp.rcpt(e)
+                    code, message = smtp.rcpt(e)
                     smtp.rset()
-                    results[e] = _classify(code, is_catchall)
+                    results[e] = _classify(code, is_catchall, message)
                 except smtplib.SMTPException as err:
                     results[e] = f"error_{type(err).__name__}"
             except smtplib.SMTPException as err:
                 results[e] = f"error_{type(err).__name__}"
     finally:
-        try:
+        # Servern har ofta redan stängt anslutningen, och resultaten är redan insamlade.
+        with contextlib.suppress(OSError):
             smtp.quit()
-        except Exception:
-            # Städning i finally: servern har ofta redan stängt anslutningen
-            # när vi kommer hit. Ett fel här får inte maskera resultaten som
-            # redan samlats in — de returneras nedan oavsett.
-            pass
 
     return results
 
@@ -174,7 +176,7 @@ def main():
         print(f"[{i}/{len(by_domain)}] {domain} ({len(emails)} adresser)...")
         try:
             status_by_email = probe_domain(domain, emails)
-        except Exception as err:
+        except (OSError, ValueError) as err:
             print(f"  OVÄNTAT FEL för {domain}: {err}", file=sys.stderr)
             status_by_email = {e: "error_unexpected" for e in emails}
 
@@ -182,7 +184,8 @@ def main():
             status = status_by_email.get(email, "unknown")
             counts[status] += 1
             client.run(
-                "UPDATE public_contacts SET verification_status = ?, last_verified_at = ? WHERE id = ?",
+                "UPDATE public_contacts SET verification_status = ?, last_verified_at = ? WHERE id = ? "
+                "AND COALESCE(verification_status, '') <> 'dead_via_send'",
                 [status, now_ms, contact_id],
             )
 
