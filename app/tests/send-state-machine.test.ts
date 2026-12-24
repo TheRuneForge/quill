@@ -298,7 +298,7 @@ test("ingen kombination tappar, dubblerar eller felredovisar ett brev", async ()
 
 for (const [outcome, table, event] of [
   ["credential", "send_jobs", "UPDATE OF status"],
-  ["permanent", "send_log", "INSERT"],
+  ["permanent", "send_job_recipients", "UPDATE OF status"],
 ] as const)
   test(`ett misslyckat skrivande efter ${outcome}-fel gör inte brevet osäkert`, async () => {
     const w = await world();
@@ -328,3 +328,16 @@ for (const [outcome, table, event] of [
     assert.equal(row.attempted_at, null);
     assert.equal(row.status, outcome === "permanent" ? "bounce" : "queued");
   });
+
+test("ett nekat brev redovisas även när loggen inte går att skriva", async () => {
+  const w = await world();
+  smtp.deliverForTest = async (to) => {
+    if (to === A) throw failures.permanent();
+  };
+  w.db.exec("CREATE TRIGGER fail BEFORE INSERT ON send_log WHEN NEW.status = 'bounce' BEGIN SELECT RAISE(ABORT, 'avbrott'); END");
+  await send.enqueuePendingRecipientsForJob(w.env, "job", 10);
+  await drain(w);
+
+  const job = w.db.prepare("SELECT status, sent_count, bounce_count FROM send_jobs").get();
+  assert.deepEqual({ ...job }, { status: "done", sent_count: 1, bounce_count: 1 });
+});

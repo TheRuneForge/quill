@@ -251,7 +251,7 @@ async function processJobMessages(
           continue;
         }
         if (isTransientSmtpFailure(err) && queueMsg.attempts < TRANSIENT_SMTP_MAX_ATTEMPTS) {
-          await clearAttemptStatement(env, m, errorMsg).run();
+          await clearAttempt(env, m, errorMsg);
           queueMsg.retry({ delaySeconds: transientSmtpRetryDelaySeconds(queueMsg.attempts) });
           continue;
         }
@@ -294,8 +294,8 @@ async function processJobMessages(
     )
       .bind(aborted ? "aborted" : "sending", sendJobId, credentialId)
       .run();
-    await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
   }
+  await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
   await maybeFinishJob(env, sendJobId);
 }
 
@@ -427,11 +427,16 @@ async function logSend(
     // En leverans loggas först: loggen är beviset även om raden inte kan skrivas.
     await log.run();
     await row.run();
-  } else if (uncertain) {
-    await env.DB.batch([log, row]);
   } else {
-    // Går inget att skriva görs ett nytt försök, så att brevet inte räknas som osäkert.
-    await orClearAttempt(env, m, error ?? "", () => env.DB.batch([log, row]));
+    // Raden skrivs först, så att utfallet finns även om loggen inte går att skriva.
+    // Går raden inte att skriva görs ett nytt försök, om brevet säkert inte gick iväg.
+    if (uncertain) await row.run();
+    else await orClearAttempt(env, m, error ?? "", () => row.run());
+    try {
+      await log.run();
+    } catch (logError) {
+      console.error("send log write failed", logError);
+    }
   }
   // Outcomes from a user-supplied SMTP server must not change the contact
   // registry shared by every account.
@@ -457,6 +462,18 @@ function clearAttemptStatement(env: Env, m: SendJobMessage, error: string) {
       WHERE send_job_id = ? AND recipient_email = ?`,
   ).bind(error.slice(0, 300), m.sendJobId, m.recipientEmail);
 }
+// Märkningen får inte bli kvar på ett brev som säkert inte gick iväg.
+async function clearAttempt(env: Env, m: SendJobMessage, error: string): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      await clearAttemptStatement(env, m, error).run();
+      return;
+    } catch (clearError) {
+      if (tries >= 3) throw clearError;
+      await sleep(200 * tries);
+    }
+  }
+}
 // Misslyckas skrivningen ska kön kunna försöka igen, inte fastna på märkningen.
 async function orClearAttempt(
   env: Env,
@@ -467,7 +484,9 @@ async function orClearAttempt(
   try {
     await write();
   } catch (writeError) {
-    await clearAttemptStatement(env, m, error).run();
+    await clearAttempt(env, m, error).catch((clearError) =>
+      console.error("delivery mark could not be cleared", clearError),
+    );
     throw writeError;
   }
 }
