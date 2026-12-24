@@ -420,7 +420,8 @@ async function logSend(
   await env.DB.prepare(
     `UPDATE send_job_recipients SET status=?1,finished_at=?2,error=?3
       WHERE send_job_id=?4 AND recipient_email=?5
-        AND (?1='ok' OR (status!='pending' AND (status!='queued' OR queued_at=?6)))`,
+        AND (?1='ok' OR (status!='pending'
+          AND (status!='queued' OR queued_at=?6 OR attempted_at IS NOT NULL)))`,
   )
     .bind(status, now, error, m.sendJobId, m.recipientEmail, m.queuedAt)
     .run();

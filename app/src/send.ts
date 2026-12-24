@@ -560,8 +560,8 @@ const LOGGED_OK_SQL = `EXISTS (SELECT 1 FROM send_log l
 async function closeUnreportedAttempts(env: Env, cutoff: number, now: number): Promise<void> {
   // En påbörjad leverans som inte har rapporterats, även en som avbröts på vägen.
   const attempted = "status IN ('queued', 'cancelled') AND attempted_at IS NOT NULL AND attempted_at <= ?1";
-  // Gäller även köade rader från före attempted_at. Avbrutna sådana fångas av
-  // ett nytt försök, så att cronen inte söker igenom dem varje minut.
+  // Gäller även köade rader från före attempted_at. Avbrutna sådana stäms av en
+  // gång i migrationen, så att cronen inte söker igenom dem varje minut.
   const logged = `status IN ('queued', 'cancelled')
     AND COALESCE(attempted_at, queued_at) <= ?1 AND ${LOGGED_OK_SQL}`;
   // Även utskick utan något kvar att göra, om arbetaren stannade före sluträkningen.

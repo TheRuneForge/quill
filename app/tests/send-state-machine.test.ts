@@ -201,6 +201,16 @@ async function scenario(first: Outcome, action: Action, second: Outcome) {
 
   await send.enqueuePendingRecipientsForJob(w.env, "job", 10);
   await drain(w);
+  // Utan att klockan går: återhämtningen ska inte behövas för att bli klar.
+  await send.enqueuePendingUserSendJobs(w.env);
+  await drain(w);
+  const snapshot = () =>
+    JSON.stringify([
+      w.db.prepare("SELECT status, sent_count, bounce_count FROM send_jobs").all(),
+      w.db.prepare("SELECT recipient_email, status FROM send_job_recipients ORDER BY 1").all(),
+    ]);
+  const settled = snapshot();
+  const attemptsWhenSettled = attempts[A].length + attempts[B].length;
   for (let round = 0; round < 3; round++) {
     await send.recoverStaleQueuedRecipients(w.env, Date.now() + 3 * 60 * 60 * 1000);
     await send.enqueuePendingUserSendJobs(w.env);
@@ -223,6 +233,8 @@ async function scenario(first: Outcome, action: Action, second: Outcome) {
     if (!ok) problems.push(`${first} ${action} ${second}: ${what} [${state()}]`);
   };
 
+  check(snapshot() === settled, "behövde återhämtningen för att bli rätt");
+  check(attempts[A].length + attempts[B].length === attemptsWhenSettled, "sen leverans");
   for (const email of [A, B]) {
     const reached = attempts[email].findIndex((o) => o === "ok" || o === "uncertain");
     check(reached === -1 || reached === attempts[email].length - 1, `${email} kan få brevet två gånger`);
