@@ -58,10 +58,9 @@ jobs:
           EXEMPT_PREFIXES = ("dependabot/", "renovate/", "release-please--")
           EXEMPT_LABELS = {"keep"}
           BASE = os.environ.get("SHREDDER_BASE", "origin/main")
-          MARK = "<!-- shredder -->"
 
           def sh(*args, check=True):
-              r = subprocess.run(args, capture_output=True, text=True, check=False)
+              r = subprocess.run(args, capture_output=True, text=True, errors="replace", check=False)
               if check and r.returncode != 0:
                   raise RuntimeError(f"{' '.join(args)} -> {r.stderr.strip()}")
               return r.stdout
@@ -79,12 +78,12 @@ jobs:
 
           def added_lines(head):
               diff = sh("git", "diff", "--unified=0", f"{BASE}...{head}", "--", ".", *SKIP_PATHS)
-              out = set()
+              out = []
               for l in diff.splitlines():
                   if l.startswith("+") and not l.startswith("+++"):
                       s = l[1:].strip()
                       if len(s) >= 8 and re.search(r"\w", s):
-                          out.add(s)
+                          out.append(s)
               return out
 
           def similarity_check(pr):
@@ -97,11 +96,12 @@ jobs:
               for s in shredded:
                   ref = f"refs/shredded/{s['number']}"
                   sh("git", "fetch", "-q", "origin", f"pull/{s['number']}/head:{ref}", check=False)
-                  try: old |= added_lines(ref)
-                  except RuntimeError: pass
-              pct = round(100 * len(new & old) / len(new))
+                  try: old.update(added_lines(ref))
+                  except RuntimeError: pass  # en gammal PR vars huvud inte kan läsas hoppas över
+              matched = sum(line in old for line in new)
+              pct = 100 * matched // len(new)  # avrundas nedåt, så att texten aldrig visar gränsen i onödan
               print(f"Likhet mot raderade PR:er: {pct}% av {len(new)} rader (gräns {THRESHOLD}%)")
-              return pct if pct >= THRESHOLD else None
+              return pct if 100 * matched >= THRESHOLD * len(new) else None
 
           # ---------------- strikes ----------------
           def failed_shas(pr):
@@ -130,23 +130,41 @@ jobs:
 
           # ---------------- åtgärder ----------------
           def comment(n, body):
-              sh("gh", "pr", "comment", str(n), "--repo", REPO, "--body", MARK + "\n" + body)
+              sh("gh", "pr", "comment", str(n), "--repo", REPO, "--body", body)
+
+          def already_reported(n, mark):
+              comments = json.loads(sh("gh", "pr", "view", str(n), "--repo", REPO, "--json", "comments"))["comments"]
+              return any(mark in c["body"] for c in comments)
+
+          def delete_branch(branch, sha):
+              """Raderar grenen bara om den fortfarande pekar på sha. git avgör det atomärt."""
+              ref = f"refs/heads/{branch}"
+              sh("git", "push", "-q", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}")
 
           def shred(pr, reason_title, details):
-              n, branch = pr["number"], pr["headRefName"]
+              n, head = pr["number"], pr["headRefOid"]
+              # Läs om PR:en: ett nytt huvud, etiketten keep eller en stängning upphäver beslutet.
+              now = pr_info(n)
+              if now["state"] != "OPEN" or now["headRefOid"] != head or exempt(now):
+                  print("PR:en har ändrats sedan bedömningen; gör inget"); return
+              mark = f"<!-- shredder {head} -->"
               mode = "" if ENABLED else "**Torrkörning (SHREDDER_ENABLED är inte 'true'): inget raderas.**\n\n"
-              body = f"{mode}### Shredder: {reason_title}\n\n{details}\n\n"
+              body = f"{mark}\n{mode}### Shredder: {reason_title}\n\n{details}\n\n"
               body += ("PR:en stängs och grenen raderas. Arbetet görs om från `main`." if ENABLED
                        else "Med aktiv shredder hade PR:en stängts och grenen raderats.")
-              comment(n, body)
               if not ENABLED:
+                  if not already_reported(n, mark):
+                      comment(n, body)
                   return
+              # Grenen först: misslyckas det har inget annat hunnit göras.
+              if not now["isCrossRepository"]:
+                  sh("gh", "auth", "setup-git")
+                  delete_branch(now["headRefName"], head)
               sh("gh", "label", "create", "shredded", "--repo", REPO, "--color", "B60205",
                  "--description", "Raderad av shredder", "--force", check=False)
               sh("gh", "pr", "edit", str(n), "--repo", REPO, "--add-label", "shredded")
-              sh("gh", "pr", "close", str(n), "--repo", REPO)
-              if not pr["isCrossRepository"]:
-                  sh("gh", "api", "-X", "DELETE", f"repos/{REPO}/git/refs/heads/{branch}", check=False)
+              sh("gh", "pr", "close", str(n), "--repo", REPO, check=False)  # redan stängd när grenen försvann
+              comment(n, body)
 
           def main():
               with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
