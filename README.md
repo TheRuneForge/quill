@@ -183,6 +183,19 @@ Har du dessutom ställt in Cloudflare Access (se `ADMIN_EMAIL` ovan) loggar `htt
 
 Det gamla Deploy-arbetsflödet använde dessa hemligheter i repot, som nu är oanvända och kan raderas när du vill: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PUBLIC_HOST`, `SYSTEM_FROM_ADDRESS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `D1_DATABASE_NAME`, `D1_DATABASE_ID`, `KV_SESSIONS_ID`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`, `SYSTEM_SMTP_USER`, `FEEDBACK_NOTIFY_EMAIL`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_MICROSOFT_CLIENT_ID`, `THEME_KEY_PREFIX`, `THEME_COOKIE_DOMAIN`, `SITE_FAMILY` och `DONATION_HTML`. Kopiera först de icke-hemliga till byggvariablerna.
 
+## Kontaktregistret
+
+Skripten i `kontakter/` hämtar offentliga kontaktuppgifter och speglar dem i D1: den som inte längre finns i en källa tas bort. Krymper en källa till under hälften raderas ingenting, eftersom det oftast betyder att hämtningen är trasig. Kör dem en gång i kvartalet.
+
+Källistorna ligger utanför repot (se `kontakter/sources.example/`). Registren för kommuner och regioner kan sökas upp automatiskt; områden utan träff listas i `saknas.txt` och fylls i för hand:
+
+```sh
+mkdir -p ~/quill-sources
+CONTACT_SOURCES_DIR=~/quill-sources python3 kontakter/scraper/discover_sources.py
+```
+
+Hela uppdateringen körs med `kontakter/scraper/quarterly_refresh.sh`. Den behöver `CONTACT_SOURCES_DIR` och, för att skriva till D1, variablerna `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` och `D1_DATABASE_ID`. Ange dem i en fil utanför repot och peka ut den med `QUILL_ENV_FILE`. Ge tokenet bara behörigheten D1: Edit.
+
 ## Utveckla
 
 ```sh

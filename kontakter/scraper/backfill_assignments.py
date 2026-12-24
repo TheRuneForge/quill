@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Bakåtfyll relevanta politiska huvudnämnder/organ från Troman-profiler till D1.
 
 Endast organ som faktiskt är användbara som mottagarfilter sparas: kommun-/
@@ -31,15 +30,16 @@ import time
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-import requests
-
 import d1
+import requests
 import sources
+from public_proxy import public_session
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 D1_NAME = os.environ.get("D1_DATABASE_NAME", "quill")
-CACHE_PATH = Path("/tmp/quill-assignments-backfill.json")
+CACHE_PATH = REPO_ROOT / "kontakter" / "resultat" / "assignments-backfill.json"
 BATCH_PEOPLE = 200
+CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 # Dessa namn beskriver inte en avgränsad huvudnämnd som är rimlig att rikta ett
 # massutskick mot. Filtreringen görs här, vid källan, så bruset aldrig lagras.
@@ -70,7 +70,7 @@ def fetch(url: str, timeout: int = 30) -> str | None:
         print("  FEL: ogiltig käll-URL", file=sys.stderr, flush=True)
         return None
     try:
-        response = requests.get(
+        response = public_session().get(
             url,
             headers={"User-Agent": "Quill scraper/1.0"},
             timeout=timeout,
@@ -89,7 +89,7 @@ def clean_text(fragment: str) -> str:
 
 def email_from_page(page_html: str) -> set[str]:
     emails = set()
-    for href in re.findall(r'href="(mailto:[^"]+)"', page_html, re.I):
+    for href in re.findall(r'href="(mailto:[^"]+)"', page_html, re.IGNORECASE):
         email = href[7:].split("?", 1)[0].strip().lower()
         if "@" in email:
             emails.add(email)
@@ -129,15 +129,15 @@ def normalize_body(raw_body: str) -> str | None:
 
 
 def bodies(page_html: str) -> list[str]:
-    match = re.search(r'id="engagementTable:tbody_element"(.*?)</table>', page_html, re.S | re.I)
+    match = re.search(r'id="engagementTable:tbody_element"(.*?)</table>', page_html, re.DOTALL | re.IGNORECASE)
     if not match:
-        match = re.search(r'<table[^>]*id="engagementTable"[^>]*>(.*?)</table>', page_html, re.S | re.I)
+        match = re.search(r'<table[^>]*id="engagementTable"[^>]*>(.*?)</table>', page_html, re.DOTALL | re.IGNORECASE)
     if not match:
         return []
     found: list[str] = []
     seen: set[str] = set()
-    for row in re.finditer(r"<tr[^>]*>(.*?)</tr>", match.group(1), re.S | re.I):
-        cells = re.findall(r"<td[^>]*>(.*?)</td>", row.group(1), re.S | re.I)
+    for row in re.finditer(r"<tr[^>]*>(.*?)</tr>", match.group(1), re.DOTALL | re.IGNORECASE):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", row.group(1), re.DOTALL | re.IGNORECASE)
         if not cells:
             continue
         body = normalize_body(clean_text(cells[0]))
@@ -167,6 +167,7 @@ def wrangler_json(sql: str) -> object:
         cwd=REPO_ROOT / "app",  # the pinned wrangler lives in app/node_modules
         text=True,
         capture_output=True,
+        check=False,
     )
     if proc.returncode != 0:
         if proc.stdout:
@@ -223,19 +224,21 @@ def sql_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def save_cache(changes: dict[str, tuple[str, set[str]]], now_ms: int) -> None:
+def save_cache(changes: dict[str, tuple[str, set[str]]], now_ms: int, complete: list[str]) -> None:
     payload = {
         "created_at_ms": now_ms,
+        "complete_areas": complete,
         "changes": {
             pid: {"area_name": area, "bodies": sorted(person_bodies, key=str.casefold)}
             for pid, (area, person_bodies) in changes.items()
         },
     }
+    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     CACHE_PATH.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     print(f"Skrapresultatet cachelagrat i {CACHE_PATH}.", flush=True)
 
 
-def load_cache() -> tuple[dict[str, tuple[str, set[str]]], int] | None:
+def load_cache() -> tuple[dict[str, tuple[str, set[str]]], int, list[str]] | None:
     if not CACHE_PATH.exists():
         return None
     try:
@@ -247,11 +250,12 @@ def load_cache() -> tuple[dict[str, tuple[str, set[str]]], int] | None:
             if item.get("area_name") and item.get("bodies")
         }
         now_ms = int(payload.get("created_at_ms") or int(time.time() * 1000))
+        complete = [str(a) for a in payload.get("complete_areas", [])]
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
-    if not changes:
+    if not changes or time.time() * 1000 - now_ms > CACHE_MAX_AGE_MS:
         return None
-    return changes, now_ms
+    return changes, now_ms, complete
 
 
 def write_batch(batch: list[tuple[str, tuple[str, set[str]]]], now_ms: int, number: int, total: int) -> None:
@@ -290,6 +294,7 @@ def write_batch(batch: list[tuple[str, tuple[str, set[str]]]], now_ms: int, numb
         proc = subprocess.run(
             wrangler_args() + ["--file", str(tmp_path), "--yes"],
             cwd=REPO_ROOT / "app",  # the pinned wrangler lives in app/node_modules
+            check=False,
         )
         if proc.returncode != 0:
             sys.exit(
@@ -345,68 +350,90 @@ def write_assignments(changes: dict[str, tuple[str, set[str]]], now_ms: int) -> 
     print("Alla D1-batchar verifierade; backfill-cachen borttagen.", flush=True)
 
 
-def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, int]:
+def remove_left_assignments(complete: list[str], now_ms: int) -> None:
+    """Uppdrag som inte sågs vid en fullständig läsning av området har upphört."""
+    for area_name in complete:
+        counts = find_result_rows(wrangler_json(
+            "SELECT COUNT(*) AS total, SUM(last_scraped_at >= "
+            f"{now_ms}) AS seen FROM public_contact_assignments "
+            f"WHERE source = 'troman' AND area_name = {sql_quote(area_name)};"
+        ))
+        total, seen = (int(counts[0].get(k) or 0) for k in ("total", "seen")) if counts else (0, 0)
+        if seen < total * 0.5:
+            print(f"VARNING: {area_name}: över hälften av uppdragen saknas. Inget raderas.", file=sys.stderr)
+            continue
+        wrangler_json(
+            "DELETE FROM public_contact_assignments WHERE source = 'troman' "
+            f"AND area_name = {sql_quote(area_name)} AND last_scraped_at < {now_ms};"
+        )
+
+
+def match_profile(page: str, area_name: str, politician_index) -> tuple[str | None, set[str]]:
+    """-> (kontaktens id eller None om profilen saknas i D1, profilens nämnder)."""
+    person_bodies = set(bodies(page))
+    emails = email_from_page(page)
+    if not person_bodies or not emails:
+        return "", set()
+    ids = (politician_index.get((area_name, email)) for email in emails)
+    return next((i for i in ids if i), None), person_bodies
+
+
+def scrape_area(region: dict, politician_index, changes) -> tuple[int, int, int, bool]:
+    """Läs ett områdes profiler in i ``changes``.
+
+    -> (personer, kopplingar, profiler utan D1-match, om allt gick att läsa).
+    """
+    area_name = region["namn"]
+    listing = fetch(region["url"])
+    base = re.match(r"(https?://[^/]+)", region["url"])
+    if not listing or not base:
+        return 0, 0, 0, False
+    people = linked = missing = unread = 0
+    for person_path in sorted(set(re.findall(r'href="(/person/[a-f0-9-]+)"', listing, re.IGNORECASE))):
+        page = fetch(urljoin(base.group(1), person_path), timeout=20)
+        if not page or "engagementTable" not in page:
+            unread += 1
+        if not page:
+            continue
+        contact_id, person_bodies = match_profile(page, area_name, politician_index)
+        if contact_id is None:
+            missing += 1
+        elif contact_id:
+            previous = changes.get(contact_id)
+            changes[contact_id] = (area_name, person_bodies | (previous[1] if previous else set()))
+            linked += len(person_bodies)
+            people += 1
+            time.sleep(0.05)
+    return people, linked, missing, bool(linked) and not unread
+
+
+def scrape_changes() -> tuple[dict[str, tuple[str, set[str]]], int, int, int, int, list[str]]:
     politician_index = load_politician_index()
     targets = [row for row in load_regioner() if row.get("typ") == "troman"]
     now_ms = int(time.time() * 1000)
     total_people = total_bodies = total_missing = 0
     changes: dict[str, tuple[str, set[str]]] = {}
+    complete: list[str] = []
 
     print(f"{len(targets)} Troman-kommuner/regioner att läsa.", flush=True)
     for index, region in enumerate(targets, 1):
-        area_name = region["namn"]
-        print(f"[{index}/{len(targets)}] {area_name}...", flush=True)
-        listing = fetch(region["url"])
-        if not listing:
-            continue
-        base = re.match(r"(https?://[^/]+)", region["url"])
-        if not base:
-            continue
-        person_paths = sorted(set(re.findall(r'href="(/person/[a-f0-9-]+)"', listing, re.I)))
-        area_bodies = area_missing = 0
-        for person_path in person_paths:
-            page = fetch(urljoin(base.group(1), person_path), timeout=20)
-            if not page:
-                continue
-            person_bodies = bodies(page)
-            emails = email_from_page(page)
-            if not person_bodies or not emails:
-                continue
+        print(f"[{index}/{len(targets)}] {region['namn']}...", flush=True)
+        people, linked, missing, whole = scrape_area(region, politician_index, changes)
+        if whole:
+            complete.append(region["namn"])
+        total_people += people
+        total_bodies += linked
+        total_missing += missing
+        print(f"  {linked} relevanta nämnd/organ-kopplingar hittade, {missing} profiler utan D1-match", flush=True)
 
-            contact_id = None
-            for email in emails:
-                contact_id = politician_index.get((area_name, email))
-                if contact_id:
-                    break
-            if not contact_id:
-                area_missing += 1
-                continue
-
-            previous = changes.get(contact_id)
-            body_set = set(person_bodies)
-            if previous:
-                body_set.update(previous[1])
-            changes[contact_id] = (area_name, body_set)
-            area_bodies += len(person_bodies)
-            total_people += 1
-            time.sleep(0.05)
-
-        total_bodies += area_bodies
-        total_missing += area_missing
-        print(
-            f"  {area_bodies} relevanta nämnd/organ-kopplingar hittade, "
-            f"{area_missing} profiler utan D1-match",
-            flush=True,
-        )
-
-    save_cache(changes, now_ms)
-    return changes, now_ms, total_people, total_bodies, total_missing
+    save_cache(changes, now_ms, complete)
+    return changes, now_ms, total_people, total_bodies, total_missing, complete
 
 
 def main() -> None:
     cached = load_cache()
     if cached:
-        changes, now_ms = cached
+        changes, now_ms, complete = cached
         total_people = len(changes)
         total_bodies = sum(len(v[1]) for v in changes.values())
         total_missing = 0
@@ -415,10 +442,15 @@ def main() -> None:
             f"{total_bodies} nämnd/organ-kopplingar. Ingen omskrapning behövs.",
             flush=True,
         )
+    if cached:
+        # Den som tagits bort sedan cachen skrevs finns inte längre att koppla till.
+        existing = set(load_politician_index().values())
+        changes = {pid: change for pid, change in changes.items() if pid in existing}
     else:
-        changes, now_ms, total_people, total_bodies, total_missing = scrape_changes()
+        changes, now_ms, total_people, total_bodies, total_missing, complete = scrape_changes()
 
     write_assignments(changes, now_ms)
+    remove_left_assignments(complete, now_ms)
     print(
         f"\nKlart: {total_people} personer, {total_bodies} relevanta nämnd/organ-kopplingar, "
         f"{total_missing} profiler utan D1-match.",

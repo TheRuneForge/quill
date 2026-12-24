@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Sanitera befintlig mottagardata i D1 utan att skrapa nya källor.
 
 Behåller endast information som behövs för mottagarurvalet: person, område,
@@ -11,10 +10,10 @@ from __future__ import annotations
 
 import argparse
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import d1
 
@@ -66,7 +65,8 @@ WHERE area_type IN ('kommun', 'region')
   AND {IRRELEVANT_ROLE_SQL};
 
 UPDATE public_contacts
-SET party = CASE LOWER(TRIM(party))
+-- SQLite gör bara om A-Z till gemener, så Ö hanteras för sig.
+SET party = CASE REPLACE(LOWER(TRIM(party)), 'Ö', 'ö')
   WHEN 's' THEN 'S'
   WHEN 'socialdemokraterna' THEN 'S'
   WHEN 'socialdemokratiska arbetarepartiet' THEN 'S'
@@ -108,7 +108,7 @@ WHERE party IS NOT NULL;
 UPDATE public_contacts
 SET party = NULL
 WHERE party IS NOT NULL
-  AND area_type <> 'eu'
+  AND area_type NOT IN ('eu', 'kyrka')
   AND party NOT IN ({KNOWN_PARTIES_SQL});
 
 UPDATE public_contacts SET role = NULL WHERE area_type NOT IN ('media', 'academia') AND role IS NOT NULL;
@@ -187,7 +187,7 @@ def dry_run() -> None:
     print("\nPartivärden före normalisering:")
     query("SELECT party, COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL GROUP BY party ORDER BY rows DESC, party LIMIT 200;")
     print("\nPartivärden som skulle tas bort efter normalisering:")
-    query("SELECT party, COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL AND area_type <> 'eu' AND UPPER(TRIM(party)) NOT IN (" + KNOWN_PARTIES_SQL + ") GROUP BY party ORDER BY rows DESC, party LIMIT 200;")
+    query("SELECT party, COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL AND area_type NOT IN ('eu','kyrka') AND UPPER(TRIM(party)) NOT IN (" + KNOWN_PARTIES_SQL + ") GROUP BY party ORDER BY rows DESC, party LIMIT 200;")
     print("\nDRY-RUN: inga ändringar skrevs. Kör med --apply efter granskning.")
 
 
@@ -214,7 +214,7 @@ def apply() -> None:
     print("\nEfterkontroll: kvarvarande EU-områden:")
     query("SELECT area_name, COUNT(*) AS rows FROM public_contacts WHERE area_type='eu' GROUP BY area_name;")
     print("\nEfterkontroll: okända partivärden (ska vara 0):")
-    query("SELECT COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL AND area_type <> 'eu' AND party NOT IN (" + KNOWN_PARTIES_SQL + ");")
+    query("SELECT COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL AND area_type NOT IN ('eu','kyrka') AND party NOT IN (" + KNOWN_PARTIES_SQL + ");")
     print("\nEfterkontroll: kvarvarande partivärden:")
     query("SELECT party, COUNT(*) AS rows FROM public_contacts WHERE party IS NOT NULL GROUP BY party ORDER BY rows DESC, party;")
 

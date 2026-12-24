@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/TheRuneForge/quill/compare/quill-v0.13.0...quill-v0.13.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* spegla kontaktkällorna säkert och sök upp registren ([#216](https://github.com/TheRuneForge/quill/issues/216)) ([e24914d](https://github.com/TheRuneForge/quill/commit/e24914dcfb832af58de5fbba2f8c51cc93ea60b8))
+
 ## [0.13.0](https://github.com/TheRuneForge/quill/compare/quill-v0.12.3...quill-v0.13.0) (2026-12-14)
 
 
