@@ -185,9 +185,7 @@ def _checked(page: dict, found: list[Contact]) -> list[Contact]:
     return found
 
 
-def main() -> None:
-    dry_run = "--dry-run" in sys.argv
-    config = sources.load("media")
+def collect(config: dict) -> list[Contact]:
     rows = [Contact(**c) for c in config.get("contacts", [])]
     for p in config.get("staff_pages", []):
         rows.extend(_checked(p, scrape_staff_page(p["url"], p["organisation"], p["role"], p["domain"])))
@@ -198,18 +196,11 @@ def main() -> None:
         rows.extend(_checked(p, found))
     for p in config.get("section_authors", []):
         rows.extend(scrape_recent_section_authors(p["url"], p["organisation"], p["role"], p["domain"]))
+    return dedupe(rows)
 
-    rows = dedupe(rows)
-    print(f"Nyhetsredaktioner: {len(rows)} kontakter")
-    for org in sorted({r.organisation for r in rows}):
-        print(f"  {org}: {sum(r.organisation == org for r in rows)}")
-    if dry_run:
-        for c in rows:
-            print(f"  {c.organisation:<22} {c.role:<46} {c.name} <{c.email}>")
-        return
 
-    # Skribenter i de senaste artiklarna är ett urval, så de organisationerna speglas inte.
-    sampled = {p["organisation"] for p in config.get("section_authors", [])}
+def sync(rows: list[Contact], sampled: set[str]) -> int:
+    """Skriv till D1 och spegla bort dem som lämnat. -> antal fel."""
     client = D1Client()
     now_ms = int(time.time() * 1000)
     before = {org: current_emails(client, "media", org) for org in {c.organisation for c in rows}}
@@ -225,6 +216,23 @@ def main() -> None:
     if not fail:
         for org in sorted({c.organisation for c in rows} - FAILED - sampled):
             fail += not remove_departed(client, "media", org, [c.email for c in rows if c.organisation == org], before[org])
+    return fail
+
+
+def main() -> None:
+    dry_run = "--dry-run" in sys.argv
+    config = sources.load("media")
+    rows = collect(config)
+    print(f"Nyhetsredaktioner: {len(rows)} kontakter")
+    for org in sorted({r.organisation for r in rows}):
+        print(f"  {org}: {sum(r.organisation == org for r in rows)}")
+    if dry_run:
+        for c in rows:
+            print(f"  {c.organisation:<22} {c.role:<46} {c.name} <{c.email}>")
+        return
+
+    # Skribenter i de senaste artiklarna är ett urval, så de organisationerna speglas inte.
+    fail = sync(rows, {p["organisation"] for p in config.get("section_authors", [])})
     if fail or FAILED:
         raise SystemExit(1)
 

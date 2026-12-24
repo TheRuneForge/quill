@@ -1191,7 +1191,7 @@ async def main():
 
     log.info("Klar. %d unika adresser från %d regioner.", len(alla), len(alla_people))
     if failed:
-        log.error(f"Inga adresser från: {', '.join(failed)}")
+        log.error("Inga adresser från: %s", ", ".join(failed))
     return failed
 
 
