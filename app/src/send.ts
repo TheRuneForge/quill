@@ -306,11 +306,15 @@ export async function releaseSendReservation(
   env: Env,
   sendJobId: string,
   recipientEmail: string,
+  queuedAt: number,
 ): Promise<void> {
+  // Har raden köats om hör reservationen till det nya försöket.
   await env.DB.prepare(
-    "DELETE FROM send_reservations WHERE send_job_id = ? AND recipient_email = ?",
+    `DELETE FROM send_reservations WHERE send_job_id = ?1 AND recipient_email = ?2
+       AND NOT EXISTS (SELECT 1 FROM send_job_recipients WHERE send_job_id = ?1
+         AND recipient_email = ?2 AND status = 'queued' AND queued_at != ?3)`,
   )
-    .bind(sendJobId, recipientEmail)
+    .bind(sendJobId, recipientEmail, queuedAt)
     .run();
 }
 

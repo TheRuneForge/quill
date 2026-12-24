@@ -245,9 +245,9 @@ async function processJobMessages(
         if (!(err instanceof UncertainDeliveryError))
           await clearDeliveryMark(env, sendJobId, m.recipientEmail, m.queuedAt);
         if (isMailCredentialFailure(err)) {
-          await recordBlockingSendError(env, m, errorMsg);
+          const blocks = await recordBlockingSendError(env, m, errorMsg);
           queueMsg.ack();
-          aborted = true;
+          if (blocks) aborted = true;
           continue;
         }
         if (isTransientSmtpFailure(err) && queueMsg.attempts < TRANSIENT_SMTP_MAX_ATTEMPTS) {
@@ -284,7 +284,7 @@ async function processJobMessages(
     } finally {
       // Held quota is released only once the send result is logged (or the send
       // is abandoned), so an abort elsewhere cannot free in-flight capacity.
-      await releaseSendReservation(env, sendJobId, m.recipientEmail);
+      await releaseSendReservation(env, sendJobId, m.recipientEmail, m.queuedAt);
     }
   }
   if (attempted > 0 || aborted) {
@@ -422,12 +422,13 @@ async function logSend(
     .bind(logId, m.sendJobId, m.accountId, m.recipientEmail, status, error, now)
     .run();
   // Har ett nytt försök tagit över raden får det gamla försökets misslyckande
-  // inte skriva över den. Att brevet kom fram gäller alltid.
+  // inte skriva över den, varken före eller efter att det nya blivit klart. Att
+  // brevet kom fram gäller alltid.
   await env.DB.prepare(
     `UPDATE send_job_recipients SET status=?1,finished_at=?2,error=?3
       WHERE send_job_id=?4 AND recipient_email=?5
-        AND (?1='ok' OR (status!='pending'
-          AND (status!='queued' OR queued_at=?6 OR attempted_at=?7)))`,
+        AND (?1='ok' OR (status NOT IN ('pending','ok') AND (attempted_at=?7
+          OR (attempted_at IS NULL AND (status!='queued' OR queued_at=?6)))))`,
   )
     .bind(status, now, error, m.sendJobId, m.recipientEmail, m.queuedAt, ownAttempt)
     .run();
@@ -449,18 +450,32 @@ async function logSend(
 }
 async function recordTransientSendError(env: Env, m: SendJobMessage, error: string): Promise<void> {
   await env.DB.prepare(
-    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND recipient_email=? AND status='queued'",
+    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND recipient_email=? AND status='queued' AND queued_at=?",
   )
-    .bind(error.slice(0, 300), m.sendJobId, m.recipientEmail)
+    .bind(error.slice(0, 300), m.sendJobId, m.recipientEmail, m.queuedAt)
     .run();
 }
-async function recordBlockingSendError(env: Env, m: SendJobMessage, error: string): Promise<void> {
+// Svarar om felet ska stoppa utskicket. Har ett nytt försök tagit över raden får
+// det pröva själv.
+async function recordBlockingSendError(
+  env: Env,
+  m: SendJobMessage,
+  error: string,
+): Promise<boolean> {
+  const row = await env.DB.prepare(
+    "SELECT status,queued_at FROM send_job_recipients WHERE send_job_id=? AND recipient_email=?",
+  )
+    .bind(m.sendJobId, m.recipientEmail)
+    .first<{ status: string; queued_at: number | null }>();
+  if (row?.status === "pending" || (row?.status === "queued" && row.queued_at !== m.queuedAt))
+    return false;
   await env.DB.prepare(
     "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND recipient_email=? AND status='queued'",
   )
     .bind(error.slice(0, 300), m.sendJobId, m.recipientEmail)
     .run();
   await markJobAborted(env, m.sendJobId, error, m.mailCredentialId);
+  return true;
 }
 async function markJobAborted(env: Env, sendJobId: string, reason: string, credentialId: string): Promise<void> {
   await env.DB.batch([
