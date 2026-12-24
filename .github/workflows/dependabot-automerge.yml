@@ -1,7 +1,10 @@
 name: Dependabot Auto-Merge
 
+# Vanlig pull_request: pull_request_target blockeras som standard och används inte här.
+# Dependabots token är läsande tills jobbet begär mer; forks får aldrig mer än läsning.
 on:
-  pull_request_target:
+  pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
@@ -12,33 +15,51 @@ concurrency:
 
 jobs:
   auto-merge:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-    runs-on: ubuntu-latest
-    if: >-
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.draft == false
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      COMMITS: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits
     steps:
+      # Godkänt är Dependabots egna signerade commits och ägarens "Update branch" i webben.
+      # Allt annat stänger av en redan påslagen auto-merge.
+      - name: Check commit authors
+        id: commits
+        run: |
+          foreign=$(gh api --paginate "$COMMITS" --jq '.[] | select(
+            (.commit.verification.verified | not) or
+            ((.author.login == "dependabot[bot]" and (.committer.login == "web-flow" or .committer.login == "dependabot[bot]")) or
+             (.author.login == "DataRunesmith" and .committer.login == "web-flow" and (.parents | length) == 2) | not)
+          ) | .sha')
+          if [ -z "$foreign" ]; then
+            echo "clean=true" >> "$GITHUB_OUTPUT"
+          elif [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+            gh pr merge --disable-auto "$PR_URL"
+          fi
+
       - name: Fetch Dependabot Metadata
         id: metadata
+        if: steps.commits.outputs.clean == 'true'
         uses: dependabot/fetch-metadata@v3.1.0
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
+          skip-commit-verification: true # kontrollen ovan är strängare och släpper in "Update branch"
 
       - name: Approve PR
-        run: gh pr review --approve "${{ github.event.pull_request.html_url }}"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        if: steps.commits.outputs.clean == 'true'
+        run: gh pr review --approve "$PR_URL"
 
       - name: Enable Auto-Merge
         if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-patch'
-        run: >-
-          gh pr merge --auto --squash
-          --match-head-commit "${{ github.event.pull_request.head.sha }}"
-          "${{ github.event.pull_request.html_url }}"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          steps.commits.outputs.clean == 'true' &&
+          (steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-patch')
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
