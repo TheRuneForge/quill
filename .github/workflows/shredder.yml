@@ -3,26 +3,29 @@ name: Shredder
 # Torrkörning tills repository-variabeln SHREDDER_ENABLED är 'true'.
 # - En PR vars aktuella huvud misslyckas som den tredje misslyckade körningen (per commit) stängs
 #   och grenen raderas, efter att alla kontroller på huvudet är klara och en rapport är skriven.
-# - En ny PR där minst SHREDDER_SIMILARITY procent (standard 60) av de tillagda raderna finns i
+# - En PR där minst SHREDDER_SIMILARITY procent (standard 60) av de tillagda raderna finns i
 #   tidigare raderade PR:er (etikett 'shredded') stängs och grenen raderas.
 # Undantag: grenar som börjar med dependabot/, renovate/ eller release-please--, samt etiketten 'keep'.
-# Körs med bas-grenens kod. PR-kod checkas aldrig ut eller körs.
+# Startar bara via workflow_run: koden tas från standardgrenen och PR-kod checkas aldrig ut
+# eller körs. PR:er från forks och utkast hanteras inte.
 
 on:
   workflow_run:
     workflows: ["CI", "Docs", "no-suppressions", "CodeQL"]
     types: [completed]
-  pull_request_target:
-    types: [opened, reopened, ready_for_review]
 
 permissions: {}
 
 concurrency:
-  group: shredder-${{ github.event.pull_request.number || github.event.workflow_run.head_branch }}
+  group: shredder-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 jobs:
   shredder:
+    # Aldrig för forks.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -49,7 +52,6 @@ jobs:
           import json, os, re, subprocess
 
           REPO = os.environ.get("GITHUB_REPOSITORY", "")
-          EVENT = os.environ.get("GITHUB_EVENT_NAME", "")
           ENABLED = os.environ.get("SHREDDER_ENABLED") == "true"
           THRESHOLD = int(os.environ.get("SHREDDER_SIMILARITY") or 60)   # procent
           MIN_LINES = int(os.environ.get("SHREDDER_MIN_LINES") or 20)
@@ -175,27 +177,23 @@ jobs:
           def main():
               with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
                   event = json.load(f)
-              if EVENT == "workflow_run":
-                  wr = event["workflow_run"]
-                  prs = wr.get("pull_requests") or []
-                  if not prs: print("Ingen PR kopplad (fork eller push); hoppar över"); return
-                  pr = pr_info(prs[0]["number"])
-              else:
-                  pr = pr_info(event["pull_request"]["number"])
-              if pr["state"] != "OPEN" or exempt(pr):
-                  print("PR stängd eller undantagen; hoppar över"); return
-              if EVENT == "workflow_run":
-                  failed = strike_check(pr)
-                  if failed:
-                      lines = []
-                      for sha, rs in failed.items():
-                          lines.append(f"- `{sha[:9]}`: " + ", ".join(f"[{r['workflowName']}]({r['url']})" for r in rs))
-                      shred(pr, f"{len(failed)} misslyckade körningar", "Misslyckade körningar per commit:\n" + "\n".join(lines))
-              else:
-                  sh("git", "fetch", "-q", "origin", f"pull/{pr['number']}/head", check=False)
-                  pct = similarity_check(pr)
-                  if pct is not None:
-                      shred(pr, f"{pct}% av koden är gammal", f"{pct}% av de tillagda raderna finns redan i tidigare raderade PR:er (gräns {THRESHOLD}%).")
+              prs = event["workflow_run"].get("pull_requests") or []
+              if not prs:
+                  print("Ingen PR kopplad (fork eller push); hoppar över"); return
+              pr = pr_info(prs[0]["number"])
+              if pr["state"] != "OPEN" or pr["isDraft"] or pr["isCrossRepository"] or exempt(pr):
+                  print("PR stängd, utkast, från en fork eller undantagen; hoppar över"); return
+              sh("git", "fetch", "-q", "origin", f"pull/{pr['number']}/head", check=False)
+              pct = similarity_check(pr)
+              if pct is not None:
+                  shred(pr, f"{pct}% av koden är gammal", f"{pct}% av de tillagda raderna finns redan i tidigare raderade PR:er (gräns {THRESHOLD}%).")
+                  return
+              failed = strike_check(pr)
+              if failed:
+                  lines = []
+                  for sha, rs in failed.items():
+                      lines.append(f"- `{sha[:9]}`: " + ", ".join(f"[{r['workflowName']}]({r['url']})" for r in rs))
+                  shred(pr, f"{len(failed)} misslyckade körningar", "Misslyckade körningar per commit:\n" + "\n".join(lines))
 
           if __name__ == "__main__":
               main()
