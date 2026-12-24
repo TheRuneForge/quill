@@ -57,7 +57,6 @@ jobs:
           WATCHED = json.loads(os.environ.get("SHREDDER_WATCHED") or "[]")
           EXEMPT_PREFIXES = ("dependabot/", "renovate/", "release-please--")
           EXEMPT_LABELS = {"keep"}
-          BASE = os.environ.get("SHREDDER_BASE", "origin/main")
 
           def sh(*args, check=True):
               r = subprocess.run(args, capture_output=True, text=True, errors="replace", check=False)
@@ -67,36 +66,43 @@ jobs:
 
           def pr_info(n):
               return json.loads(sh("gh", "pr", "view", str(n), "--repo", REPO, "--json",
-                                   "number,state,isDraft,headRefName,headRefOid,isCrossRepository,labels,url,commits"))
+                                   "number,state,isDraft,headRefName,headRefOid,isCrossRepository,labels,url,commits,baseRefName,baseRefOid"))
 
           def exempt(pr):
-              if pr["headRefName"].startswith(EXEMPT_PREFIXES): return True
+              if pr["headRefName"] == "main" or pr["headRefName"].startswith(EXEMPT_PREFIXES): return True
               return bool(EXEMPT_LABELS & {l["name"] for l in pr["labels"]})
 
           # ---------------- likhet ----------------
-          SKIP_PATHS = [":!*lock*", ":!*.lock", ":!CHANGELOG.md", ":!*.svg"]
+          SKIP_PATHS = [":!*.lock", ":!*package-lock.json", ":!*pnpm-lock.yaml", ":!CHANGELOG.md", ":!*.svg"]
 
-          def added_lines(head):
-              diff = sh("git", "diff", "--unified=0", f"{BASE}...{head}", "--", ".", *SKIP_PATHS)
-              out = []
-              for l in diff.splitlines():
-                  if l.startswith("+") and not l.startswith("+++"):
-                      s = l[1:].strip()
-                      if len(s) >= 8 and re.search(r"\w", s):
-                          out.append(s)
+          def added_lines(base, head):
+              """Alla tillagda rader, med förekomster, mot PR:ens egen målgren."""
+              diff = sh("git", "diff", "--unified=0", f"{base}...{head}", "--", ".", *SKIP_PATHS)
+              out, in_hunk = [], False
+              for l in diff.split("\n"):
+                  if l.startswith("diff --git "):
+                      in_hunk = False
+                  elif l.startswith("@@"):
+                      in_hunk = True
+                  elif in_hunk and l.startswith("+"):
+                      out.append(l[1:].strip())
               return out
+
+          def telling(line):
+              """Korta rader och klamrar säger inget om varifrån koden kommer."""
+              return len(line) >= 8 and re.search(r"\w", line) is not None
 
           def similarity_check(pr):
               shredded = json.loads(sh("gh", "pr", "list", "--repo", REPO, "--state", "closed", "--label", "shredded",
-                                       "--limit", "200", "--json", "number"))
-              new = added_lines(pr["headRefOid"])
+                                       "--limit", "200", "--json", "number,baseRefOid"))
+              new = added_lines(pr["baseRefOid"], pr["headRefOid"])
               if len(new) < MIN_LINES:
                   print(f"För få nya rader ({len(new)}), hoppar över likhetskontroll"); return None
               old = set()
               for s in shredded:
                   ref = f"refs/shredded/{s['number']}"
                   sh("git", "fetch", "-q", "origin", f"pull/{s['number']}/head:{ref}", check=False)
-                  try: old.update(added_lines(ref))
+                  try: old.update(filter(telling, added_lines(s["baseRefOid"], ref)))
                   except RuntimeError: pass  # en gammal PR vars huvud inte kan läsas hoppas över
               matched = sum(line in old for line in new)
               pct = 100 * matched // len(new)  # avrundas nedåt, så att texten aldrig visar gränsen i onödan
@@ -145,7 +151,7 @@ jobs:
               n, head = pr["number"], pr["headRefOid"]
               # Läs om PR:en: ett nytt huvud, etiketten keep eller en stängning upphäver beslutet.
               now = pr_info(n)
-              if now["state"] != "OPEN" or now["headRefOid"] != head or exempt(now):
+              if now["state"] != "OPEN" or now["headRefOid"] != head or now["baseRefName"] != pr["baseRefName"] or exempt(now):
                   print("PR:en har ändrats sedan bedömningen; gör inget"); return
               mark = f"<!-- shredder {head} -->"
               mode = "" if ENABLED else "**Torrkörning (SHREDDER_ENABLED är inte 'true'): inget raderas.**\n\n"
