@@ -7,6 +7,7 @@ import { memoryPrepare } from "./memory-d1.ts";
 import {
   findSendJobByIdempotencyKey,
   recoverStaleQueuedRecipients,
+  releaseSendReservation,
   updateSendJobRate,
 } from "../src/send";
 
@@ -131,7 +132,7 @@ test("a delivery that never reported back is closed instead of sent again", asyn
 test("the consumer claims a recipient before mailing and guards a finished job", () => {
   const queue = readFileSync(new URL("../src/send-queue.ts", import.meta.url), "utf8");
   assert.ok(queue.indexOf("await claimDelivery(") < queue.indexOf("await sendOneMail("));
-  assert.match(queue, /if \(!\(err instanceof UncertainDeliveryError\)\)\s*await clearDeliveryMark/);
+  assert.match(queue, /attempted_at=CASE WHEN \?4 THEN NULL ELSE attempted_at END/);
   assert.match(queue, /prepare\(FINISH_JOB_SQL\)/);
   assert.match(queue, /deleted_at IS NOT NULL\) THEN '' ELSE \?4 END/);
 });
@@ -204,12 +205,41 @@ test("a job left without anything to send is finished by the cron", async () => 
   assert.equal(job().sent_count, 2);
 });
 
+test("an overtaken attempt does not release the new attempt's reservation", async () => {
+  const { env } = setup();
+  await env.DB.prepare(
+    "UPDATE send_job_recipients SET status = 'queued', queued_at = 2 WHERE recipient_email = 'a@x.example'",
+  ).run();
+  await env.DB.prepare(
+    "INSERT INTO send_reservations (send_job_id, recipient_email, account_id, mail_credential_id, reserved_at, expires_at) VALUES ('job', 'a@x.example', 'acc', 'cred', 1, 2)",
+  ).run();
+  const held = async () =>
+    (await env.DB.prepare("SELECT COUNT(*) AS n FROM send_reservations").first<{ n: number }>())?.n;
+
+  await releaseSendReservation(env, "job", "a@x.example", 1);
+  assert.equal(await held(), 1);
+  await releaseSendReservation(env, "job", "a@x.example", 2);
+  assert.equal(await held(), 0);
+});
+
+test("a logged delivery does not count as still on its way", async () => {
+  const { act, onItsWay, rows, env } = setup();
+  onItsWay("a@x.example");
+  await act("cancel");
+  await env.DB.prepare(
+    "INSERT INTO send_log (id, send_job_id, account_id, recipient_email, status, error, sent_at) VALUES ('l1', 'job', 'acc', 'a@x.example', 'ok', NULL, 1)",
+  ).run();
+  allowRetry(env);
+  await act("retry");
+  assert.equal(rows()[0].status, "ok");
+});
+
 test("retry is refused while a letter is on its way", async () => {
   const { act, onItsWay, rows, env } = setup();
   onItsWay("a@x.example");
   await act("cancel");
   allowRetry(env);
-  await assert.rejects(act("retry"), /på väg just nu/);
+  await assert.rejects(act("retry"), /kan vara på väg/);
   assert.deepEqual(
     rows().map((r) => r.status),
     ["cancelled", "cancelled"],

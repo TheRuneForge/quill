@@ -177,7 +177,7 @@ async function act({ env }: World, action: Action) {
     await env.DB.prepare("UPDATE send_jobs SET status = 'aborted' WHERE id = 'job'").run();
   if (action.endsWith("delete")) await update({ action: "delete" });
   // Medan brevet är på väg nekas ett nytt försök.
-  if (action.includes("retry")) await assert.rejects(retry({ env } as World, action), /på väg just nu/);
+  if (action.includes("retry")) await assert.rejects(retry({ env } as World, action), /kan vara på väg/);
 }
 
 function retry({ env }: World, action: Action) {

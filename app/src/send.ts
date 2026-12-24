@@ -306,11 +306,15 @@ export async function releaseSendReservation(
   env: Env,
   sendJobId: string,
   recipientEmail: string,
+  queuedAt: number,
 ): Promise<void> {
+  // Har raden köats om hör reservationen till det nya försöket.
   await env.DB.prepare(
-    "DELETE FROM send_reservations WHERE send_job_id = ? AND recipient_email = ?",
+    `DELETE FROM send_reservations WHERE send_job_id = ?1 AND recipient_email = ?2
+       AND NOT EXISTS (SELECT 1 FROM send_job_recipients WHERE send_job_id = ?1
+         AND recipient_email = ?2 AND status = 'queued' AND queued_at != ?3)`,
   )
-    .bind(sendJobId, recipientEmail)
+    .bind(sendJobId, recipientEmail, queuedAt)
     .run();
 }
 
@@ -863,12 +867,15 @@ async function handleSendJobAction(
     const staleBefore = Date.now() - STALE_QUEUED_MS;
     const inFlight = await env.DB.prepare(
       `SELECT 1 AS busy FROM send_job_recipients
-        WHERE send_job_id = ? AND status IN ('queued', 'cancelled') AND attempted_at > ?`,
+        WHERE send_job_id = ? AND status IN ('queued', 'cancelled') AND attempted_at > ?
+          AND NOT ${LOGGED_OK_SQL}`,
     )
       .bind(sendJobId, staleBefore)
       .first<{ busy: number }>();
     if (inFlight)
-      throw new Error("Ett brev i utskicket är på väg just nu. Försök igen om en stund.");
+      throw new Error(
+        "Ett brev i utskicket kan vara på väg. Försök igen om en stund. Har leveransen avbrutits kan det dröja upp till två timmar.",
+      );
 
     const resendable = await env.DB.prepare(
       `SELECT (${RESENDABLE_SQL}) AS n FROM send_jobs WHERE id = ?`,
