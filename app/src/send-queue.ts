@@ -241,14 +241,17 @@ async function processJobMessages(
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : "Okänt fel";
         if (isMailCredentialFailure(err)) {
-          await markJobAborted(env, sendJobId, errorMsg, m.mailCredentialId);
-          await clearAttempt(env, m, errorMsg);
+          await orClearAttempt(env, m, errorMsg, () =>
+            markJobAborted(env, sendJobId, errorMsg, m.mailCredentialId, [
+              clearAttemptStatement(env, m, errorMsg),
+            ]),
+          );
           queueMsg.ack();
           aborted = true;
           continue;
         }
         if (isTransientSmtpFailure(err) && queueMsg.attempts < TRANSIENT_SMTP_MAX_ATTEMPTS) {
-          await clearAttempt(env, m, errorMsg);
+          await clearAttemptStatement(env, m, errorMsg).run();
           queueMsg.retry({ delaySeconds: transientSmtpRetryDelaySeconds(queueMsg.attempts) });
           continue;
         }
@@ -402,34 +405,34 @@ async function logSend(
   uncertain = false,
 ): Promise<void> {
   const now = Date.now();
-  const writeLog = () =>
-    env.DB.prepare(
+  const log = env.DB.prepare(
     `INSERT OR IGNORE INTO send_log (id,send_job_id,account_id,recipient_email,status,error,sent_at)
      VALUES (?1,?2,?3,CASE WHEN EXISTS (SELECT 1 FROM send_jobs WHERE id=?2 AND deleted_at IS NOT NULL) THEN '' ELSE ?4 END,?5,?6,?7)`,
-  )
-    .bind(logId, m.sendJobId, m.accountId, m.recipientEmail, status, error, now)
-    .run();
-  const writeRow = () =>
-    env.DB.prepare(
-    // Vid ett säkert misslyckande tas märkningen bort i samma skrivning, så att
-    // ett nytt försök inte kan hinna emellan.
+  ).bind(logId, m.sendJobId, m.accountId, m.recipientEmail, status, error, now);
+  // Vid ett säkert misslyckande tas märkningen bort i samma skrivning, så att
+  // ett nytt försök inte kan hinna emellan.
+  const row = env.DB.prepare(
     `UPDATE send_job_recipients SET status=?1,finished_at=?2,error=?3,
        attempted_at=CASE WHEN ?4 THEN NULL ELSE attempted_at END
       WHERE send_job_id=?5 AND recipient_email=?6`,
-  )
-    .bind(
-      status,
-      now,
-      error,
-      status === "bounce" && !uncertain ? 1 : 0,
-      m.sendJobId,
-      m.recipientEmail,
-    )
-    .run();
-  // Ett misslyckande skrivs på raden först, så att märkningen försvinner även om
-  // loggen inte går att skriva. En leverans loggas först.
-  for (const write of status === "ok" ? [writeLog, writeRow] : [writeRow, writeLog])
-    await write();
+  ).bind(
+    status,
+    now,
+    error,
+    status === "bounce" && !uncertain ? 1 : 0,
+    m.sendJobId,
+    m.recipientEmail,
+  );
+  if (status === "ok") {
+    // En leverans loggas först: loggen är beviset även om raden inte kan skrivas.
+    await log.run();
+    await row.run();
+  } else if (uncertain) {
+    await env.DB.batch([log, row]);
+  } else {
+    // Går inget att skriva görs ett nytt försök, så att brevet inte räknas som osäkert.
+    await orClearAttempt(env, m, error ?? "", () => env.DB.batch([log, row]));
+  }
   // Outcomes from a user-supplied SMTP server must not change the contact
   // registry shared by every account.
   if (!shareOutcome) return;
@@ -447,16 +450,34 @@ async function logSend(
       .run();
 }
 // Säkert fel före leverans: märkningen tas bort, och en köad rad får felet.
-async function clearAttempt(env: Env, m: SendJobMessage, error: string): Promise<void> {
-  await env.DB.prepare(
+function clearAttemptStatement(env: Env, m: SendJobMessage, error: string) {
+  return env.DB.prepare(
     `UPDATE send_job_recipients
         SET attempted_at = NULL, error = CASE WHEN status = 'queued' THEN ? ELSE error END
       WHERE send_job_id = ? AND recipient_email = ?`,
-  )
-    .bind(error.slice(0, 300), m.sendJobId, m.recipientEmail)
-    .run();
+  ).bind(error.slice(0, 300), m.sendJobId, m.recipientEmail);
 }
-async function markJobAborted(env: Env, sendJobId: string, reason: string, credentialId: string): Promise<void> {
+// Misslyckas skrivningen ska kön kunna försöka igen, inte fastna på märkningen.
+async function orClearAttempt(
+  env: Env,
+  m: SendJobMessage,
+  error: string,
+  write: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await write();
+  } catch (writeError) {
+    await clearAttemptStatement(env, m, error).run();
+    throw writeError;
+  }
+}
+async function markJobAborted(
+  env: Env,
+  sendJobId: string,
+  reason: string,
+  credentialId: string,
+  alsoWrite: D1PreparedStatement[] = [],
+): Promise<void> {
   await env.DB.batch([
     env.DB.prepare(
       "UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=? AND mail_credential_id=? AND status IN ('pending','sending')",
@@ -464,6 +485,7 @@ async function markJobAborted(env: Env, sendJobId: string, reason: string, crede
     env.DB.prepare(
       "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued' AND EXISTS (SELECT 1 FROM send_jobs WHERE id=? AND mail_credential_id=? AND status='aborted')",
     ).bind(reason.slice(0, 300), sendJobId, sendJobId, credentialId),
+    ...alsoWrite,
   ]);
 }
 async function maybeFinishJob(env: Env, sendJobId: string): Promise<void> {

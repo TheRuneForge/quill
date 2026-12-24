@@ -182,7 +182,8 @@ export async function maySendQueuedRecipient(
   const deferRecipient = async () => {
     await env.DB.prepare(
       `UPDATE send_job_recipients SET status = 'pending', queued_at = NULL
-       WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?`,
+       WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?
+         AND attempted_at IS NULL`,
     )
       .bind(sendJobId, recipientEmail, queuedAt)
       .run();
@@ -318,7 +319,7 @@ export async function releaseSendReservation(
   queuedAt: number,
 ): Promise<void> {
   // Har raden köats om, eller levererar ett annat försök, hör reservationen dit.
-  // Det egna försöket har då redan rapporterat och tagit bort sin märkning.
+  // Kunde det egna försöket inte rapportera får reservationen löpa ut.
   await env.DB.prepare(
     `DELETE FROM send_reservations WHERE send_job_id = ?1 AND recipient_email = ?2
        AND NOT EXISTS (SELECT 1 FROM send_job_recipients WHERE send_job_id = ?1

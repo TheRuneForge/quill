@@ -98,8 +98,16 @@ async function world() {
   const env = {
     DB: {
       prepare: memoryPrepare(db),
+      // Som D1: antingen går hela omgången igenom eller ingenting.
       batch: async (statements: { run: () => Promise<unknown> }[]) => {
-        for (const s of statements) await s.run();
+        db.exec("BEGIN");
+        try {
+          for (const s of statements) await s.run();
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
         return [];
       },
     },
@@ -287,3 +295,36 @@ test("ingen kombination tappar, dubblerar eller felredovisar ett brev", async ()
       for (const second of outcomes) problems.push(...(await scenario(first, action, second)));
   assert.deepEqual(problems.slice(0, 40), [], `${problems.length} brott mot invarianterna`);
 });
+
+for (const [outcome, table, event] of [
+  ["credential", "send_jobs", "UPDATE OF status"],
+  ["permanent", "send_log", "INSERT"],
+] as const)
+  test(`ett misslyckat skrivande efter ${outcome}-fel gör inte brevet osäkert`, async () => {
+    const w = await world();
+    let delivered = 0;
+    smtp.deliverForTest = async () => {
+      delivered++;
+      throw failures[outcome]();
+    };
+    await send.enqueuePendingRecipientsForJob(w.env, "job", 10);
+    const message = w.queue.find((item) => item.body.recipientEmail === A)!.body;
+    const deliver = () =>
+      handleSendQueue(
+        { messages: [{ body: message, attempts: 1, ack: () => {}, retry: () => {} }] } as never,
+        w.env,
+      );
+    w.db.exec(
+      `CREATE TRIGGER fail BEFORE ${event} ON ${table} BEGIN SELECT RAISE(ABORT, 'avbrott'); END`,
+    );
+    await assert.rejects(deliver(), /avbrott/);
+    w.db.exec("DROP TRIGGER fail");
+    await deliver();
+
+    assert.equal(delivered, 2);
+    const row = w.db
+      .prepare("SELECT status, attempted_at FROM send_job_recipients WHERE recipient_email = ?")
+      .get(A) as { status: string; attempted_at: number | null };
+    assert.equal(row.attempted_at, null);
+    assert.equal(row.status, outcome === "permanent" ? "bounce" : "queued");
+  });
