@@ -12,6 +12,7 @@ import { messagesPerMinuteFor } from "../../shared/provider-rates";
 import type { Env } from "./db";
 import { personalizeLetter } from "./personalize-letter";
 import {
+  CLEAR_DELIVERY_MARK_SQL,
   FINISH_JOB_SQL,
   REFRESH_COUNTS_SQL,
   maySendQueuedRecipient,
@@ -241,7 +242,7 @@ async function processJobMessages(
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : "Okänt fel";
         if (!(err instanceof UncertainDeliveryError))
-          await clearDeliveryMark(env, sendJobId, m.recipientEmail);
+          await clearDeliveryMark(env, sendJobId, m.recipientEmail, m.queuedAt);
         if (isMailCredentialFailure(err)) {
           await recordBlockingSendError(env, m, errorMsg);
           queueMsg.ack();
@@ -388,12 +389,13 @@ async function claimDelivery(
     .run();
   return claimed.meta.changes === 1;
 }
-async function clearDeliveryMark(env: Env, sendJobId: string, email: string): Promise<void> {
-  await env.DB.prepare(
-    "UPDATE send_job_recipients SET attempted_at = NULL WHERE send_job_id = ? AND recipient_email = ?",
-  )
-    .bind(sendJobId, email)
-    .run();
+async function clearDeliveryMark(
+  env: Env,
+  sendJobId: string,
+  email: string,
+  queuedAt: number,
+): Promise<void> {
+  await env.DB.prepare(CLEAR_DELIVERY_MARK_SQL).bind(sendJobId, email, queuedAt).run();
 }
 async function logSend(
   env: Env,

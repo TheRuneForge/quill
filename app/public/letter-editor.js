@@ -433,7 +433,7 @@
         button("Avbryt", "danger", () => jobAction(job, "cancel")),
       ];
     const unsent = ["aborted", "cancelled"].includes(job.status) || Number(job.bounce_count) > 0;
-    const retry = unsent && !job.content_redacted ? [button("Försök igen", "secondary", () => retryJob(job))] : [];
+    const retry = unsent && !job.content_redacted && job.resendable_count !== 0 ? [button("Försök igen", "secondary", () => retryJob(job))] : [];
     return [...retry, button("Ta bort", "secondary", () => jobAction(job, "delete"))];
   }
 

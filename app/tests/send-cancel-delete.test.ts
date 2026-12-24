@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { isTransientSmtpFailure, UncertainDeliveryError } from "../../shared/smtp-failure";
 import { memoryPrepare } from "./memory-d1.ts";
 import {
+  CLEAR_DELIVERY_MARK_SQL,
   findSendJobByIdempotencyKey,
   recoverStaleQueuedRecipients,
   updateSendJobRate,
@@ -148,10 +149,10 @@ test("retrying skips a recipient that may already have the letter", async () => 
   await act("cancel");
   allowRetry(env);
   await act("retry");
-  // Den som kan vara på väg skickas inte om.
+  // Den som kan vara på väg skickas inte om utan väntar på besked.
   assert.deepEqual(
     rows().map((r) => r.status),
-    ["cancelled", "pending"],
+    ["queued", "pending"],
   );
   await recoverStaleQueuedRecipients(env, Date.now() + 3 * 60 * 60 * 1000);
   assert.equal(rows()[0].status, "bounce");
@@ -201,4 +202,41 @@ test("a job left without anything to send is finished by the cron", async () => 
   await recoverStaleQueuedRecipients(env);
   assert.equal(job().status, "done");
   assert.equal(job().sent_count, 2);
+});
+
+test("a delivery that fails after a retry goes back to pending", async () => {
+  const { act, onItsWay, rows, job, env } = setup();
+  onItsWay("a@x.example");
+  await act("cancel");
+  allowRetry(env);
+  await act("retry");
+  await env.DB.prepare(CLEAR_DELIVERY_MARK_SQL).bind("job", "a@x.example", 1).run();
+  assert.equal(rows()[0].status, "pending");
+  assert.notEqual(job().status, "done");
+});
+
+test("retrying does not resend a cancelled recipient that the log shows as delivered", async () => {
+  const { act, rows, job, env } = setup();
+  await env.DB.prepare(
+    "INSERT INTO send_log (id, send_job_id, account_id, recipient_email, status, sent_at) VALUES ('l', 'job', 'acc', 'a@x.example', 'ok', 1)",
+  ).run();
+  await act("cancel");
+  allowRetry(env);
+  await act("retry");
+  assert.deepEqual(
+    rows().map((r) => r.status),
+    ["ok", "pending"],
+  );
+  assert.equal(job().sent_count, 1);
+});
+
+test("retry is refused when only an uncertain delivery remains", async () => {
+  const { act, lookup, env } = setup();
+  await env.DB.prepare(
+    "UPDATE send_job_recipients SET status = CASE recipient_email WHEN 'a@x.example' THEN 'bounce' ELSE 'ok' END, attempted_at = 1",
+  ).run();
+  await env.DB.prepare("UPDATE send_jobs SET status = 'done', bounce_count = 1, sent_count = 1").run();
+  assert.equal((await lookup())?.retryable, false);
+  allowRetry(env);
+  await assert.rejects(act("retry"), /ingen att skicka till/);
 });
