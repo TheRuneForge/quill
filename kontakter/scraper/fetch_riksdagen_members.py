@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Hämtar Sveriges riksdags 349 nuvarande ledamöter via riksdagens öppna API
 (data.riksdagen.se) och synkar till D1-tabellen `public_contacts`
@@ -20,13 +19,12 @@ Miljövariabler som krävs (läses ur processmiljön, se d1.py):
   D1_DATABASE_UUID
 """
 
-import json
 import sys
 import time
 
 import requests
-
 from d1 import D1Client
+from mirror import current_emails, remove_departed
 
 RIKSDAGEN_API = "https://data.riksdagen.se/personlista/?utformat=json"
 AREA_NAME = "Sveriges riksdag"
@@ -79,6 +77,7 @@ def main():
     now_ms = int(time.time() * 1000)
     ok = fail = skipped = 0
     fetched_emails: list[str] = []
+    before = current_emails(client, "riksdag", AREA_NAME)
     for i, p in enumerate(people, 1):
         name = f"{p['tilltalsnamn']} {p['efternamn']}"
         party = p.get("parti") or None
@@ -101,17 +100,10 @@ def main():
 
     print(f"Klart. {ok} synkade, {fail} misslyckades, {skipped} utan email.", flush=True)
 
-    # Städa bort ledamöter som inte längre är aktuella (avgångna, ersatta)
-    # — men bara om körningen i övrigt gick helt felfritt, annars riskerar
-    # vi att radera giltiga rader på grund av ett tillfälligt fetch-/synkfel.
-    if fail == 0 and skipped == 0 and fetched_emails:
-        # One JSON parameter: D1 allows only 100 bound parameters per statement.
-        cleanup_sql = "DELETE FROM public_contacts WHERE area_type = 'riksdag' AND area_name = ? AND email NOT IN (SELECT value FROM json_each(?))"
-        try:
-            result = client.run(cleanup_sql, [AREA_NAME, json.dumps(fetched_emails)])
-            print(f"Städade bort {result['meta']['changes']} ej längre aktuella ledamöter.", flush=True)
-        except (requests.RequestException, RuntimeError) as err:
-            print(f"VARNING: städning misslyckades: {err}", file=sys.stderr, flush=True)
+    # Städa bort ledamöter som inte längre är aktuella, men bara när allt gick
+    # att skriva. En ledamot utan adress i källan finns inte att spara.
+    if fail == 0 and not remove_departed(client, "riksdag", AREA_NAME, fetched_emails, before):
+        fail += 1
 
     if fail > 0 or skipped > 0:
         sys.exit(1)

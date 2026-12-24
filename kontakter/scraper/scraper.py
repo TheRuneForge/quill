@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Quiller scraper
 Hämtar e-postadresser till förtroendevalda i svenska regioner.
@@ -16,24 +15,28 @@ import itertools
 import logging
 import os
 import re
-import sys
 import socket
+import sys
 import tempfile
 import unicodedata
-from pathlib import Path
-import requests
 from io import BytesIO
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
-from playwright.async_api import async_playwright, Error as PlaywrightError
-from pypdf import PdfReader
 
+import requests
 import sources
-
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import async_playwright
+from public_proxy import start_proxy
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 from quill_common import (
+    PARTY_ALIASES,
     normalize_party,
-    party_from_parens as _extract_party_from_parens,
-    party_anywhere as _extract_party_anywhere,
 )
+from quill_common import party_anywhere as _extract_party_anywhere
+from quill_common import party_from_parens as _extract_party_from_parens
+
 
 def _has_control_characters(value: str) -> bool:
     return any(ord(char) < 32 or ord(char) == 127 for char in value)
@@ -149,6 +152,8 @@ def is_valid_email(email: str) -> bool:
     email = email.lower()
     if not EMAIL_RE.fullmatch(email):
         return False
+    if email.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")):
+        return False
     return not any(kw in email for kw in SKIP_KEYWORDS)
 
 
@@ -186,27 +191,12 @@ def is_safe_network_url(url: str) -> bool:
         return False
 
 
-def resolves_to_public_address(host: str) -> bool:
-    """Reject public-looking names whose DNS answer points at a private address."""
-    try:
-        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except OSError:
-        return False
-    addresses = {info[4][0] for info in infos}
-    if not addresses:
-        return False
-    try:
-        return all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses)
-    except ValueError:
-        return False
-
-
 def trusted_profile_hosts(source_url: str) -> set[str]:
     parsed = urlsplit(source_url)
     if parsed.scheme != "https" or not parsed.hostname or not is_safe_network_url(source_url):
         raise ValueError(f"Unsafe source URL: {source_url}")
     host = parsed.hostname.rstrip(".").lower()
-    base = host[4:] if host.startswith("www.") else host
+    base = host.removeprefix("www.")
     return {base, f"www.{base}"}
 
 
@@ -218,31 +208,12 @@ def is_trusted_profile_url(url: str, allowed_hosts: set[str]) -> bool:
 
 
 async def block_private_network_requests(route, request):
-    url = request.url
-    if not is_safe_network_url(url):
-        await route.abort()
-        return
-    host = urlsplit(url).hostname or ""
-    if not await asyncio.to_thread(resolves_to_public_address, host.rstrip(".")):
-        await route.abort()
-        return
-    if not request.is_navigation_request():
+    """Första spärren: bara webbadresser. Varje anslutning, även efter en
+    omdirigering, kontrolleras dessutom av proxyn (public_proxy.py)."""
+    if is_safe_network_url(request.url):
         await route.continue_()
-        return
-    # Fetch navigations without following redirects so every hop passes this
-    # handler again (the browser follows the 3xx we hand back).
-    try:
-        response = await route.fetch(max_redirects=0)
-    except PlaywrightError:
+    else:
         await route.abort()
-        return
-    location = response.headers.get("location")
-    if 300 <= response.status < 400 and location:
-        target = urlsplit(location)
-        if target.scheme and not is_safe_network_url(location):
-            await route.abort()
-            return
-    await route.fulfill(response=response)
 
 
 def email_from_mailto_href(href: str) -> str:
@@ -372,6 +343,18 @@ async def mailto_people(page, person_name="", party=None, role=None):
     return people
 
 
+# Sidor som inte gick att läsa. Ett område med sådana är ofullständigt, och då
+# raderas ingen ur databasen för det.
+UNREAD: list[str] = []
+
+
+async def open_page(page, url, **options):
+    """page.goto som även räknar felsidor (404, 429, 500 ...) som misslyckade."""
+    response = await page.goto(url, **options)
+    if response is not None and response.status >= 400:
+        raise PlaywrightError(f"HTTP {response.status} från {urlsplit(url).hostname}")
+
+
 async def visit_profiles(context, urls, extract, *, allowed_hosts, wait_until="domcontentloaded", settle=0.5, pause=0.3):
     """Gemensamt skelett för alla profilside-skrapare: öppnar varje URL i en
     egen flik, väntar in sidan, och samlar person-tuplerna som
@@ -387,9 +370,10 @@ async def visit_profiles(context, urls, extract, *, allowed_hosts, wait_until="d
             continue
         page = await context.new_page()
         try:
-            await page.goto(url, timeout=30000, wait_until=wait_until)
+            await open_page(page, url, timeout=30000, wait_until=wait_until)
             if not is_trusted_profile_url(page.url, allowed_hosts):
                 log.warning("Skipping profile that redirected outside the source host allowlist")
+                UNREAD.append(url)
                 continue
             await asyncio.sleep(settle)
             people.update(await extract(page, url))
@@ -397,7 +381,7 @@ async def visit_profiles(context, urls, extract, *, allowed_hosts, wait_until="d
             # Medvetet: en trasig profilsida (timeout, 404, JS-krasch) ska
             # inte stoppa resten av kommunen — se funktionens docstring.
             # Sidan stängs i finally oavsett.
-            pass
+            UNREAD.append(url)
         finally:
             await page.close()
         await asyncio.sleep(pause)
@@ -414,7 +398,7 @@ async def scrape_netpublicator(context, namn, registry_id, board_id):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {board_url}")
-        await page.goto(board_url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, board_url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(2)
 
         # Plocka rollen+partiet direkt ur listningstabellen (egna kolumner
@@ -464,6 +448,7 @@ async def scrape_netpublicator(context, namn, registry_id, board_id):
         people = await visit_profiles(context, list(info_by_url), extract, allowed_hosts=trusted_profile_hosts(board_url))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -503,7 +488,7 @@ async def scrape_troman(context, namn, org_url):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {org_url}")
-        await page.goto(org_url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, org_url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(2)
 
         hrefs = await page.eval_on_selector_all(
@@ -521,6 +506,7 @@ async def scrape_troman(context, namn, org_url):
         people = await visit_profiles(context, person_urls, extract, allowed_hosts=trusted_profile_hosts(org_url))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -538,7 +524,7 @@ async def scrape_w3d3(context, namn, board_url):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {board_url}")
-        await page.goto(board_url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, board_url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(2)
 
         person_urls = set()
@@ -574,6 +560,7 @@ async def scrape_w3d3(context, namn, board_url):
         people = await visit_profiles(context, person_urls, extract, allowed_hosts=trusted_profile_hosts(board_url), settle=0.3)
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -591,7 +578,7 @@ async def scrape_fmr(context, namn, board_url):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {board_url}")
-        await page.goto(board_url, timeout=60000, wait_until="networkidle")
+        await open_page(page, board_url, timeout=60000, wait_until="networkidle")
         await asyncio.sleep(2)
 
         person_urls = set(await page.eval_on_selector_all(
@@ -607,6 +594,7 @@ async def scrape_fmr(context, namn, board_url):
         people = await visit_profiles(context, person_urls, extract, allowed_hosts=trusted_profile_hosts(board_url), wait_until="networkidle", settle=0.3)
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -633,7 +621,7 @@ async def scrape_profilsidor(context, namn, url, link_pattern, domain):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar ledamötslista {url}")
-        await page.goto(url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(1)
         await accept_cookies(page)
 
@@ -652,6 +640,7 @@ async def scrape_profilsidor(context, namn, url, link_pattern, domain):
         people.update(await visit_profiles(context, person_urls, extract, allowed_hosts=trusted_profile_hosts(url), settle=0.2, pause=0.2))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -663,8 +652,8 @@ async def scrape_profilsidor(context, namn, url, link_pattern, domain):
 def _email_local_part(namn_del):
     """Translittererar ett namn till en e-postlokaldel (å/ä/ö, versaler, accenter bort)."""
     s = namn_del.strip().lower()
-    s = (s.replace("å", "a").replace("ä", "a").replace("ö", "o")
-           .replace("é", "e").replace("ü", "u").replace("ø", "o"))
+    s = s.replace("ø", "o").replace("æ", "ae")
+    s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
     s = re.sub(r"[´’'`]", "", s)
     s = re.sub(r"[^a-z0-9\-]", "", s)
     return s
@@ -691,7 +680,7 @@ async def scrape_namnmonster(context, namn, url, domain, section_start, section_
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar {url}")
-        await page.goto(url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(1)
         await accept_cookies(page)
         await expand_collapsibles(page, only_text=expand_text)
@@ -722,6 +711,7 @@ async def scrape_namnmonster(context, namn, url, domain, section_start, section_
                 people.add((full_name, email, None, None))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -746,7 +736,7 @@ async def scrape_namnlista(context, namn, url, domain, section_start, section_en
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar {url}")
-        await page.goto(url, timeout=60000, wait_until="domcontentloaded")
+        await open_page(page, url, timeout=60000, wait_until="domcontentloaded")
         await asyncio.sleep(1)
         await accept_cookies(page)
         await expand_collapsibles(page)
@@ -771,7 +761,11 @@ async def scrape_namnlista(context, namn, url, domain, section_start, section_en
             line = line_parts[0].strip()
             role = line_parts[-1].strip() if len(line_parts) > 1 else None
             if party is None and len(line_parts) > 1:
-                party = normalize_party(line_parts[1].strip()) if len(line_parts) > 2 else None
+                second = line_parts[1].strip()
+                if len(line_parts) > 2:
+                    party = normalize_party(second)
+                elif second.casefold() in PARTY_ALIASES:
+                    party, role = PARTY_ALIASES[second.casefold()], None
             if not line or line.lower() in skip:
                 continue
             if not NAMNLISTA_RAD_RE.match(line):
@@ -786,6 +780,7 @@ async def scrape_namnlista(context, namn, url, domain, section_start, section_en
                 people.add((line, email, party, role))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -800,7 +795,7 @@ async def scrape_mailto(context, namn, url):
     page = await context.new_page()
     try:
         log.info(f"{namn}: hämtar {url}")
-        await page.goto(url, timeout=60000, wait_until="networkidle")
+        await open_page(page, url, timeout=60000, wait_until="networkidle")
         await asyncio.sleep(2)
         await accept_cookies(page)
         await asyncio.sleep(1)
@@ -835,12 +830,13 @@ async def scrape_mailto(context, namn, url):
 
         # Fallback: regex på sidans HTML (ingen namnkoppling möjlig härifrån)
         if len(people) < 3:
-            content = await page.content()
+            content = await page.inner_text("body")
             for email in EMAIL_RE.findall(content):
                 if is_valid_email(email.lower()):
                     people.add(("", email.lower(), None, None))
 
     except PlaywrightError as e:
+        UNREAD.append(namn)
         log.error(f"{namn}: {e}")
     finally:
         await page.close()
@@ -853,9 +849,10 @@ PDF_MAX_BYTES = 20 * 1024 * 1024
 PDF_MAX_PAGE_STREAM = 5 * 1024 * 1024
 
 
-def download_limited(url: str, max_bytes: int) -> bytes:
+def download_limited(url: str, max_bytes: int, proxy: str | None = None) -> bytes:
     """Stream a download and stop at max_bytes; redirects are not followed."""
-    with requests.get(url, stream=True, timeout=(10, 60), allow_redirects=False) as response:
+    proxies = {"https": proxy} if proxy else None
+    with requests.get(url, stream=True, timeout=(10, 60), allow_redirects=False, proxies=proxies) as response:
         if response.status_code != 200:
             raise ValueError(f"PDF-källan svarade med HTTP {response.status_code}")
         declared = response.headers.get("content-length")
@@ -870,7 +867,42 @@ def download_limited(url: str, max_bytes: int) -> bytes:
         return b"".join(chunks)
 
 
-async def scrape_pdf_lista(context, namn, url, domain):
+def pdf_text(data: bytes, namn: str) -> str:
+    reader = PdfReader(BytesIO(data))
+    if len(reader.pages) > 500:
+        raise ValueError("PDF-filen innehåller fler än 500 sidor")
+    text_parts = []
+    remaining_chars = 5_000_000
+    for pdf_page in reader.pages:
+        if remaining_chars <= 0:
+            break
+        contents = pdf_page.get_contents()
+        if contents is not None and len(contents.get_data()) > PDF_MAX_PAGE_STREAM:
+            log.warning("%s: hoppar över PDF-sida med för stor innehållsström", namn)
+            continue
+        page_text = (pdf_page.extract_text() or "")[:remaining_chars]
+        text_parts.append(page_text)
+        remaining_chars -= len(page_text)
+    return "\n".join(text_parts)
+
+
+def people_in_text(text: str, domain: str) -> set:
+    people = set()
+    for line in text.splitlines():
+        match = EMAIL_RE.search(line)
+        if not match:
+            continue
+        email = match.group(0).lower()
+        if not (email.endswith(f"@{domain}") and is_valid_email(email)):
+            continue
+        before = line[:match.start()].strip()
+        name_match = NAME_CANDIDATE_RE.search(before)
+        person_name = name_match.group(0).strip() if name_match else ""
+        people.add((person_name, email, _extract_party_anywhere(before), None))
+    return people
+
+
+async def scrape_pdf_lista(namn, url, domain, proxy=None):
     """Skrapar namn+mailadress-par ur en nedladdningsbar PDF-lista. Namnet plockas
     som bästa-försök ur texten som föregår e-postadressen på samma rad."""
     people = set()
@@ -878,43 +910,36 @@ async def scrape_pdf_lista(context, namn, url, domain):
         log.info(f"{namn}: hämtar {url}")
         if not is_safe_network_url(url) or urlsplit(url).scheme != "https":
             raise ValueError("PDF-källan måste vara en säker HTTPS-adress")
-        host = urlsplit(url).hostname or ""
-        if not await asyncio.to_thread(resolves_to_public_address, host.rstrip(".")):
-            raise ValueError("PDF-källan pekar på en icke-publik adress")
-        data = await asyncio.to_thread(download_limited, url, PDF_MAX_BYTES)
-        reader = PdfReader(BytesIO(data))
-        if len(reader.pages) > 500:
-            raise ValueError("PDF-filen innehåller fler än 500 sidor")
-        text_parts = []
-        remaining_chars = 5_000_000
-        for pdf_page in reader.pages:
-            if remaining_chars <= 0:
-                break
-            contents = pdf_page.get_contents()
-            if contents is not None and len(contents.get_data()) > PDF_MAX_PAGE_STREAM:
-                log.warning(f"{namn}: hoppar över PDF-sida med för stor innehållsström")
-                continue
-            page_text = (pdf_page.extract_text() or "")[:remaining_chars]
-            text_parts.append(page_text)
-            remaining_chars -= len(page_text)
-        text = "\n".join(text_parts)
-        for line in text.splitlines():
-            match = EMAIL_RE.search(line)
-            if not match:
-                continue
-            email = match.group(0).lower()
-            if not (email.endswith(f"@{domain}") and is_valid_email(email)):
-                continue
-            before = line[:match.start()].strip()
-            party = _extract_party_anywhere(before)
-            name_match = NAME_CANDIDATE_RE.search(before)
-            person_name = name_match.group(0).strip() if name_match else ""
-            people.add((person_name, email, party, None))
-    except Exception as e:
+        data = await asyncio.to_thread(download_limited, url, PDF_MAX_BYTES, proxy)
+        people = people_in_text(pdf_text(data, namn), domain)
+    except (PyPdfError, OSError, ValueError, KeyError, TypeError) as e:
         log.error(f"{namn}: {e}")
 
     log.info(f"{namn}: {len(people)} adresser funna")
     return people
+
+
+def _clean_cell(value: str) -> str:
+    """Ett kalkylprogram får aldrig tolka skrapad text som en formel."""
+    return (value or "").lstrip("=+-@\t\r\n ")
+
+
+def dedupe_people(people):
+    """En rad per adress. En adress som står vid flera olika namn är en växel-
+    eller sidfotsadress och tillhör ingen av dem."""
+    by_email = {}
+    for name, email, party, role in sorted(people, key=lambda pe: tuple(x or "" for x in pe)):
+        entry = by_email.setdefault(email, {"names": set(), "party": set(), "role": set()})
+        for key, value in (("names", name), ("party", party), ("role", role)):
+            if value:
+                entry[key].add(value)
+    result = set()
+    for email, entry in by_email.items():
+        if len(entry["names"]) >= 3:
+            continue
+        name, party, role = (min(entry[k]) if len(entry[k]) == 1 else "" for k in ("names", "party", "role"))
+        result.add((name, email, party or None, role or None))
+    return result
 
 
 def spara_vcf(namn, emails, path):
@@ -971,6 +996,7 @@ def spara_txt(alla_people, path):
     log.info(f"Sparad: {_safe_log_value(path)}")
 
 
+INCOMPLETE_FILE = "ofullstandiga.txt"
 CSV_FIELDS = ["area_name", "name", "email", "party", "role", "source"]
 
 
@@ -991,8 +1017,8 @@ def spara_csv(alla_people, sources, path):
                 alla_people[area], key=lambda pe: swedish_key(pe[0] or pe[1])
             ):
                 w.writerow({
-                    "area_name": area, "name": person_namn, "email": email,
-                    "party": party or "", "role": role or "", "source": source,
+                    "area_name": area, "name": _clean_cell(person_namn), "email": email,
+                    "party": _clean_cell(party), "role": _clean_cell(role), "source": source,
                 })
     log.info(f"Sparad: {_safe_log_value(path)}")
 
@@ -1030,17 +1056,28 @@ async def main():
     alla_people = {}
     source_types = {}  # område -> region["typ"], för att flagga gissade adresser
     region_filename = _RegionFilenames()
+    failed = []
+    incomplete = []
+    _write_text(f"{OUT_DIR}/{INCOMPLETE_FILE}", "")
 
     async with async_playwright() as p:
+        proxy_server, proxy = await start_proxy()
+        # Sandlådan stängs bara av när Chromium körs som root, där den inte kan starta.
+        args = [
+            "--disable-dev-shm-usage",
+            "--disable-http2",
+            # WebRTC skickar annars UDP förbi proxyn.
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ]
+        if os.geteuid() == 0:
+            args.append("--no-sandbox")
         browser = await p.chromium.launch(
             headless=True,
-            # --no-sandbox krävs eftersom containern kör som root utan den
-            # kringgående user-namespace-konfig som Chromiums sandlåda annars
-            # behöver; ofarligt här då vi bara besöker offentliga, betrodda
-            # myndighetssidor. --disable-http2 undviker en HTTP/2-bugg som
-            # bröt vissa sidladdningar; --disable-dev-shm-usage undviker att
-            # /dev/shm tar slut i containern.
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-http2"],
+            executable_path=os.environ.get("CHROMIUM_PATH") or None,
+            args=args,
+            proxy={"server": proxy, "bypass": "<-loopback>"},
+            # Webbläsaren läser främmande sidor och ska inte se databasens nycklar.
+            env={k: v for k, v in os.environ.items() if not k.startswith("CLOUDFLARE_")},
         )
         context = await browser.new_context(
             user_agent=(
@@ -1055,6 +1092,7 @@ async def main():
 
         for region in sources.load("regioner"):
             namn = region["namn"]
+            unread_before = len(UNREAD)
             try:
                 source_url = region.get("url")
                 if source_url and (
@@ -1092,7 +1130,7 @@ async def main():
                 elif region["typ"] == "mailto":
                     people = await scrape_mailto(context, namn, region["url"])
                 elif region["typ"] == "pdf":
-                    people = await scrape_pdf_lista(context, namn, region["url"], region["domain"])
+                    people = await scrape_pdf_lista(namn, region["url"], region["domain"], proxy)
                 elif region["typ"] == "namnlista":
                     people = await scrape_namnlista(
                         context, namn,
@@ -1104,20 +1142,30 @@ async def main():
                     )
                 else:
                     raise ValueError(f"{namn}: okänd typ '{region['typ']}'")
-            except Exception as e:
+            except (PlaywrightError, OSError, RuntimeError, ValueError, KeyError, TypeError) as e:
                 log.error(f"{namn}: ohanterat fel, hoppar över ({e})")
+                failed.append(namn)
                 continue
 
-            if people:
+            people = dedupe_people(people)
+            if len(UNREAD) > unread_before:
+                incomplete.append(namn)
+                _write_text(f"{OUT_DIR}/{INCOMPLETE_FILE}", "".join(f"{a}\n" for a in incomplete))
+            if not people:
+                failed.append(namn)
+            else:
                 alla_people[namn] = people
                 source_types[namn] = region["typ"]
                 emails = {email for _, email, _, _ in people}
                 spara_vcf(namn, emails, str(Path(OUT_DIR) / f"{region_filename(namn)}.vcf"))
+                # Sparas efter varje område, så att ett avbrott inte kostar allt.
+                spara_csv(alla_people, source_types, f"{OUT_DIR}/Alla_kommuner_och_regioner.csv")
 
             await asyncio.sleep(2)
 
         await context.close()
         await browser.close()
+        proxy_server.close()
 
     # Samlad VCF
     alla = set()
@@ -1141,12 +1189,15 @@ async def main():
     spara_csv(alla_people, source_types, f"{OUT_DIR}/Alla_kommuner_och_regioner.csv")
     spara_gissade(alla_people, source_types, f"{OUT_DIR}/gissade_adresser.txt")
 
-    log.info(f"Klar. {len(alla)} unika adresser från {len(alla_people)} regioner.")
+    log.info("Klar. %d unika adresser från %d regioner.", len(alla), len(alla_people))
+    if failed:
+        log.error("Inga adresser från: %s", ", ".join(failed))
+    return failed
 
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        sys.exit(1 if asyncio.run(main()) else 0)
     except Exception as e:
         log.error(f"Globalt ohanterat fel: {e}")
         raise

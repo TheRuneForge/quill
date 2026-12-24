@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Hämtar Svenska kyrkans kyrkovalda förtroendevalda till D1-tabellen
 `public_contacts` (area_type='kyrka').
@@ -31,10 +30,10 @@ import sys
 import time
 
 import requests
-
 import sources
 from d1 import D1Client
-
+from mirror import current_emails, remove_departed
+from public_proxy import public_session
 
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w.-]+\.\w{2,}")
 GROUP_RE = re.compile(r"\(([A-Za-zÅÄÖåäö]{1,10})\)")
@@ -52,7 +51,7 @@ UPSERT_SQL = (
 
 
 def page_lines(base_url: str, path: str) -> list[str]:
-    resp = requests.get(base_url + path, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    resp = public_session().get(base_url + path, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     resp.raise_for_status()
     text = html.unescape(re.sub(r"<[^>]+>", "\n", resp.text))
     return [ln.strip() for ln in text.split("\n") if ln.strip()]
@@ -103,23 +102,32 @@ def extract(lines: list[str], area_name: str) -> list[tuple[str, str, str, str]]
     return rows
 
 
-def main() -> None:
-    dry_run = "--dry-run" in sys.argv
+def read_pages(config: dict) -> tuple[list[tuple[str, str, str, str, str]], set[str]]:
+    """-> (rader, områden som inte gick att läsa)."""
     all_rows: list[tuple[str, str, str, str, str]] = []
     seen: set[tuple[str, str]] = set()
-
-    config = sources.load("kyrka")
+    failed: set[str] = set()
     for page in config["pages"]:
         area = page["area"]
         try:
             rows = extract(page_lines(config["base_url"], page["path"]), area)
-        except Exception as exc:  # en trasig stiftsida ska inte fälla resten
+        except requests.RequestException as exc:  # en trasig stiftsida ska inte fälla resten
             print(f"FEL {area}: {exc}", file=sys.stderr)
+            failed.add(area)
             continue
+        if not rows:  # en ändrad sidstruktur ser ut så här
+            print(f"FEL {area}: inga förtroendevalda hittades på {page['path']}", file=sys.stderr)
+            failed.add(area)
         fresh = [(n, e, area, p, r) for n, e, p, r in rows if (e.lower(), area) not in seen]
         seen.update((e.lower(), area) for _, e, _, _ in rows)
         print(f"{area}: {len(fresh)} personer")
         all_rows.extend(fresh)
+    return all_rows, failed
+
+
+def main() -> None:
+    dry_run = "--dry-run" in sys.argv
+    all_rows, failed = read_pages(sources.load("kyrka"))
 
     print(f"\nTotalt: {len(all_rows)} kyrkovalda")
     if dry_run:
@@ -129,15 +137,21 @@ def main() -> None:
 
     client = D1Client()
     now_ms = int(time.time() * 1000)
+    before = {area: current_emails(client, "kyrka", area) for area in {r[2] for r in all_rows}}
     ok = fail = 0
     for name, email, area, party, role in all_rows:
         try:
             client.run(UPSERT_SQL, [name, email, area, party, role, now_ms])
             ok += 1
-        except Exception as exc:
+        except (requests.RequestException, RuntimeError) as exc:
             print(f"FEL {name} <{email}>: {exc}", file=sys.stderr)
             fail += 1
     print(f"Synkat till D1: {ok} ok, {fail} fel")
+    if not fail:
+        for area in sorted({r[2] for r in all_rows} - failed):
+            fail += not remove_departed(client, "kyrka", area, [r[1] for r in all_rows if r[2] == area], before[area])
+    if fail or failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

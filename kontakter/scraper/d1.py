@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Delad Cloudflare D1-klient för alla sync-/export-/verify-skript.
 
 Ett enda ställe för auth, URL-bygge och felhantering mot D1:s HTTP-API, så att
@@ -23,6 +22,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -110,9 +110,14 @@ class D1Client:
     def run(self, sql: str, params: list | None = None, timeout: int = 30) -> dict:
         """Kör en SQL-sats och returnerar hela result[0]-objektet (results + meta).
         Kastar requests.HTTPError vid HTTP-fel och RuntimeError vid D1-fel."""
-        resp = self.session.post(
-            self.url, json={"sql": sql, "params": params or []}, timeout=timeout
-        )
+        for attempt in range(5):
+            resp = self.session.post(
+                self.url, json={"sql": sql, "params": params or []}, timeout=timeout
+            )
+            # 429 betyder att satsen inte kördes, så den kan skickas igen.
+            if getattr(resp, "status_code", None) != 429 or attempt == 4:
+                break
+            time.sleep(2**attempt)
         resp.raise_for_status()
         data = resp.json()
         if not data.get("success"):
