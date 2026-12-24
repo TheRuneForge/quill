@@ -16,6 +16,8 @@ workflows:
         - 'actions/checkout@v7.0.1'
     '.github/workflows/release-please.yml':
         - 'googleapis/release-please-action@v5.0.2'
+    '.github/workflows/shredder.yml':
+        - 'actions/checkout@v7.0.1'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
