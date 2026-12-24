@@ -1,27 +1,23 @@
-# Security Policy
+# Säkerhetspolicy
 
-## Supported versions
+## Versioner som stöds
 
-Only the latest code on the `main` branch is supported. Security fixes are
-made there; older commits and forks do not receive patches.
+Endast den senaste koden på grenen `main` stöds. Säkerhetsrättningar görs där; äldre commits och forkar får inga rättningar.
 
-## Reporting a vulnerability
+## Rapportera en sårbarhet
 
-Please do not report security vulnerabilities in public issues, pull
-requests or discussions.
+Rapportera inte sårbarheter i publika issues, pull requests eller diskussioner.
 
-Use GitHub's private vulnerability reporting instead:
+Använd i stället GitHubs privata sårbarhetsrapportering:
 
-1. Open the repository's **Security** tab.
-2. Choose **Report a vulnerability**.
-3. Describe the problem, how to reproduce it, and its likely impact.
+1. Öppna repots fliken **Security and quality**.
+2. Välj **Report a vulnerability**.
+3. Beskriv problemet, hur det återskapas och dess troliga påverkan.
 
-Do not include real secrets, tokens or personal data in the report.
+Ta inte med riktiga hemligheter, tokens eller personuppgifter i rapporten.
 
-## What to expect
+## Vad du kan förvänta dig
 
-- We aim to acknowledge a report within 7 days.
-- We will investigate, keep you informed of progress, and tell you when a fix
-  is available.
-- Please allow time for a fix before any public disclosure. We are happy to
-  credit you in the fix if you wish.
+- Vi siktar på att bekräfta en rapport inom 7 dagar.
+- Vi undersöker, håller dig underrättad om framstegen och meddelar när en rättning finns.
+- Ge oss tid att rätta innan något offentliggörs. Vi namnger gärna dig i rättningen om du vill.
