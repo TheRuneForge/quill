@@ -1,4 +1,4 @@
-name: Docs
+name: Dokumentation
 
 on:
   pull_request:

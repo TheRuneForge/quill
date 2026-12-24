@@ -1,10 +1,10 @@
 ---
 name: new-migration
-description: Create the next D1 migration in infra/migrations.
+description: Skapa nästa D1-migrering i infra/migrations.
 disable-model-invocation: true
 ---
 
-1. List `infra/migrations` and pick the next number, zero-padded to four digits, then `_snake_case_name.sql`.
-2. Write idempotent-safe SQL that matches the style of the existing files. Never edit an applied migration.
-3. Verify with `cd app && npx wrangler d1 migrations apply DB --local`.
-4. Add or update tests that cover the new schema.
+1. Lista `infra/migrations` och välj nästa nummer, utfyllt med nollor till fyra siffror, följt av `_namn_i_snake_case.sql`.
+2. Skriv SQL som säkert kan köras igen och följer stilen i befintliga filer. Redigera aldrig en tillämpad migrering.
+3. Verifiera med `cd app && npx wrangler d1 migrations apply DB --local`.
+4. Lägg till eller uppdatera tester som täcker det nya schemat.

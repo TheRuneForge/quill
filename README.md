@@ -248,9 +248,7 @@ python -m pytest -q
 
 Workflow-actions använder valda release-taggar; upplösta commit-SHA:er dokumenteras i `.github/workflows/actions.lock`. Merge sker med GitHubs squash-auto-merge; ingen merge-kö används.
 
-English: see [docs/eng/README.md](docs/eng/README.md).
-
-## Sponsors & open-source support
+## Sponsorer och stöd till öppen källkod
 
 <p align="center">
   <a href="https://www.coderabbit.ai/oss">

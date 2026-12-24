@@ -6,7 +6,6 @@ docs_dir = "site-docs"
 site_dir = "site"
 nav = [
   { "Start" = "index.md" },
-  { "English" = "eng/README.md" },
 ]
 
 [project.theme]
