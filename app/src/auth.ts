@@ -15,6 +15,7 @@ import { validateMailboxAddress } from "../../shared/input-safety";
 import { generateTotpSecret, totpAuthUri, verifyTotpCode } from "../../shared/totp";
 import {
   assertNotLastAdmin,
+  KEEPS_AN_ADMIN,
   createAccount,
   getAccountByEmail,
   getAccountById,
@@ -606,7 +607,8 @@ export async function setAccountDisabled(
   if (disabled) await assertNotLastAdmin(env, targetAccountId, "inaktivera");
   const statements = [
     env.DB.prepare(
-      "UPDATE accounts SET disabled = ?, security_version = security_version + 1 WHERE id = ? AND deletion_requested_at IS NULL",
+      `UPDATE accounts SET disabled = ?1, security_version = security_version + 1
+        WHERE id = ?2 AND deletion_requested_at IS NULL AND (?1 = 0 OR ${KEEPS_AN_ADMIN})`,
     ).bind(disabled ? 1 : 0, targetAccountId),
   ];
   // A disabled account must stop sending: abort its running jobs so neither
@@ -614,10 +616,13 @@ export async function setAccountDisabled(
   if (disabled)
     statements.push(
       env.DB.prepare(
-        "UPDATE send_jobs SET status = 'aborted', finished_at = ? WHERE account_id = ? AND status IN ('pending', 'sending')",
+        `UPDATE send_jobs SET status = 'aborted', finished_at = ?1 WHERE account_id = ?2 AND status IN ('pending', 'sending')
+           AND EXISTS (SELECT 1 FROM accounts WHERE id = ?2 AND disabled = 1)`,
       ).bind(Date.now(), targetAccountId),
     );
-  await env.DB.batch(statements);
+  const written = await env.DB.batch(statements);
+  if (disabled && written?.[0]?.meta?.changes === 0)
+    throw new Error("Kan inte inaktivera det sista admin-kontot — utse en annan administratör först");
 }
 
 // Självbetjäning: kontoinnehavaren raderar sitt EGET konto permanent. Kräver

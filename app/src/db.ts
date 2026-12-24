@@ -49,6 +49,11 @@ export async function getAccountById(db: D1Database, id: string) {
   return db.prepare("SELECT * FROM accounts WHERE id = ?").bind(id).first();
 }
 
+// Villkor i själva skrivningen: två samtidiga åtgärder mot varsin administratör
+// klarar båda förkontrollen, men bara den första får genomföras.
+export const KEEPS_AN_ADMIN = `(is_admin = 0 OR EXISTS (SELECT 1 FROM accounts o
+  WHERE o.is_admin = 1 AND o.disabled = 0 AND o.deletion_requested_at IS NULL AND o.id <> accounts.id))`;
+
 // Utan minst en aktiv administratör går administrationen inte att nå igen.
 export async function assertNotLastAdmin(env: Env, accountId: string, action: string): Promise<void> {
   const target = await env.DB.prepare("SELECT is_admin FROM accounts WHERE id = ?")
@@ -68,15 +73,18 @@ export async function deleteAccount(env: Env, accountId: string): Promise<void> 
   await assertNotLastAdmin(env, accountId, "radera");
   // Durable deletion state first: from here the account cannot log in or send,
   // and a failed cleanup below is resumed by resumePendingAccountDeletions.
-  await env.DB.batch([
+  const marked = await env.DB.batch([
     env.DB.prepare(
       `UPDATE accounts SET disabled = 1, security_version = security_version + 1,
-         deletion_requested_at = COALESCE(deletion_requested_at, ?) WHERE id = ?`,
+         deletion_requested_at = COALESCE(deletion_requested_at, ?) WHERE id = ? AND ${KEEPS_AN_ADMIN}`,
     ).bind(Date.now(), accountId),
     env.DB.prepare(
-      "UPDATE send_jobs SET status = 'aborted' WHERE account_id = ? AND status IN ('pending', 'sending')",
+      `UPDATE send_jobs SET status = 'aborted' WHERE account_id = ?1 AND status IN ('pending', 'sending')
+         AND EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deletion_requested_at IS NOT NULL)`,
     ).bind(accountId),
   ]);
+  if (marked?.[0]?.meta?.changes === 0)
+    throw new Error("Kan inte radera det sista admin-kontot — utse en annan administratör först");
   await purgeAccountData(env, accountId);
 }
 
