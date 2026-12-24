@@ -108,6 +108,7 @@ async function processJobMessages(
     .first<CredentialRow>();
   if (!credentialRow) {
     await markJobAborted(env, sendJobId, "Mailkontot finns inte längre", credentialId);
+    await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
     for (const message of messages) message.ack();
     return;
   }
@@ -127,6 +128,7 @@ async function processJobMessages(
         "Microsoft-kopplingen kunde inte förnyas; koppla kontot igen",
         credentialId,
       );
+      await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
       for (const message of messages) message.ack();
       return;
     }
@@ -201,7 +203,8 @@ async function processJobMessages(
       }
       // Sista kontrollen och märkningen i ett steg: ett avbrott som hann före
       // stoppar brevet, ett som kommer efter ser att det kan vara på väg.
-      if (!(await claimDelivery(env, sendJobId, m.recipientEmail, m.queuedAt))) {
+      const claimedAt = await claimDelivery(env, sendJobId, m.recipientEmail, m.queuedAt);
+      if (claimedAt === null) {
         queueMsg.ack();
         continue;
       }
@@ -241,9 +244,9 @@ async function processJobMessages(
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : "Okänt fel";
         if (isMailCredentialFailure(err)) {
-          await orClearAttempt(env, m, errorMsg, () =>
+          await orClearAttempt(env, m, errorMsg, claimedAt, () =>
             markJobAborted(env, sendJobId, errorMsg, m.mailCredentialId, [
-              clearAttemptStatement(env, m, errorMsg),
+              clearAttemptStatement(env, m, errorMsg, claimedAt),
             ]),
           );
           queueMsg.ack();
@@ -251,7 +254,7 @@ async function processJobMessages(
           continue;
         }
         if (isTransientSmtpFailure(err) && queueMsg.attempts < TRANSIENT_SMTP_MAX_ATTEMPTS) {
-          await clearAttempt(env, m, errorMsg);
+          await clearAttempt(env, m, errorMsg, claimedAt);
           queueMsg.retry({ delaySeconds: transientSmtpRetryDelaySeconds(queueMsg.attempts) });
           continue;
         }
@@ -264,7 +267,7 @@ async function processJobMessages(
           isPermanentRecipientSmtpFailure(err),
           shareOutcome,
           undefined,
-          err instanceof UncertainDeliveryError,
+          err instanceof UncertainDeliveryError ? null : claimedAt,
         );
         queueMsg.ack();
         if (bounceCount >= 5 && attempted >= MIN_FOR_RATE_CHECK) {
@@ -383,16 +386,17 @@ async function claimDelivery(
   sendJobId: string,
   email: string,
   queuedAt: number,
-): Promise<boolean> {
+): Promise<number | null> {
+  const claimedAt = Date.now();
   const claimed = await env.DB.prepare(
     `UPDATE send_job_recipients SET attempted_at = ?
       WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?
         AND attempted_at IS NULL
         AND EXISTS (SELECT 1 FROM send_jobs WHERE id = ? AND status IN ('pending', 'sending'))`,
   )
-    .bind(Date.now(), sendJobId, email, queuedAt, sendJobId)
+    .bind(claimedAt, sendJobId, email, queuedAt, sendJobId)
     .run();
-  return claimed.meta.changes === 1;
+  return claimed.meta.changes === 1 ? claimedAt : null;
 }
 async function logSend(
   env: Env,
@@ -402,7 +406,8 @@ async function logSend(
   markRecipientDead = false,
   shareOutcome = false,
   logId = randomId(),
-  uncertain = false,
+  // Anspråket på en leverans som säkert inte gick iväg; null när den kan ha gjort det.
+  failedClaim: number | null = null,
 ): Promise<void> {
   const now = Date.now();
   const log = env.DB.prepare(
@@ -419,7 +424,7 @@ async function logSend(
     status,
     now,
     error,
-    status === "bounce" && !uncertain ? 1 : 0,
+    failedClaim === null ? 0 : 1,
     m.sendJobId,
     m.recipientEmail,
   );
@@ -430,10 +435,10 @@ async function logSend(
   } else {
     // Raden skrivs först, så att utfallet finns även om loggen inte går att skriva.
     // Går raden inte att skriva görs ett nytt försök, om brevet säkert inte gick iväg.
-    if (uncertain) await row.run();
-    else await orClearAttempt(env, m, error ?? "", () => row.run());
+    if (failedClaim === null) await row.run();
+    else await orClearAttempt(env, m, error ?? "", failedClaim, () => row.run());
     try {
-      await log.run();
+      await withRetries(() => log.run());
     } catch (logError) {
       console.error("send log write failed", logError);
     }
@@ -454,39 +459,47 @@ async function logSend(
       .bind(now, m.recipientEmail)
       .run();
 }
-// Säkert fel före leverans: märkningen tas bort, och en köad rad får felet.
-function clearAttemptStatement(env: Env, m: SendJobMessage, error: string) {
+// Säkert fel före leverans: den egna märkningen tas bort, och en köad rad får felet.
+function clearAttemptStatement(env: Env, m: SendJobMessage, error: string, claimedAt: number) {
   return env.DB.prepare(
     `UPDATE send_job_recipients
         SET attempted_at = NULL, error = CASE WHEN status = 'queued' THEN ? ELSE error END
-      WHERE send_job_id = ? AND recipient_email = ?`,
-  ).bind(error.slice(0, 300), m.sendJobId, m.recipientEmail);
+      WHERE send_job_id = ? AND recipient_email = ? AND attempted_at = ?`,
+  ).bind(error.slice(0, 300), m.sendJobId, m.recipientEmail, claimedAt);
 }
-// Märkningen får inte bli kvar på ett brev som säkert inte gick iväg.
-async function clearAttempt(env: Env, m: SendJobMessage, error: string): Promise<void> {
+async function withRetries(write: () => Promise<unknown>): Promise<void> {
   for (let tries = 1; ; tries++) {
     try {
-      await clearAttemptStatement(env, m, error).run();
+      await write();
       return;
-    } catch (clearError) {
-      if (tries >= 3) throw clearError;
+    } catch (error) {
+      if (tries >= 3) throw error;
       await sleep(200 * tries);
     }
   }
+}
+// Märkningen ska inte bli kvar på ett brev som säkert inte gick iväg. Ligger
+// databasen nere längre än omförsöken räknas brevet ändå som osäkert och skickas
+// inte om, hellre än att riskera två brev.
+function clearAttempt(env: Env, m: SendJobMessage, error: string, claimedAt: number) {
+  return withRetries(() => clearAttemptStatement(env, m, error, claimedAt).run());
 }
 // Misslyckas skrivningen ska kön kunna försöka igen, inte fastna på märkningen.
 async function orClearAttempt(
   env: Env,
   m: SendJobMessage,
   error: string,
+  claimedAt: number,
   write: () => Promise<unknown>,
 ): Promise<void> {
   try {
     await write();
   } catch (writeError) {
-    await clearAttempt(env, m, error).catch((clearError) =>
-      console.error("delivery mark could not be cleared", clearError),
-    );
+    try {
+      await clearAttempt(env, m, error, claimedAt);
+    } catch (clearError) {
+      console.error("delivery mark could not be cleared", clearError);
+    }
     throw writeError;
   }
 }

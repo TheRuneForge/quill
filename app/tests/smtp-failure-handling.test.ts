@@ -124,7 +124,7 @@ test("queue retries transient SMTP failures before recording a bounce", () => {
   );
   assertSourceMatch(
     queueSource,
-    /clearAttempt\(env,m,errorMsg\);queueMsg\.retry\(\{delaySeconds:transientSmtpRetryDelaySeconds\(queueMsg\.attempts\)\}\);continue;/,
+    /clearAttempt\(env,m,errorMsg,claimedAt\);queueMsg\.retry\(\{delaySeconds:transientSmtpRetryDelaySeconds\(queueMsg\.attempts\)\}\);continue;/,
   );
   assert.ok(
     queueSource.indexOf("if(isTransientSmtpFailure(err)") < queueSource.indexOf("bounceCount++;"),
