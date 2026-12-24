@@ -205,7 +205,7 @@ test("an account registered earlier for the address is removed with its data, no
     .run(ADMIN, squatter.hash, squatter.salt);
   // What the squatter attached: a linked sign-in and an API key.
   sqlite.prepare("INSERT INTO oauth_identities (provider, provider_user_id, account_id, provider_email, created_at) VALUES ('google', 'g1', 'squat', ?, 1)").run(ADMIN);
-  const oldToken = "squatters-session";
+  const oldToken = crypto.randomUUID();
   await writeSession(env, oldToken, sqlite.prepare("SELECT * FROM accounts WHERE id = 'squat'").get() as Record<string, unknown>);
   assert.ok(await getSessionContext(env, oldToken));
 
@@ -324,7 +324,9 @@ test("an administrator with 2FA is asked for the code instead of being signed in
   assert.equal(response.headers.get("Location"), "/");
   const cookie = response.headers.get("Set-Cookie") ?? "";
   assert.match(cookie, /^oauth_totp=[^;]+; HttpOnly; Secure; SameSite=Lax; Path=\/api\/oauth-totp/);
-  assert.doesNotMatch(cookie, /session=/);
+  // Ingen ny session, och en eventuell gammal rensas.
+  assert.doesNotMatch(cookie, /session=[^;]/);
+  assert.match(cookie, /session=; [^,]*Max-Age=0/);
 });
 
 test("the admin API and other methods never mint a session", async () => {
@@ -349,6 +351,7 @@ test("accessConfigured accepts the ACCESS_* names written by tools/setup.mjs", (
 });
 
 test("password change revokes only the owner's keys and preserves only the current session until its original expiry", async (t) => {
+  const newPassword = crypto.randomUUID();
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
   const { sqlite, env } = setup();
   t.after(() => sqlite.close());
@@ -389,13 +392,13 @@ test("password change revokes only the owner's keys and preserves only the curre
   const response = await app.fetch(new Request("https://example.com/api/set-password", {
     method: "POST",
     headers: { Cookie: "session=current", Origin: "https://example.com", "Content-Type": "application/json" },
-    body: JSON.stringify({ newPassword: "new-password-123" }),
+    body: JSON.stringify({ newPassword }),
   }), env, { waitUntil() {} } as unknown as ExecutionContext);
   staleRead.mock.restore();
   assert.equal(response.status, 200, await response.text());
   const owner = readOwner();
   assert.equal(owner.password_set_by_user, 1);
-  assert.ok(await verifyPassword("new-password-123", String(owner.password_hash), String(owner.password_salt)));
+  assert.ok(await verifyPassword(newPassword, String(owner.password_hash), String(owner.password_salt)));
   assert.deepEqual(sqlite.prepare("SELECT id FROM api_keys ORDER BY id").all().map((key) => key.id), ["other-key"]);
   assert.equal(await getSessionContext(env, "other"), null);
   assert.equal((await getSessionContext(env, "current"))?.authenticatedAt, authenticatedAt);

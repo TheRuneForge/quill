@@ -38,9 +38,9 @@ function setup() {
         args = values;
         return statement;
       },
-      first: async () => db.prepare(sql).get(...args) ?? null,
-      all: async () => ({ results: db.prepare(sql).all(...args) }),
-      run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+      first: () => Promise.resolve(db.prepare(sql).get(...args) ?? null),
+      all: () => Promise.resolve({ results: db.prepare(sql).all(...args) }),
+      run: () => Promise.resolve({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
     };
     return statement;
   };
@@ -52,7 +52,7 @@ function setup() {
         return [];
       },
     },
-    ATTACHMENTS: { delete: async () => {} },
+    ATTACHMENTS: { delete: () => Promise.resolve() },
   } as unknown as Parameters<typeof updateSendJobRate>[0];
   insert("send_jobs", {
     id: "job",
@@ -149,9 +149,9 @@ test("retrying skips a recipient that may already have the letter", async () => 
   const credentials = env.DB.prepare.bind(env.DB);
   env.DB.prepare = ((sql: string) =>
     sql.includes("FROM mail_credentials")
-      ? { bind: () => ({ first: async () => ({ account_id: "acc", daily_cap: null }) }) }
+      ? { bind: () => ({ first: () => Promise.resolve({ account_id: "acc", daily_cap: null }) }) }
       : sql.includes("FROM accounts")
-        ? { bind: () => ({ first: async () => ({ daily_send_cap: 0 }) }) }
+        ? { bind: () => ({ first: () => Promise.resolve({ daily_send_cap: 0 }) }) }
         : credentials(sql)) as typeof env.DB.prepare;
   await act("retry");
   assert.deepEqual(

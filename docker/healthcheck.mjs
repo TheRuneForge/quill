@@ -20,7 +20,9 @@ try {
 // A redirect is not a healthy answer: only a 2xx status from the path itself counts.
 const request = http.get({ host: "127.0.0.1", port, path: PATH, timeout: 4000 }, (response) => {
   response.resume();
-  process.exit(response.statusCode >= 200 && response.statusCode < 300 ? 0 : 1);
+  process.exitCode = response.statusCode >= 200 && response.statusCode < 300 ? 0 : 1;
 });
 request.on("timeout", () => request.destroy());
-request.on("error", () => process.exit(1));
+request.on("error", () => {
+  process.exitCode = 1;
+});

@@ -24,13 +24,15 @@ const url = (path: string) => new URL(`https://letters.example.com${path}`);
 const CODE = "a-setup-code-only-the-owner-knows";
 const MAIL_KEY = toBase64(crypto.getRandomValues(new Uint8Array(32)));
 
+const later = <T>(work: () => T) => () => Promise.resolve().then(work);
+
 function fakeEnv(extra: Partial<Env> = {}) {
   const state = { admin: false, users: false, inserts: 0, settings: new Map<string, string>(), attempts: 0 };
   const account = { id: "new-id", email: "boss@example.com", is_admin: 1, disabled: 0, security_version: 0 };
   const kv = new Map<string, string>();
   const statement = (sql: string) => {
     const bound = (...args: unknown[]) => ({
-      first: async () => {
+      first: later(() => {
         if (sql.includes("is_admin = 1")) return state.admin ? { found: 1 } : null;
         if (sql === "SELECT 1 AS found FROM accounts LIMIT 1") return state.users ? { found: 1 } : null;
         if (sql.startsWith("SELECT value FROM app_settings")) {
@@ -40,33 +42,39 @@ function fakeEnv(extra: Partial<Env> = {}) {
         if (sql.includes("LOWER(TRIM(email))")) return state.inserts ? account : null;
         if (sql.startsWith("SELECT * FROM accounts WHERE id")) return account;
         return null;
-      },
-      run: async () => {
+      }),
+      run: later(() => {
         if (sql.startsWith("INSERT INTO accounts")) {
           state.inserts++;
           state.admin = true;
         }
         if (sql.startsWith("INSERT INTO app_settings")) state.settings.set(args[0] as string, args[1] as string);
         return { meta: { changes: 1 } };
-      },
-      all: async () => ({ results: [] }),
+      }),
+      all: later(() => ({ results: [] })),
     });
     return { bind: bound, ...bound() };
   };
   const env = {
     SETUP_CODE: CODE,
     MAIL_CRED_KEY: MAIL_KEY,
-    DB: { prepare: statement, batch: async () => [] },
+    DB: { prepare: statement, batch: later(() => []) },
     SESSIONS: {
-      get: async (key: string) => kv.get(key) ?? null,
-      put: async (key: string, value: string) => void kv.set(key, value),
-      delete: async (key: string) => void kv.delete(key),
+      get: (key: string) => Promise.resolve(kv.get(key) ?? null),
+      put: (key: string, value: string) => {
+        kv.set(key, value);
+        return Promise.resolve();
+      },
+      delete: (key: string) => {
+        kv.delete(key);
+        return Promise.resolve();
+      },
     },
     RATE_LIMITER: {
       idFromName: () => "id",
-      get: () => ({ fetch: async () => Response.json({ granted: ++state.attempts <= 10, allowed: state.attempts <= 10 }) }),
+      get: () => ({ fetch: later(() => Response.json({ granted: ++state.attempts <= 10, allowed: state.attempts <= 10 })) }),
     },
-    ASSETS: { fetch: async () => new Response("<html></html>") },
+    ASSETS: { fetch: later(() => new Response("<html></html>")) },
     ...extra,
   } as unknown as Env;
   return { env, state };
@@ -86,7 +94,7 @@ async function call(env: Env, path: string, body?: unknown, cookie = "") {
   return response;
 }
 
-const admin = { code: CODE, email: "boss@example.com", password: "a-long-admin-password" };
+const admin = { code: CODE, email: "boss@example.com", password: crypto.randomUUID() };
 const session = (response: Response) => response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
 
 test.beforeEach(() => resetSetupCaches());
@@ -153,8 +161,8 @@ test("values from the environment win over the wizard", async () => {
   const cookie = session(await call(env, "/api/setup/admin", admin));
   await call(env, "/api/setup/settings", { publicHost: "other.example.com", turnstileSiteKey: "k", turnstileSecret: "s" }, cookie);
   const values = await storedEnvOverrides(env);
-  assert.equal(values.PUBLIC_HOST, undefined);
-  assert.equal(values.TURNSTILE_SECRET, undefined);
+  assert.equal(typeof values.PUBLIC_HOST, "undefined");
+  assert.equal(typeof values.TURNSTILE_SECRET, "undefined");
 });
 
 test("the container's Turnstile off switch can be replaced from the wizard", async () => {
@@ -170,9 +178,9 @@ test("Microsoft mail linking uses the same redirect address in both steps", asyn
   const authorize = new URL(getMicrosoftMailAuthorizeUrl("id", "state", "https://brev.example.com"));
   assert.equal(authorize.searchParams.get("redirect_uri"), expected);
   let sent = "";
-  context.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+  context.mock.method(globalThis, "fetch", (_input: unknown, init?: RequestInit) => {
     sent ||= new URLSearchParams(init?.body as URLSearchParams).get("redirect_uri") ?? "";
-    return new Response("nej", { status: 400 });
+    return Promise.resolve(new Response("nej", { status: 400 }));
   });
   await assert.rejects(exchangeMicrosoftMailCode("id", "secret", "code", "https://brev.example.com"));
   assert.equal(sent, expected);
@@ -190,7 +198,7 @@ test("saved values can be removed, and a site key alone complements an environme
   const save = (body: unknown) => call(env, "/api/setup/settings", body, cookie);
   await save({ turnstileSiteKey: "k", turnstileSecret: "s" });
   await save({ clearTurnstile: "1" });
-  assert.equal((await storedEnvOverrides(env)).TURNSTILE_SECRET, undefined);
+  assert.equal(typeof (await storedEnvOverrides(env)).TURNSTILE_SECRET, "undefined");
   resetSetupCaches();
   const other = fakeEnv({ TURNSTILE_SECRET: "env-secret" }).env;
   const otherCookie = session(await call(other, "/api/setup/admin", admin));

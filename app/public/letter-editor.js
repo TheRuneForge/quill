@@ -237,7 +237,7 @@
       return;
     }
     notice(
-      `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Ta bort dem ur urvalet eller ändra brevet innan du skickar igen.`,
+      `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Öppna Utskick och välj Försök igen, så får bara de som inte har nåtts brevet.`,
       "error",
     );
   }
@@ -442,7 +442,11 @@
           button("Ändra takt", "secondary", () => openRate(job)),
           button("Avbryt", "danger", () => jobAction(job, "cancel")),
         );
-      else actions.append(button("Ta bort", "secondary", () => jobAction(job, "delete")));
+      else {
+        if (["aborted", "cancelled"].includes(job.status) || Number(job.bounce_count) > 0)
+          actions.append(button("Försök igen", "secondary", () => jobAction(job, "retry")));
+        actions.append(button("Ta bort", "secondary", () => jobAction(job, "delete")));
+      }
       host.append(card);
     }
   };

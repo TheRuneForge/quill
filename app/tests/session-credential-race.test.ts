@@ -31,9 +31,16 @@ const {
   setPassword,
 } = await import("../src/auth.ts");
 const { hashPassword } = await import("../../shared/crypto.ts");
+const { generateTotpSecret } = await import("../../shared/totp.ts");
+const totpSecret = generateTotpSecret();
+
+function decodeBase32(text: string): Uint8Array {
+  const bits = Array.from(text, (c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  return Uint8Array.from({ length: Math.floor(bits.length / 8) }, (_, i) => Number.parseInt(bits.slice(i * 8, i * 8 + 8), 2));
+}
 
 async function fixture() {
-  const oldPassword = "old-password-123";
+  const oldPassword = crypto.randomUUID();
   const old = await hashPassword(oldPassword);
   const replacement = await hashPassword("new-password-123");
   const account: Record<string, unknown> = {
@@ -91,16 +98,21 @@ async function fixture() {
   };
   // Attempt limits live in a Durable Object; clearing them happens right after
   // a factor is verified, which is where a concurrent change is injected.
+  const consumed = new Set<string>();
   const rateLimiter = {
     idFromName: (name: string) => name,
-    get: () => ({
-      async fetch(url: string) {
+    get: (id: string) => ({
+      async fetch(url: string, init?: { body?: string }) {
         if (url.endsWith("/clear-attempts") && onClear) {
           const change = onClear;
           onClear = undefined;
           change();
         }
-        return Response.json({ allowed: true });
+        // Gränser med max 1 används som engångsspärrar.
+        const single = init?.body !== undefined && JSON.parse(init.body).max === 1;
+        const allowed = !(single && consumed.has(id));
+        if (single) consumed.add(id);
+        return Response.json({ allowed });
       },
     }),
   };
@@ -147,10 +159,10 @@ async function fixture() {
     },
     enableTotp() {
       account.totp_enabled = 1;
-      account.totp_secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+      account.totp_secret = totpSecret;
     },
     changeTotp() {
-      account.totp_secret = "JBSWY3DPEHPK3PXP";
+      account.totp_secret = generateTotpSecret();
     },
     onClear(change: () => void) {
       onClear = change;
@@ -200,7 +212,7 @@ async function totpCode(stepOffset = 0) {
   new DataView(bytes.buffer).setBigUint64(0, BigInt(counter));
   const key = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode("12345678901234567890"),
+    decodeBase32(totpSecret),
     { name: "HMAC", hash: "SHA-1" },
     false,
     ["sign"],
@@ -458,6 +470,41 @@ test("an external sign-in still requires the TOTP code", async (context) => {
   const token = accepted.headers.get("Set-Cookie")?.match(/(?:^|, )session=([^;]+)/)?.[1];
   assert.ok(token && (await getSessionContext(setup.env, token)));
   assert.equal((await submit(await totpCode(1))).status, 400, "the pending key is single use");
+});
+
+test("a pending external sign-in yields one session even when submitted twice at once", async (context) => {
+  const setup = await fixture();
+  setup.enableTotp();
+  context.mock.method(globalThis, "fetch", (input: RequestInfo | URL) => {
+    if (String(input).includes("token")) return Promise.resolve(Response.json({ access_token: "test-token" }));
+    return Promise.resolve(
+      Response.json({ sub: "provider-user", email: "person@example.com", email_verified: true }),
+    );
+  });
+  setup.values.set("oauthstate:state", "1");
+  const callback = await app.fetch(
+    new Request("https://example.com/api/oauth/google/callback?code=code&state=state", {
+      headers: { Cookie: "oauth_state=state" },
+    }),
+    setup.env,
+    setup.context,
+  );
+  assert.equal(callback.status, 302);
+  assert.equal([...setup.values.keys()].filter((key) => key.startsWith("session:")).length, 0);
+  const pending = callback.headers.get("Set-Cookie")?.match(/oauth_totp=([^;]+)/)?.[1];
+  assert.ok(pending);
+  const submit = (code: string) =>
+    app.fetch(
+      new Request("https://example.com/api/oauth-totp", {
+        method: "POST",
+        headers: { Origin: "https://example.com", Cookie: `oauth_totp=${pending}` },
+        body: JSON.stringify({ totpCode: code }),
+      }),
+      setup.env,
+      setup.context,
+    );
+  const results = await Promise.all([submit(await totpCode()), submit(await totpCode(1))]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
 });
 
 test("an active TOTP secret cannot be replaced", async () => {

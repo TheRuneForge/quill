@@ -30,7 +30,7 @@ test("publishes broad link-preview metadata with an absolute cache-busted image 
   assertSourceIncludes(html, `<meta name="twitter:image" content="${imageUrl}">`);
   assertSourceMatch(
     html,
-    /<meta name="twitter:image:alt" content="Politiker Kontakt – nå politiker direkt">/,
+    /<meta name="twitter:image:alt" content="Politiker Kontakt – nå politiker direkt">/u,
   );
   assertSourceMatch(html, /max-image-preview:large/);
 });

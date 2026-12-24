@@ -748,7 +748,8 @@ async function renderJobs(root) {
   }
 }
 async function jobAction(j, action) {
-  if (!confirm(action === "delete" ? "Ta bort utskicket?" : "Avbryt utskicket?")) return;
+  const question = { delete: "Ta bort utskicket?", retry: "Skicka igen till dem som inte har fått brevet?" };
+  if (!confirm(question[action] || "Avbryt utskicket?")) return;
   const jobId = encodeURIComponent(String(j.id));
   try {
     await api(`/api/send-jobs/${jobId}/rate`, {

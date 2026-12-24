@@ -383,6 +383,8 @@ export async function completeOAuthTotp(
   const account = await getAccountById(env.DB, accountId);
   if (!account || account.disabled) throw new Error("Konto saknas eller är inaktiverat");
   if (!(await verifyAccountTotp(env, account, totpCode))) throw new Error("Fel TOTP-kod");
+  // KV kan inte förbrukas atomärt: två samtidiga anrop får inte båda en session.
+  await enforceAttemptLimit(env, "oauth-totp-used", pending as string, { max: 1, windowSeconds: OAUTH_TOTP_TTL_SECONDS });
   await env.SESSIONS.delete(`${OAUTH_TOTP_PREFIX}${pending}`);
   await clearAttempts(env, "oauth-totp", accountId);
   const sessionToken = randomId() + randomId();

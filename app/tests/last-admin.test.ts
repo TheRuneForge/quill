@@ -44,9 +44,9 @@ function setup() {
         args = values;
         return statement;
       },
-      first: async () => db.prepare(sql).get(...args) ?? null,
-      all: async () => ({ results: db.prepare(sql).all(...args) }),
-      run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+      first: () => Promise.resolve(db.prepare(sql).get(...args) ?? null),
+      all: () => Promise.resolve({ results: db.prepare(sql).all(...args) }),
+      run: () => Promise.resolve({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
     };
     return statement;
   };
@@ -59,7 +59,7 @@ function setup() {
         return results;
       },
     },
-    ATTACHMENTS: { delete: async () => {} },
+    ATTACHMENTS: { delete: () => Promise.resolve() },
   } as unknown as import("../src/db").Env;
   const active = () =>
     Number(

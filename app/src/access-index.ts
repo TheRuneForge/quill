@@ -75,13 +75,14 @@ export default {
         return withRobotsPolicy(
           new Response(null, {
             status: 302,
-            headers: {
-              Location: "/",
-              "Set-Cookie": `oauth_totp=${pending}; HttpOnly; Secure; SameSite=Lax; Path=/api/oauth-totp; Max-Age=${OAUTH_TOTP_TTL_SECONDS}`,
-              "Cache-Control": "no-store",
-              "Referrer-Policy": "no-referrer",
-              "X-Content-Type-Options": "nosniff",
-            },
+            headers: [
+              ["Location", "/"],
+              ["Set-Cookie", `oauth_totp=${pending}; HttpOnly; Secure; SameSite=Lax; Path=/api/oauth-totp; Max-Age=${OAUTH_TOTP_TTL_SECONDS}`],
+              ["Set-Cookie", "session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"],
+              ["Cache-Control", "no-store"],
+              ["Referrer-Policy", "no-referrer"],
+              ["X-Content-Type-Options", "nosniff"],
+            ],
           }),
           externalUrl.pathname,
         );

@@ -627,7 +627,9 @@ const AUTHED_ROUTES: RouteDef[] = [
           const own = await c.env.DB.prepare("SELECT 1 FROM send_jobs WHERE letter_id = ? LIMIT 1")
             .bind(letterId)
             .first();
-          return json(own ? { ...existing, alreadyCreated: false } : existing);
+          // Ett stoppat jobb ska få klientens stoppbesked även om det är begärans eget.
+          const stopped = ["aborted", "cancelled"].includes(existing.status);
+          return json(own && !stopped ? { ...existing, alreadyCreated: false } : existing);
         }
         throw error;
       }
@@ -813,6 +815,8 @@ async function handleRequest(
       if (pending) {
         const headers = new Headers({ Location: `${publicOrigin(env)}/` });
         headers.append("Set-Cookie", oauthTotpCookie(pending, OAUTH_TOTP_TTL_SECONDS));
+        // En gammal session för ett annat konto skulle annars dölja kodfrågan.
+        headers.append("Set-Cookie", "session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
         headers.append(
           "Set-Cookie",
           "oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/api/oauth; Max-Age=0",
