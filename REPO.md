@@ -96,5 +96,5 @@ Dokumentationsjobbet i CI installerar Node.js 22.22.* och Python 3.14.* från Ub
 - release-please (`release-type: simple`, paket `quill`) uppdaterar `version.txt`, manifestet och `CHANGELOG.md`. Redigera inte `CHANGELOG.md` för hand.
 - `feat:` ger minor, `fix:` ger patch och `!` eller en `BREAKING CHANGE:`-fotnot ger major. Andra typer är `docs`, `test`, `refactor`, `ci` och `chore`.
 - Dependabot kontrollerar `github-actions`, `npm`, `docker`, `docker-compose` och `pip`.
-- `.github/workflows/fynd-till-issues.yml` skapar dagligen issues av fynd från code scanning, Dependabot och code quality.
+- `.github/workflows/fynd-till-issues.yml` skapar dagligen issues av fynd från code scanning, Dependabot och code quality. Issuen har bara källa, nummer och länk, eftersom repot är publikt.
 - `.github/workflows/actions.lock` skapas av `gh actions-lock` och redigeras inte för hand.

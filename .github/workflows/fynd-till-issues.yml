@@ -49,39 +49,24 @@ jobs:
             exit 1
           }
 
-          # Gör om varje källas svar till samma form: nummer, titel, länk och detaljer.
+          # Gör om varje källas svar till nummer, titel och länk. Repot är publikt, så
+          # regel, paket, fil och rad får inte stå i issuen: dem ser bara den som är behörig.
           normalisera() {
-            local kalla="$1"
+            local kalla="$1" namn
             case "$kalla" in
-              code-scanning)
-                jq '[.[] | {
-                  nummer: .number,
-                  titel: "Code scanning: \(.rule.description // .rule.id) (\(.most_recent_instance.location.path // "okänd fil"))",
-                  lank: .html_url,
-                  detaljer: "Verktyg: \(.tool.name)\nRegel: \(.rule.id)\nAllvarlighet: \(.rule.security_severity_level // .rule.severity // "okänd")\nPlats: \(.most_recent_instance.location.path // "okänd"):\(.most_recent_instance.location.start_line // "?")\n\n\(.most_recent_instance.message.text // "")"
-                }]'
-                ;;
-              dependabot)
-                jq '[.[] | {
-                  nummer: .number,
-                  titel: "Dependabot: \(.dependency.package.name): \(.security_advisory.summary)",
-                  lank: .html_url,
-                  detaljer: "Paket: \(.dependency.package.name) (\(.dependency.package.ecosystem))\nFil: \(.dependency.manifest_path)\nAllvarlighet: \(.security_advisory.severity)\nID: \(.security_advisory.ghsa_id) \(.security_advisory.cve_id // "")\nSårbara versioner: \(.security_vulnerability.vulnerable_version_range)\nRättad i: \(.security_vulnerability.first_patched_version.identifier // "ingen rättning ännu")"
-                }]'
-                ;;
-              code-quality)
-                jq --arg bas "https://github.com/$REPO" '[.[] | {
-                  nummer: .number,
-                  titel: "Code quality: \(.rule.title // .rule.id) (\(.location.path))",
-                  lank: "\($bas)/security/quality",
-                  detaljer: "Fynd nr: \(.number)\nRegel: \(.rule.id)\nAllvarlighet: \(.rule.severity // "okänd")\nPlats: \(.location.path):\(.location.start_line)\n\n\(.message.text // "")"
-                }]'
-                ;;
+              code-scanning) namn="Code scanning" ;;
+              dependabot) namn="Dependabot" ;;
+              code-quality) namn="Code quality" ;;
               *)
                 echo "::error::Okänd källa: $kalla" >&2
                 return 1
                 ;;
             esac
+            jq --arg namn "$namn" --arg kalla "$kalla" --arg bas "https://github.com/$REPO" '[.[] | {
+              nummer: .number,
+              titel: "\($namn): fynd nr \(.number)",
+              lank: (if $kalla == "code-quality" then "\($bas)/security/quality" else .html_url end)
+            }]'
           }
 
           # Issues som den här automatiken tidigare har skapat.
@@ -105,9 +90,8 @@ jobs:
                 "$tmp/issues.json")"
 
               if [[ -z "$traff" ]]; then
-                titel="$(jq -r '.titel | gsub("[\r\n]+"; " ") | gsub("@"; "") | .[0:200]' <<<"$rad")"
-                brodtext="$(jq -r --arg m "$markor" \
-                  '"\($m)\nFynd: \(.lank)\n\n~~~~text\n\(.detaljer | gsub("~~~~"; "~~~"))\n~~~~\n"' <<<"$rad")"
+                titel="$(jq -r .titel <<<"$rad")"
+                brodtext="$(jq -r --arg m "$markor" '"\($m)\nFynd nr \(.nummer): \(.lank)\n"' <<<"$rad")"
                 jq -n --arg t "$titel" --arg b "$brodtext" --arg l "$ETIKETT" --arg a "$ANSVARIGA" \
                   '{title: $t, body: $b, labels: [$l], assignees: ($a | split(" "))}' |
                   gh api --method POST "repos/$REPO/issues" --input - --jq '"Skapade issue #\(.number)"'
