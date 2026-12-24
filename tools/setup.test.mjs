@@ -335,8 +335,8 @@ test("the fixed names match wrangler.jsonc and nothing else is hard-coded there"
   assert.doesNotMatch(text, /[0-9a-f]{32}/);
 });
 
-test("README and the engineering docs show the exact Workers Builds commands", () => {
-  for (const file of ["README.md", "docs/eng/README.md"]) {
+test("README shows the exact Workers Builds commands", () => {
+  for (const file of ["README.md"]) {
     const text = readFileSync(join(root, file), "utf8");
     assert.ok(text.includes(`Build command: \`${BUILD_COMMAND}\``), `${file}: build command`);
     assert.ok(text.includes(`Deploy command: \`${DEPLOY_COMMAND}\``), `${file}: deploy command`);

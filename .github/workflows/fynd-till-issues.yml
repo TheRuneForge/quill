@@ -1,0 +1,159 @@
+name: Fynd till issues
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: fynd-till-issues
+  cancel-in-progress: false
+
+jobs:
+  synka:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      code-quality: read
+      issues: write
+      security-events: read
+      vulnerability-alerts: read
+    steps:
+      - name: Skapa, stäng och återöppna issues utifrån fynd
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: refs/heads/${{ github.event.repository.default_branch }}
+          ETIKETT: säkerhetsfynd
+          ANSVARIGA: DataRunesmith CampfireQueen
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+
+          # Hämtar alla öppna fynd från en källa. Returnerar 1 om källan inte är tillgänglig.
+          hamta() {
+            local kalla="$1"
+            shift
+            if gh api --method GET --paginate "$@" -f state=open -f per_page=100 \
+                >"$tmp/$kalla.raw" 2>"$tmp/$kalla.err"; then
+              jq -s 'add // []' "$tmp/$kalla.raw" >"$tmp/$kalla.json"
+              return 0
+            fi
+            if grep -Eq 'HTTP (403|404)' "$tmp/$kalla.err"; then
+              echo "::warning::Källan $kalla hoppas över: $(tr '\n' ' ' <"$tmp/$kalla.err")"
+              return 1
+            fi
+            cat "$tmp/$kalla.err" >&2
+            exit 1
+          }
+
+          # Gör om varje källas svar till samma form: nummer, titel, länk och detaljer.
+          normalisera() {
+            case "$1" in
+              code-scanning)
+                jq '[.[] | {
+                  nummer: .number,
+                  titel: "Code scanning: \(.rule.description // .rule.id) (\(.most_recent_instance.location.path // "okänd fil"))",
+                  lank: .html_url,
+                  detaljer: "Verktyg: \(.tool.name)\nRegel: \(.rule.id)\nAllvarlighet: \(.rule.security_severity_level // .rule.severity // "okänd")\nPlats: \(.most_recent_instance.location.path // "okänd"):\(.most_recent_instance.location.start_line // "?")\n\n\(.most_recent_instance.message.text // "")"
+                }]'
+                ;;
+              dependabot)
+                jq '[.[] | {
+                  nummer: .number,
+                  titel: "Dependabot: \(.dependency.package.name): \(.security_advisory.summary)",
+                  lank: .html_url,
+                  detaljer: "Paket: \(.dependency.package.name) (\(.dependency.package.ecosystem))\nFil: \(.dependency.manifest_path)\nAllvarlighet: \(.security_advisory.severity)\nID: \(.security_advisory.ghsa_id) \(.security_advisory.cve_id // "")\nSårbara versioner: \(.security_vulnerability.vulnerable_version_range)\nRättad i: \(.security_vulnerability.first_patched_version.identifier // "ingen rättning ännu")"
+                }]'
+                ;;
+              code-quality)
+                jq --arg bas "https://github.com/$REPO" '[.[] | {
+                  nummer: .number,
+                  titel: "Code quality: \(.rule.title // .rule.id) (\(.location.path))",
+                  lank: "\($bas)/security/quality",
+                  detaljer: "Fynd nr: \(.number)\nRegel: \(.rule.id)\nAllvarlighet: \(.rule.severity // "okänd")\nPlats: \(.location.path):\(.location.start_line)\n\n\(.message.text // "")"
+                }]'
+                ;;
+            esac
+          }
+
+          # Issues som den här automatiken tidigare har skapat.
+          las_issues() {
+            gh api --method GET --paginate "repos/$REPO/issues" \
+              -f labels="$ETIKETT" -f state=all -f per_page=100 |
+              jq -s 'add // [] | map(select(.user.login == "github-actions[bot]" and .pull_request == null))' \
+                >"$tmp/issues.json"
+          }
+
+          synka() {
+            local kalla="$1" rad nummer markor traff issue status orsak titel brodtext
+            normalisera "$kalla" <"$tmp/$kalla.json" >"$tmp/$kalla.fynd"
+            echo "$kalla: $(jq length "$tmp/$kalla.fynd") öppna fynd"
+
+            while IFS= read -r rad; do
+              nummer="$(jq -r .nummer <<<"$rad")"
+              markor="<!-- fynd:$kalla:$nummer -->"
+              traff="$(jq -r --arg m "$markor" \
+                'map(select((.body // "") | contains($m))) | first // empty | "\(.number) \(.state) \(.state_reason)"' \
+                "$tmp/issues.json")"
+
+              if [[ -z "$traff" ]]; then
+                titel="$(jq -r '.titel | gsub("[\r\n]+"; " ") | gsub("@"; "") | .[0:200]' <<<"$rad")"
+                brodtext="$(jq -r --arg m "$markor" \
+                  '"\($m)\nFynd: \(.lank)\n\n~~~~text\n\(.detaljer | gsub("~~~~"; "~~~"))\n~~~~\n"' <<<"$rad")"
+                jq -n --arg t "$titel" --arg b "$brodtext" --arg l "$ETIKETT" --arg a "$ANSVARIGA" \
+                  '{title: $t, body: $b, labels: [$l], assignees: ($a | split(" "))}' |
+                  gh api --method POST "repos/$REPO/issues" --input - --jq '"Skapade issue #\(.number)"'
+                sleep 2
+              else
+                read -r issue status orsak <<<"$traff"
+                if [[ "$status" == closed && "$orsak" == completed ]]; then
+                  gh api --method PATCH "repos/$REPO/issues/$issue" -f state=open --silent
+                  echo "Återöppnade issue #$issue"
+                fi
+              fi
+            done < <(jq -c '.[]' "$tmp/$kalla.fynd")
+
+            # Stäng issues vars fynd inte längre är öppet.
+            while read -r issue nummer; do
+              if ! jq -e --argjson n "$nummer" 'any(.[]; .nummer == $n)' "$tmp/$kalla.fynd" >/dev/null; then
+                gh api --method POST "repos/$REPO/issues/$issue/comments" \
+                  -f body="Fyndet är inte längre öppet i GitHub (rättat eller avfärdat). Stänger." --silent
+                gh api --method PATCH "repos/$REPO/issues/$issue" \
+                  -f state=closed -f state_reason=completed --silent
+                echo "Stängde issue #$issue"
+              fi
+            done < <(jq -r --arg k "$kalla" \
+              '.[] | select(.state == "open") | .number as $i
+               | (.body // "") | capture("<!-- fynd:\($k):(?<n>[0-9]+) -->") | "\($i) \(.n)"' \
+              "$tmp/issues.json")
+          }
+
+          # Skapa etiketten om den saknas.
+          if ! gh api "repos/$REPO/labels/$(jq -rn --arg e "$ETIKETT" '$e|@uri')" --silent 2>/dev/null; then
+            gh api --method POST "repos/$REPO/labels" \
+              -f name="$ETIKETT" -f color=b60205 -f description="Skapad automatiskt utifrån ett fynd" --silent
+          fi
+
+          las_issues
+          tillgangliga=0
+
+          if hamta code-scanning "repos/$REPO/code-scanning/alerts" -f ref="$REF"; then
+            synka code-scanning
+            tillgangliga=$((tillgangliga + 1))
+          fi
+          if hamta dependabot "repos/$REPO/dependabot/alerts"; then
+            synka dependabot
+            tillgangliga=$((tillgangliga + 1))
+          fi
+          if hamta code-quality "repos/$REPO/code-quality/findings"; then
+            synka code-quality
+            tillgangliga=$((tillgangliga + 1))
+          fi
+
+          if ((tillgangliga == 0)); then
+            echo "::error::Ingen fyndkälla gick att läsa."
+            exit 1
+          fi

@@ -6,8 +6,6 @@
 //
 // README.md becomes the start page and docker/README.md the Docker page; docs/
 // is included as it is.
-// docs/eng/ is the English mirror: eng/index.md mirrors README.md, eng/docker.md
-// mirrors docker/README.md and the other pages keep the Swedish file names.
 // Links between those files are rewritten to the pages they become, and links
 // to anything else in the repo point to the file on GitHub, so every link works
 // on the site and in the wiki. The repo address is repo_url in zensical.toml,
