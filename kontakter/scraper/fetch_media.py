@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Synkar redaktionella kontaktvägar för nyhetsorganisationer.
 
 Vilka redaktioner, sidor och fasta funktionsadresser som används står i
@@ -29,15 +28,19 @@ from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
 
 import requests
-
 import sources
 from d1 import D1Client
+from mirror import current_emails, remove_departed
+from public_proxy import public_session
+
+# Redaktioner vars sidor inte gick att läsa; deras kontakter raderas inte.
+FAILED: set[str] = set()
 
 UA = {"User-Agent": os.environ.get("SCRAPER_USER_AGENT", "quill-contact-refresh/1.0")}
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-HREF_RE = re.compile(r'href=["\']([^"\']+)["\']', re.I)
+HREF_RE = re.compile(r'href=["\']([^"\']+)["\']', re.IGNORECASE)
 NON_EDITORIAL_LOCALS = {"kundservice"}
-PLACEHOLDER_LOCAL_RE = re.compile(r"(?:^|[._-])(?:f[oö]rnamn|rnamn)[._-]+efternamn(?:$|[._-])", re.I)
+PLACEHOLDER_LOCAL_RE = re.compile(r"(?:^|[._-])(?:f[oö]rnamn|rnamn)[._-]+efternamn(?:$|[._-])", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -58,7 +61,7 @@ UPSERT_SQL = (
 
 
 def fetch_html(url: str) -> str:
-    r = requests.get(url, headers=UA, timeout=30)
+    r = public_session().get(url, headers=UA, timeout=30)
     r.raise_for_status()
     return r.text
 
@@ -83,8 +86,9 @@ def scrape_staff_page(url: str, organisation: str, role: str, domain: str) -> li
     """En personalsida där varje adress föregås av namn och befattning."""
     try:
         text = visible_text(fetch_html(url))
-    except Exception as exc:
+    except requests.RequestException as exc:
         print(f"VARNING: kunde inte läsa {url}: {exc}", file=sys.stderr)
+        FAILED.add(organisation)
         return []
     lines = [re.sub(r"\s+", " ", x).strip() for x in text.splitlines() if x.strip()]
     rows: list[Contact] = []
@@ -99,7 +103,7 @@ def scrape_staff_page(url: str, organisation: str, role: str, domain: str) -> li
             r"\b(ansvarig utgivare|programredaktör|planeringsredaktör|publiceringsredaktör|"
             r"nyhetsredaktör|redaktör och researcher|redaktör|reporter|programredigerare)\b",
             before,
-            re.I,
+            re.IGNORECASE,
         )
         if not role_match:
             continue
@@ -115,8 +119,9 @@ def scrape_public_emails(
 ) -> list[Contact]:
     try:
         text = visible_text(fetch_html(url))
-    except Exception as exc:
+    except requests.RequestException as exc:
         print(f"VARNING: kunde inte läsa {url}: {exc}", file=sys.stderr)
+        FAILED.add(organisation)
         return []
     rows = []
     for email in sorted({m.group(0).lower() for m in EMAIL_RE.finditer(text)}):
@@ -131,8 +136,9 @@ def scrape_public_emails(
 def scrape_recent_section_authors(section_url: str, organisation: str, role: str, domain: str, max_articles: int = 20) -> list[Contact]:
     try:
         page = fetch_html(section_url)
-    except Exception as exc:
+    except requests.RequestException as exc:
         print(f"VARNING: kunde inte läsa sektion {section_url}: {exc}", file=sys.stderr)
+        FAILED.add(organisation)
         return []
     host = urlparse(section_url).netloc
     links: list[str] = []
@@ -150,7 +156,8 @@ def scrape_recent_section_authors(section_url: str, organisation: str, role: str
     for url in links:
         try:
             raw = fetch_html(url)
-        except Exception:
+        except requests.RequestException:
+            FAILED.add(organisation)
             continue
         for email in sorted({m.group(0).lower() for m in EMAIL_RE.finditer(visible_text(raw))}):
             if email.endswith("@" + domain) and is_editorial_email(email):
@@ -171,22 +178,51 @@ def dedupe(rows: list[Contact]) -> list[Contact]:
     return sorted(out.values(), key=lambda c: (c.organisation, c.role, c.name))
 
 
+def _checked(page: dict, found: list[Contact]) -> list[Contact]:
+    """En sida utan träffar har troligen ändrats; då raderas inget för redaktionen."""
+    if not found:
+        FAILED.add(page["organisation"])
+    return found
+
+
+def collect(config: dict) -> list[Contact]:
+    rows = [Contact(**c) for c in config.get("contacts", [])]
+    for p in config.get("staff_pages", []):
+        rows.extend(_checked(p, scrape_staff_page(p["url"], p["organisation"], p["role"], p["domain"])))
+    for p in config.get("public_email_pages", []):
+        found = scrape_public_emails(
+            p["url"], p["organisation"], p["role"], p["domain"], tuple(p.get("skip_locals", ()))
+        )
+        rows.extend(_checked(p, found))
+    for p in config.get("section_authors", []):
+        rows.extend(scrape_recent_section_authors(p["url"], p["organisation"], p["role"], p["domain"]))
+    return dedupe(rows)
+
+
+def sync(rows: list[Contact], sampled: set[str]) -> int:
+    """Skriv till D1 och spegla bort dem som lämnat. -> antal fel."""
+    client = D1Client()
+    now_ms = int(time.time() * 1000)
+    before = {org: current_emails(client, "media", org) for org in {c.organisation for c in rows}}
+    ok = fail = 0
+    for c in rows:
+        try:
+            client.run(UPSERT_SQL, [c.name, c.email, c.organisation, c.role, now_ms])
+            ok += 1
+        except (requests.RequestException, RuntimeError) as exc:
+            print(f"FEL {c.name} <{c.email}>: {exc}", file=sys.stderr)
+            fail += 1
+    print(f"Synkat media till D1: {ok} ok, {fail} fel")
+    if not fail:
+        for org in sorted({c.organisation for c in rows} - FAILED - sampled):
+            fail += not remove_departed(client, "media", org, [c.email for c in rows if c.organisation == org], before[org])
+    return fail
+
+
 def main() -> None:
     dry_run = "--dry-run" in sys.argv
     config = sources.load("media")
-    rows = [Contact(**c) for c in config.get("contacts", [])]
-    for p in config.get("staff_pages", []):
-        rows.extend(scrape_staff_page(p["url"], p["organisation"], p["role"], p["domain"]))
-    for p in config.get("public_email_pages", []):
-        rows.extend(
-            scrape_public_emails(
-                p["url"], p["organisation"], p["role"], p["domain"], tuple(p.get("skip_locals", ()))
-            )
-        )
-    for p in config.get("section_authors", []):
-        rows.extend(scrape_recent_section_authors(p["url"], p["organisation"], p["role"], p["domain"]))
-
-    rows = dedupe(rows)
+    rows = collect(config)
     print(f"Nyhetsredaktioner: {len(rows)} kontakter")
     for org in sorted({r.organisation for r in rows}):
         print(f"  {org}: {sum(r.organisation == org for r in rows)}")
@@ -195,17 +231,10 @@ def main() -> None:
             print(f"  {c.organisation:<22} {c.role:<46} {c.name} <{c.email}>")
         return
 
-    client = D1Client()
-    now_ms = int(time.time() * 1000)
-    ok = fail = 0
-    for c in rows:
-        try:
-            client.run(UPSERT_SQL, [c.name, c.email, c.organisation, c.role, now_ms])
-            ok += 1
-        except Exception as exc:
-            print(f"FEL {c.name} <{c.email}>: {exc}", file=sys.stderr)
-            fail += 1
-    print(f"Synkat media till D1: {ok} ok, {fail} fel")
+    # Skribenter i de senaste artiklarna är ett urval, så de organisationerna speglas inte.
+    fail = sync(rows, {p["organisation"] for p in config.get("section_authors", [])})
+    if fail or FAILED:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

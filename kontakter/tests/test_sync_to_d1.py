@@ -1,5 +1,4 @@
 import pytest
-
 import sync_to_d1 as s
 
 
