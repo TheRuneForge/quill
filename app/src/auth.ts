@@ -355,11 +355,12 @@ export const OAUTH_TOTP_TTL_SECONDS = 5 * 60;
 
 // Ett externt inloggningssätt ersätter lösenordet, inte den andra faktorn.
 // Returnerar en tillfällig nyckel när kontot kräver en TOTP-kod, annars null.
-export async function startOAuthTotp(env: Env, accountId: string): Promise<string | null> {
+export async function startOAuthTotp(env: Env, accountId: string, sessionSeconds?: number): Promise<string | null> {
   const account = await getAccountById(env.DB, accountId);
   if (!account?.totp_enabled) return null;
   const pending = randomId() + randomId();
-  await env.SESSIONS.put(`${OAUTH_TOTP_PREFIX}${pending}`, accountId, {
+  const value = sessionSeconds ? `${accountId}|${sessionSeconds}` : accountId;
+  await env.SESSIONS.put(`${OAUTH_TOTP_PREFIX}${pending}`, value, {
     expirationTtl: OAUTH_TOTP_TTL_SECONDS,
   });
   return pending;
@@ -374,7 +375,8 @@ export async function completeOAuthTotp(
   pending: string | null,
   totpCode: string,
 ): Promise<{ sessionToken: string }> {
-  const accountId = pending ? await env.SESSIONS.get(`${OAUTH_TOTP_PREFIX}${pending}`) : null;
+  const value = pending ? await env.SESSIONS.get(`${OAUTH_TOTP_PREFIX}${pending}`) : null;
+  const [accountId, sessionSeconds] = (value ?? "").split("|");
   if (!accountId) throw new Error("Inloggningen har gått ut — börja om");
   await enforceAttemptLimit(env, "oauth-totp", accountId, {
     max: LOGIN_MAX_ATTEMPTS,
@@ -388,7 +390,8 @@ export async function completeOAuthTotp(
   await env.SESSIONS.delete(`${OAUTH_TOTP_PREFIX}${pending}`);
   await clearAttempts(env, "oauth-totp", accountId);
   const sessionToken = randomId() + randomId();
-  await writeSession(env, sessionToken, account);
+  if (sessionSeconds) await writeSession(env, sessionToken, account, Date.now(), Number(sessionSeconds));
+  else await writeSession(env, sessionToken, account);
   return { sessionToken };
 }
 
@@ -623,8 +626,16 @@ export async function setAccountDisabled(
       ).bind(Date.now(), targetAccountId),
     );
   const written = await env.DB.batch(statements);
-  if (disabled && written?.[0]?.meta?.changes === 0)
-    throw new Error("Kan inte inaktivera det sista admin-kontot — utse en annan administratör först");
+  if (disabled && written?.[0]?.meta?.changes === 0) {
+    const active = await env.DB.prepare("SELECT 1 FROM accounts WHERE id = ? AND deletion_requested_at IS NULL")
+      .bind(targetAccountId)
+      .first();
+    throw new Error(
+      active
+        ? "Kan inte inaktivera det sista admin-kontot — utse en annan administratör först"
+        : "Kontot finns inte längre",
+    );
+  }
 }
 
 // Självbetjäning: kontoinnehavaren raderar sitt EGET konto permanent. Kräver

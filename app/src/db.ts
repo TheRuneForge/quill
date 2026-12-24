@@ -83,8 +83,14 @@ export async function deleteAccount(env: Env, accountId: string): Promise<void> 
          AND EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deletion_requested_at IS NOT NULL)`,
     ).bind(accountId),
   ]);
-  if (marked?.[0]?.meta?.changes === 0)
-    throw new Error("Kan inte radera det sista admin-kontot — utse en annan administratör först");
+  if (marked?.[0]?.meta?.changes === 0) {
+    const exists = await env.DB.prepare("SELECT 1 FROM accounts WHERE id = ?").bind(accountId).first();
+    throw new Error(
+      exists
+        ? "Kan inte radera det sista admin-kontot — utse en annan administratör först"
+        : "Kontot finns inte längre",
+    );
+  }
   await purgeAccountData(env, accountId);
 }
 

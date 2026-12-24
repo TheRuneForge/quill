@@ -624,21 +624,17 @@ const AUTHED_ROUTES: RouteDef[] = [
           : null;
         if (existing) {
           // Jobbet kan vara det som den här begäran själv hann skapa.
-          const own = await c.env.DB.prepare("SELECT 1 FROM send_jobs WHERE letter_id = ? LIMIT 1")
+          const own = await c.env.DB.prepare("SELECT id FROM send_jobs WHERE letter_id = ? LIMIT 1")
             .bind(letterId)
-            .first();
+            .first<{ id: string }>();
+          if (own) await setContentRetention(c.env, c.accountId, own.id, requestedRetentionMs(c.req));
           // Ett stoppat jobb ska få klientens stoppbesked även om det är begärans eget.
           const stopped = ["aborted", "cancelled"].includes(existing.status);
           return json(own && !stopped ? { ...existing, alreadyCreated: false } : existing);
         }
         throw error;
       }
-      const retentionMs = requestedRetentionMs(c.req);
-      await c.env.DB.prepare(
-        "UPDATE send_jobs SET content_retention_ms=?, content_delete_at=CASE WHEN finished_at IS NOT NULL AND status IN ('done','aborted','cancelled') THEN finished_at+? ELSE content_delete_at END WHERE id=? AND account_id=?",
-      )
-        .bind(retentionMs, retentionMs, result.sendJobId, c.accountId)
-        .run();
+      await setContentRetention(c.env, c.accountId, result.sendJobId, requestedRetentionMs(c.req));
       return json(result);
     },
   },
@@ -665,6 +661,14 @@ const AUTHED_ROUTES: RouteDef[] = [
       ),
   },
 ];
+
+async function setContentRetention(env: Env, accountId: string, sendJobId: string, retentionMs: number) {
+  await env.DB.prepare(
+    "UPDATE send_jobs SET content_retention_ms=?, content_delete_at=CASE WHEN finished_at IS NOT NULL AND status IN ('done','aborted','cancelled') THEN finished_at+? ELSE content_delete_at END WHERE id=? AND account_id=?",
+  )
+    .bind(retentionMs, retentionMs, sendJobId, accountId)
+    .run();
+}
 
 const ADMIN_ROUTES: RouteDef[] = [
   {

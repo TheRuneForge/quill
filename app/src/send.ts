@@ -7,7 +7,7 @@ import {
 } from "./db";
 import type { Env } from "./db";
 import type { SendJobMessage } from "../../shared/types";
-import { decryptLetterData, encryptLetterData } from "./letter-privacy";
+import { decryptLetterData, encryptLetterData, isRedactedLetterData } from "./letter-privacy";
 import { UncertainDeliveryError, visibleSendJobError } from "../../shared/smtp-failure";
 import { normalizeSelectedLetterIntroText } from "./letter-intro-presets";
 
@@ -519,23 +519,44 @@ async function enqueueWithinLimits(
   );
 }
 
+// Räknarna härleds ur mottagarraderna, så att en sen rapport aldrig räknas två gånger.
+// Ett borttaget utskick har inga rader kvar och behåller sina siffror.
+export const REFRESH_COUNTS_SQL = `UPDATE send_jobs SET
+   sent_count = (SELECT COUNT(*) FROM send_job_recipients r WHERE r.send_job_id = send_jobs.id AND r.status = 'ok'),
+   bounce_count = (SELECT COUNT(*) FROM send_job_recipients r WHERE r.send_job_id = send_jobs.id AND r.status = 'bounce')
+ WHERE id = ? AND deleted_at IS NULL`;
+
+// Klart när inget väntar eller är på väg. En rad som avbröts under leverans blockerar inte.
+export const FINISH_JOB_SQL = `UPDATE send_jobs SET status = 'done', finished_at = ?
+ WHERE id = ? AND status IN ('pending', 'sending') AND NOT EXISTS
+   (SELECT 1 FROM send_job_recipients r WHERE r.send_job_id = send_jobs.id
+     AND r.status IN ('pending', 'queued'))`;
+
 // En påbörjad leverans som aldrig rapporterades skickas inte om. Den redovisas
 // som misslyckad, så att utskicket kan bli klart.
 async function closeUnreportedAttempts(env: Env, cutoff: number, now: number): Promise<void> {
   const stale = "status = 'queued' AND attempted_at IS NOT NULL AND attempted_at <= ?1";
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT send_job_id AS id FROM send_job_recipients WHERE ${stale}`,
+  )
+    .bind(cutoff)
+    .all<{ id: string }>();
+  if (!results.length) return;
   await env.DB.batch([
+    // Loggen visar att brevet gick iväg; bara radens uppdatering uteblev.
     env.DB.prepare(
-      `UPDATE send_jobs SET bounce_count = bounce_count +
-         (SELECT COUNT(*) FROM send_job_recipients WHERE send_job_id = send_jobs.id AND ${stale})
-       WHERE id IN (SELECT send_job_id FROM send_job_recipients WHERE ${stale})`,
-    ).bind(cutoff),
+      `UPDATE send_job_recipients SET status = 'ok', finished_at = ?2, error = NULL
+        WHERE ${stale} AND EXISTS (SELECT 1 FROM send_log l
+          WHERE l.send_job_id = send_job_recipients.send_job_id AND l.status = 'ok'
+            AND l.recipient_email = send_job_recipients.recipient_email COLLATE NOCASE)`,
+    ).bind(cutoff, now),
     env.DB.prepare(
       `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?2, error = ?3 WHERE ${stale}`,
     ).bind(cutoff, now, new UncertainDeliveryError().message),
-    env.DB.prepare(
-      `UPDATE send_jobs SET status = 'done', finished_at = ?1
-       WHERE status IN ('pending', 'sending') AND sent_count + bounce_count >= total_recipients`,
-    ).bind(now),
+    ...results.flatMap(({ id }) => [
+      env.DB.prepare(REFRESH_COUNTS_SQL).bind(id),
+      env.DB.prepare(FINISH_JOB_SQL).bind(now, id),
+    ]),
   ]);
 }
 
@@ -679,11 +700,14 @@ export async function findSendJobByIdempotencyKey(
   alreadyCreated: boolean;
   status: string;
   reachedCount: number;
+  deleted: boolean;
+  retryable: boolean;
 } | null> {
   // Räknarna på jobbet uppdateras först efter en hel omgång, så mottagarraderna
   // räknas också.
   const row = await env.DB.prepare(
-    `SELECT id, total_recipients, status, sent_count,
+    `SELECT id, total_recipients, status, sent_count, deleted_at,
+            (SELECT html_body FROM letters WHERE letters.id = send_jobs.letter_id) AS html_body,
             MAX(reached_count, (${REACHED_SQL})) AS reached
        FROM send_jobs WHERE account_id = ? AND idempotency_key = ?`,
   )
@@ -694,6 +718,8 @@ export async function findSendJobByIdempotencyKey(
       status: string;
       sent_count: number;
       reached: number;
+      deleted_at: number | null;
+      html_body: string | null;
     }>();
   // Klienten måste kunna skilja ett redan skapat utskick från ett nytt.
   return row
@@ -703,6 +729,8 @@ export async function findSendJobByIdempotencyKey(
         alreadyCreated: true,
         status: row.status,
         reachedCount: Math.max(row.sent_count, row.reached),
+        deleted: row.deleted_at != null,
+        retryable: row.deleted_at == null && row.html_body != null && !isRedactedLetterData(row.html_body),
       }
     : null;
 }
@@ -742,7 +770,12 @@ export async function getSendJobsForAccount(env: Env, accountId: string) {
           letter_html = null;
         }
       }
-      return { ...job, last_error: visibleSendJobError(row.status, row.last_error), letter_html };
+      return {
+        ...job,
+        last_error: visibleSendJobError(row.status, row.last_error),
+        letter_html,
+        content_redacted: isRedactedLetterData(storedLetterHtml),
+      };
     }),
   );
 }
@@ -787,6 +820,12 @@ async function handleSendJobAction(
       job.status === "aborted" || job.status === "cancelled" || job.bounce_count > 0;
     if (!retryable) throw new Error("Det finns inget misslyckat eller avbrutet att försöka igen");
 
+    const letter = await env.DB.prepare("SELECT html_body FROM letters WHERE id = ?")
+      .bind(job.letter_id)
+      .first<{ html_body: string }>();
+    if (!letter || isRedactedLetterData(letter.html_body))
+      throw new Error("Brevets innehåll har raderats, så utskicket kan inte startas om");
+
     const credentialId = input.mailCredentialId ?? job.mail_credential_id;
     const credential = await getMailCredential(env.DB, credentialId);
     if (!credential || credential.account_id !== accountId) {
@@ -799,19 +838,17 @@ async function handleSendJobAction(
          SET status = 'pending', queued_at = NULL, finished_at = NULL, error = NULL
          WHERE send_job_id = ? AND status IN ('bounce', 'cancelled', 'queued') AND attempted_at IS NULL`,
       ).bind(sendJobId),
-      // De osäkra raderna skickas inte om och ligger kvar i räkningen.
+      // De osäkra raderna skickas inte om men ska synas i räkningen.
       env.DB.prepare(
-        `UPDATE send_jobs SET mail_credential_id = ?, status = 'pending', finished_at = NULL,
-           bounce_count = (SELECT COUNT(*) FROM send_job_recipients r
-             WHERE r.send_job_id = send_jobs.id AND r.status = 'bounce')
-         WHERE id = ? AND account_id = ?`,
+        `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?, error = ?
+         WHERE send_job_id = ? AND status = 'cancelled' AND attempted_at IS NOT NULL`,
+      ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId),
+      env.DB.prepare(
+        "UPDATE send_jobs SET mail_credential_id = ?, status = 'pending', finished_at = NULL WHERE id = ? AND account_id = ?",
       ).bind(credentialId, sendJobId, accountId),
+      env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId),
       // Finns inget kvar att skicka blir utskicket inte stående som pågående.
-      env.DB.prepare(
-        `UPDATE send_jobs SET status = 'done', finished_at = ? WHERE id = ? AND NOT EXISTS
-           (SELECT 1 FROM send_job_recipients r WHERE r.send_job_id = send_jobs.id
-             AND r.status IN ('pending', 'queued'))`,
-      ).bind(Date.now(), sendJobId),
+      env.DB.prepare(FINISH_JOB_SQL).bind(Date.now(), sendJobId),
     ]);
 
     const quota = await remainingQuotaForCredential(env, accountId, credentialId);

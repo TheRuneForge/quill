@@ -173,8 +173,9 @@ function appOverrides(env: Env, app: StoredApp, overrides: Overrides): void {
     overrides.TURNSTILE_SITE_KEY = app.turnstileSiteKey;
     overrides.TURNSTILE_SECRET = app.turnstileSecret;
   } else return;
-  const host = env.TURNSTILE_HOSTNAMES || env.PUBLIC_HOST || app.publicHost;
-  if (host) overrides.TURNSTILE_HOSTNAMES = host.replace(/:\d+$/, "");
+  // Utan känd adress nås appen bara lokalt, precis som när PUBLIC_HOST hade localhost som standard.
+  const host = env.TURNSTILE_HOSTNAMES || env.PUBLIC_HOST || app.publicHost || "localhost";
+  overrides.TURNSTILE_HOSTNAMES = host.replace(/:\d+$/, "");
 }
 
 /** Values the wizard saved, for the settings the environment left empty. */

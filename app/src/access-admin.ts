@@ -218,7 +218,7 @@ export async function startAccessAdminTotp(request: Request, env: Env, now = Dat
     return null;
   const current = await getAccountFromSession(env, cookieValue(request, "session"));
   if (current?.id === account.id) return null;
-  return startOAuthTotp(env, account.id as string);
+  return startOAuthTotp(env, account.id as string, ACCESS_SESSION_SECONDS);
 }
 
 /**

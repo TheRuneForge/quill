@@ -43,6 +43,7 @@ function setup() {
     },
     ATTACHMENTS: { delete: () => Promise.resolve() },
   } as unknown as Parameters<typeof updateSendJobRate>[0];
+  insert("letters", { id: "letter", html_body: "<p>Hej</p>" });
   insert("send_jobs", {
     id: "job",
     account_id: "acc",
@@ -73,6 +74,17 @@ function setup() {
   const lookup = () => findSendJobByIdempotencyKey(env, "acc", "key");
   const act = (action: "cancel" | "delete") => updateSendJobRate(env, "acc", "job", { action });
   return { act, lookup, onItsWay, rows, job, env };
+}
+
+// Bara omläggningen testas, så mailkontot och kön behöver finnas men inget mer.
+function allowRetry(env: ReturnType<typeof setup>["env"]) {
+  const credentials = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) =>
+    sql.includes("FROM mail_credentials")
+      ? { bind: () => ({ first: () => Promise.resolve({ account_id: "acc", daily_cap: null }) }) }
+      : sql.includes("FROM accounts")
+        ? { bind: () => ({ first: () => Promise.resolve({ daily_send_cap: 0 }) }) }
+        : credentials(sql)) as typeof env.DB.prepare;
 }
 
 test("cancelling before anything left the queue reaches nobody", async () => {
@@ -120,7 +132,7 @@ test("the consumer claims a recipient before mailing and guards a finished job",
   const queue = readFileSync(new URL("../src/send-queue.ts", import.meta.url), "utf8");
   assert.ok(queue.indexOf("await claimDelivery(") < queue.indexOf("await sendOneMail("));
   assert.match(queue, /if \(!\(err instanceof UncertainDeliveryError\)\)\s*await clearDeliveryMark/);
-  assert.match(queue, /if \(!job \|\| !\["pending", "sending"\]\.includes\(job\.status\)\) return;/);
+  assert.match(queue, /prepare\(FINISH_JOB_SQL\)/);
   assert.match(queue, /deleted_at IS NOT NULL\) THEN '' ELSE \?4 END/);
 });
 
@@ -134,17 +146,49 @@ test("retrying skips a recipient that may already have the letter", async () => 
   const { act, onItsWay, rows, env } = setup();
   onItsWay("a@x.example");
   await act("cancel");
-  // Bara omläggningen testas, så mailkontot och kön behöver finnas men inget mer.
-  const credentials = env.DB.prepare.bind(env.DB);
-  env.DB.prepare = ((sql: string) =>
-    sql.includes("FROM mail_credentials")
-      ? { bind: () => ({ first: () => Promise.resolve({ account_id: "acc", daily_cap: null }) }) }
-      : sql.includes("FROM accounts")
-        ? { bind: () => ({ first: () => Promise.resolve({ daily_send_cap: 0 }) }) }
-        : credentials(sql)) as typeof env.DB.prepare;
+  allowRetry(env);
   await act("retry");
+  // Den osäkra räknas som misslyckad och skickas inte om.
   assert.deepEqual(
     rows().map((r) => r.status),
-    ["cancelled", "pending"],
+    ["bounce", "pending"],
   );
+});
+
+test("a job with redacted content cannot be retried", async () => {
+  const { act, rows, env } = setup();
+  await act("cancel");
+  await env.DB.prepare("UPDATE letters SET html_body = 'redacted:v1'").run();
+  allowRetry(env);
+  await assert.rejects(act("retry"), /har raderats/);
+  assert.deepEqual(
+    rows().map((r) => r.status),
+    ["cancelled", "cancelled"],
+  );
+});
+
+test("a stale delivery with an ok log is closed as sent and counted once", async () => {
+  const { onItsWay, rows, job, env } = setup();
+  onItsWay("a@x.example");
+  await env.DB.prepare(
+    "INSERT INTO send_log (id, send_job_id, account_id, recipient_email, status, sent_at) VALUES ('l', 'job', 'acc', 'a@x.example', 'ok', 1)",
+  ).run();
+  await recoverStaleQueuedRecipients(env, Date.now() + 3 * 60 * 60 * 1000);
+  assert.deepEqual(
+    rows().map((r) => r.status),
+    ["ok", "pending"],
+  );
+  assert.equal(job().sent_count, 1);
+  assert.equal(job().bounce_count, 0);
+});
+
+test("a deleted job is reported as deleted and not retryable", async () => {
+  const { act, lookup, onItsWay } = setup();
+  onItsWay("a@x.example");
+  await act("cancel");
+  assert.equal((await lookup())?.retryable, true);
+  await act("delete");
+  const found = await lookup();
+  assert.equal(found?.deleted, true);
+  assert.equal(found?.retryable, false);
 });

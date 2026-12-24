@@ -29,7 +29,7 @@ function fixture(t: TestContext, status = "sending", reassign = false) {
     CREATE TABLE send_jobs (
       id TEXT, letter_id TEXT, mail_credential_id TEXT, intro_text TEXT, status TEXT, finished_at INTEGER,
       daily_limit INTEGER, next_daily_limit INTEGER, limit_switch_at INTEGER, account_id TEXT,
-      sent_count INTEGER, bounce_count INTEGER, total_recipients INTEGER
+      sent_count INTEGER, bounce_count INTEGER, total_recipients INTEGER, deleted_at INTEGER
     );
     CREATE TABLE send_job_recipients (
       send_job_id TEXT, status TEXT, error TEXT, recipient_email TEXT, queued_at INTEGER, subject TEXT

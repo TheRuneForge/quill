@@ -11,7 +11,12 @@ import type { SendJobMessage } from "../../shared/types";
 import { messagesPerMinuteFor } from "../../shared/provider-rates";
 import type { Env } from "./db";
 import { personalizeLetter } from "./personalize-letter";
-import { maySendQueuedRecipient, releaseSendReservation } from "./send";
+import {
+  FINISH_JOB_SQL,
+  REFRESH_COUNTS_SQL,
+  maySendQueuedRecipient,
+  releaseSendReservation,
+} from "./send";
 import { decryptLetterData } from "./letter-privacy";
 
 interface CredentialRow {
@@ -129,7 +134,6 @@ async function processJobMessages(
   const attachments = await fetchAttachments(env, job.letter_id);
   let bounceCount = 0,
     attempted = 0,
-    sentCount = 0,
     aborted = false,
     cachedStoredBody: string | null = null,
     cachedLetterBody = "";
@@ -218,7 +222,6 @@ async function processJobMessages(
           current.subject ?? undefined,
           attachments,
         );
-        sentCount++;
         // The mail is already delivered; a failed log write must never be
         // treated as a send failure, or the message would be re-sent.
         for (let tries = 1; ; tries++) {
@@ -278,12 +281,14 @@ async function processJobMessages(
       await releaseSendReservation(env, sendJobId, m.recipientEmail);
     }
   }
-  if (attempted > 0 || aborted)
+  if (attempted > 0 || aborted) {
     await env.DB.prepare(
-      `UPDATE send_jobs SET sent_count=sent_count+?,bounce_count=bounce_count+?,status=CASE WHEN status IN ('pending','sending') THEN ? ELSE status END WHERE id=?`,
+      `UPDATE send_jobs SET status=CASE WHEN status IN ('pending','sending') THEN ? ELSE status END WHERE id=?`,
     )
-      .bind(sentCount, bounceCount, aborted ? "aborted" : "sending", sendJobId)
+      .bind(aborted ? "aborted" : "sending", sendJobId)
       .run();
+    await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
+  }
   await maybeFinishJob(env, sendJobId);
 }
 
@@ -451,20 +456,6 @@ async function markJobAborted(env: Env, sendJobId: string, reason: string, crede
   ]);
 }
 async function maybeFinishJob(env: Env, sendJobId: string): Promise<void> {
-  const job = await env.DB.prepare(
-    "SELECT total_recipients,sent_count,bounce_count,status FROM send_jobs WHERE id=?",
-  )
-    .bind(sendJobId)
-    .first<{
-      total_recipients: number;
-      sent_count: number;
-      bounce_count: number;
-      status: string;
-    }>();
   // Ett avbrutet eller stoppat utskick blir aldrig "klart" av en sen omgång.
-  if (!job || !["pending", "sending"].includes(job.status)) return;
-  if (job.sent_count + job.bounce_count >= job.total_recipients)
-    await env.DB.prepare("UPDATE send_jobs SET status='done',finished_at=? WHERE id=?")
-      .bind(Date.now(), sendJobId)
-      .run();
+  await env.DB.prepare(FINISH_JOB_SQL).bind(Date.now(), sendJobId).run();
 }

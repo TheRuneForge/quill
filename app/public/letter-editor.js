@@ -228,6 +228,15 @@
   // Har ingen nåtts kan brevet skickas på nytt. Annars behålls nyckeln, så att
   // de som redan fått brevet inte får det en gång till.
   function reportStoppedSend(data) {
+    if (data.deleted) {
+      // Andra tryckningen är ett uttryckligt ja: nyckeln glöms och brevet går till alla igen.
+      forgetSendKey(data.digest);
+      notice(
+        `Brevet har redan nått ${num(data.reachedCount)} mottagare i ett utskick som du har tagit bort, så inget skickades. Tryck igen om det ska skickas till alla en gång till.`,
+        "error",
+      );
+      return;
+    }
     if (!data.reachedCount) {
       forgetSendKey(data.digest);
       notice(
@@ -236,8 +245,11 @@
       );
       return;
     }
+    const next = data.retryable
+      ? "Öppna Utskick och välj Försök igen, så får bara de som inte har nåtts brevet."
+      : "Brevets innehåll har raderats, så utskicket kan inte startas om. Skriv ett nytt brev och välj bort dem som redan har fått det.";
     notice(
-      `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Öppna Utskick och välj Försök igen, så får bara de som inte har nåtts brevet.`,
+      `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. ${next}`,
       "error",
     );
   }
@@ -350,7 +362,7 @@
           method: "POST",
           body: JSON.stringify({ ...payload, idempotencyKey: key }),
         });
-        if (data.alreadyCreated && ["aborted", "cancelled"].includes(data.status)) {
+        if (data.alreadyCreated && (data.deleted || ["aborted", "cancelled"].includes(data.status))) {
           sendButton.disabled = false;
           reportStoppedSend({ ...data, digest });
           return;
@@ -420,9 +432,26 @@
         button("Ändra takt", "secondary", () => openRate(job)),
         button("Avbryt", "danger", () => jobAction(job, "cancel")),
       ];
-    const retryable = ["aborted", "cancelled"].includes(job.status) || Number(job.bounce_count) > 0;
-    const retry = retryable ? [button("Försök igen", "secondary", () => jobAction(job, "retry"))] : [];
+    const unsent = ["aborted", "cancelled"].includes(job.status) || Number(job.bounce_count) > 0;
+    const retry = unsent && !job.content_redacted ? [button("Försök igen", "secondary", () => retryJob(job))] : [];
     return [...retry, button("Ta bort", "secondary", () => jobAction(job, "delete"))];
+  }
+
+  // Det gamla mailkontot kan vara borta eller trasigt, så flera konton ger ett val.
+  function retryJob(job) {
+    const accounts = state.credentials || [];
+    if (accounts.length < 2) return jobAction(job, "retry", accounts[0]?.id);
+    showModal(
+      "Försök igen",
+      `<form id="retry-form" class="stack"><div class="field"><label>Skicka från</label><select class="input" name="credential">${accounts.map((c) => `<option value="${esc(c.id)}"${c.id === job.mail_credential_id ? " selected" : ""}>${esc(c.from_address)} · ${esc(c.provider)}</option>`).join("")}</select></div><button class="button button--primary" type="submit">Försök igen</button></form>`,
+    );
+    const form = $("#retry-form");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const credential = form.elements.credential.value;
+      closeModal();
+      await jobAction(job, "retry", credential);
+    };
   }
 
   function jobCard(job) {

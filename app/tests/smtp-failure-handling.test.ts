@@ -109,7 +109,7 @@ test("queue aborts on credential failures without counting them as sent or poiso
   );
   assertSourceMatch(
     queueSource,
-    /\.bind\(\s*sentCount\s*,\s*bounceCount\s*,\s*aborted\s*\?\s*"aborted"\s*:\s*"sending"\s*,\s*sendJobId\s*\)/,
+    /\.bind\(\s*aborted\s*\?\s*"aborted"\s*:\s*"sending"\s*,\s*sendJobId\s*\)/,
   );
   assertSourceMatch(
     queueSource,

@@ -8,7 +8,7 @@ name = "javascript"
   environment = ["browser", "nodejs"]
   module_system = "es-modules"
   # Funktioner som webbskripten i app/public delar med varandra.
-  globals = ["$", "api", "askOAuthTotp", "button", "file64", "jobAction", "notice", "num", "renderAuth", "state"]
+  globals = ["$", "api", "button", "file64", "jobAction", "notice", "num", "renderAuth", "state"]
 
 [[analyzers]]
 name = "python"
