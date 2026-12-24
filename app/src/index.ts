@@ -114,8 +114,8 @@ function getCookie(req: Request, name: string): string | null {
 function oauthTotpCookie(value: string, maxAge: number): string {
   return `oauth_totp=${value}; HttpOnly; Secure; SameSite=Lax; Path=/api/oauth-totp; Max-Age=${maxAge}`;
 }
-function setSessionCookie(token: string): string {
-  return `session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${60 * 60 * 24 * 30}`;
+function setSessionCookie(token: string, maxAge = 60 * 60 * 24 * 30): string {
+  return `session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 }
 async function cleanupUnqueuedLetter(env: Env, letterId: string): Promise<void> {
   const job = await env.DB.prepare("SELECT 1 FROM send_jobs WHERE letter_id = ? LIMIT 1")
@@ -930,9 +930,9 @@ async function handleRequest(
   if (url.pathname === "/api/oauth-totp" && req.method === "POST") {
     try {
       const { totpCode } = await req.json<{ totpCode: string }>();
-      const { sessionToken } = await completeOAuthTotp(env, getCookie(req, "oauth_totp"), totpCode);
+      const { sessionToken, sessionSeconds } = await completeOAuthTotp(env, getCookie(req, "oauth_totp"), totpCode);
       const headers = new Headers({ "Content-Type": "application/json" });
-      headers.append("Set-Cookie", setSessionCookie(sessionToken));
+      headers.append("Set-Cookie", setSessionCookie(sessionToken, sessionSeconds));
       headers.append("Set-Cookie", oauthTotpCookie("", 0));
       return new Response(JSON.stringify({ ok: true }), { headers });
     } catch (err) {

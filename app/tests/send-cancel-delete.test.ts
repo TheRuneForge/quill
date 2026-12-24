@@ -148,11 +148,13 @@ test("retrying skips a recipient that may already have the letter", async () => 
   await act("cancel");
   allowRetry(env);
   await act("retry");
-  // Den osäkra räknas som misslyckad och skickas inte om.
+  // Den som kan vara på väg skickas inte om.
   assert.deepEqual(
     rows().map((r) => r.status),
-    ["bounce", "pending"],
+    ["cancelled", "pending"],
   );
+  await recoverStaleQueuedRecipients(env, Date.now() + 3 * 60 * 60 * 1000);
+  assert.equal(rows()[0].status, "bounce");
 });
 
 test("a job with redacted content cannot be retried", async () => {
@@ -191,4 +193,12 @@ test("a deleted job is reported as deleted and not retryable", async () => {
   const found = await lookup();
   assert.equal(found?.deleted, true);
   assert.equal(found?.retryable, false);
+});
+
+test("a job left without anything to send is finished by the cron", async () => {
+  const { job, env } = setup();
+  await env.DB.prepare("UPDATE send_job_recipients SET status = 'ok'").run();
+  await recoverStaleQueuedRecipients(env);
+  assert.equal(job().status, "done");
+  assert.equal(job().sent_count, 2);
 });

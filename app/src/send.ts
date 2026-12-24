@@ -535,23 +535,28 @@ export const FINISH_JOB_SQL = `UPDATE send_jobs SET status = 'done', finished_at
 // En påbörjad leverans som aldrig rapporterades skickas inte om. Den redovisas
 // som misslyckad, så att utskicket kan bli klart.
 async function closeUnreportedAttempts(env: Env, cutoff: number, now: number): Promise<void> {
-  const stale = "status = 'queued' AND attempted_at IS NOT NULL AND attempted_at <= ?1";
+  // En påbörjad leverans som inte har rapporterats, även en som avbröts på vägen.
+  const attempted = "status IN ('queued', 'cancelled') AND attempted_at IS NOT NULL AND attempted_at <= ?1";
+  // Loggen visar att brevet gick iväg; bara radens uppdatering uteblev. Gäller
+  // även rader från före attempted_at.
+  const logged = `status IN ('queued', 'cancelled') AND COALESCE(attempted_at, queued_at) <= ?1 AND EXISTS
+    (SELECT 1 FROM send_log l WHERE l.send_job_id = send_job_recipients.send_job_id AND l.status = 'ok'
+      AND l.recipient_email = send_job_recipients.recipient_email COLLATE NOCASE)`;
+  // Även utskick utan något kvar att göra, om arbetaren stannade före sluträkningen.
   const { results } = await env.DB.prepare(
-    `SELECT DISTINCT send_job_id AS id FROM send_job_recipients WHERE ${stale}`,
+    `SELECT send_job_id AS id FROM send_job_recipients WHERE (${attempted}) OR (${logged})
+     UNION SELECT id FROM send_jobs j WHERE j.status IN ('pending', 'sending') AND NOT EXISTS
+       (SELECT 1 FROM send_job_recipients r WHERE r.send_job_id = j.id AND r.status IN ('pending', 'queued'))`,
   )
     .bind(cutoff)
     .all<{ id: string }>();
   if (!results.length) return;
   await env.DB.batch([
-    // Loggen visar att brevet gick iväg; bara radens uppdatering uteblev.
     env.DB.prepare(
-      `UPDATE send_job_recipients SET status = 'ok', finished_at = ?2, error = NULL
-        WHERE ${stale} AND EXISTS (SELECT 1 FROM send_log l
-          WHERE l.send_job_id = send_job_recipients.send_job_id AND l.status = 'ok'
-            AND l.recipient_email = send_job_recipients.recipient_email COLLATE NOCASE)`,
+      `UPDATE send_job_recipients SET status = 'ok', finished_at = ?2, error = NULL WHERE ${logged}`,
     ).bind(cutoff, now),
     env.DB.prepare(
-      `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?2, error = ?3 WHERE ${stale}`,
+      `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?2, error = ?3 WHERE ${attempted}`,
     ).bind(cutoff, now, new UncertainDeliveryError().message),
     ...results.flatMap(({ id }) => [
       env.DB.prepare(REFRESH_COUNTS_SQL).bind(id),
@@ -838,11 +843,12 @@ async function handleSendJobAction(
          SET status = 'pending', queued_at = NULL, finished_at = NULL, error = NULL
          WHERE send_job_id = ? AND status IN ('bounce', 'cancelled', 'queued') AND attempted_at IS NULL`,
       ).bind(sendJobId),
-      // De osäkra raderna skickas inte om men ska synas i räkningen.
+      // Gamla osäkra försök skickas inte om men ska synas i räkningen. Ett färskt
+      // kan fortfarande pågå och lämnas till rapporten eller återhämtningen.
       env.DB.prepare(
         `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?, error = ?
-         WHERE send_job_id = ? AND status = 'cancelled' AND attempted_at IS NOT NULL`,
-      ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId),
+         WHERE send_job_id = ? AND status = 'cancelled' AND attempted_at <= ?`,
+      ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId, Date.now() - STALE_QUEUED_MS),
       env.DB.prepare(
         "UPDATE send_jobs SET mail_credential_id = ?, status = 'pending', finished_at = NULL WHERE id = ? AND account_id = ?",
       ).bind(credentialId, sendJobId, accountId),

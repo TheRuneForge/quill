@@ -224,9 +224,10 @@ async function processJobMessages(
         );
         // The mail is already delivered; a failed log write must never be
         // treated as a send failure, or the message would be re-sent.
+        const logId = randomId();
         for (let tries = 1; ; tries++) {
           try {
-            await logSend(env, m, "ok", null, false, shareOutcome);
+            await logSend(env, m, "ok", null, false, shareOutcome, logId);
             break;
           } catch (logErr) {
             if (tries >= 3) {
@@ -401,13 +402,14 @@ async function logSend(
   error: string | null,
   markRecipientDead = false,
   shareOutcome = false,
+  logId = randomId(),
 ): Promise<void> {
   const now = Date.now();
   await env.DB.prepare(
-    `INSERT INTO send_log (id,send_job_id,account_id,recipient_email,status,error,sent_at)
+    `INSERT OR IGNORE INTO send_log (id,send_job_id,account_id,recipient_email,status,error,sent_at)
      VALUES (?1,?2,?3,CASE WHEN EXISTS (SELECT 1 FROM send_jobs WHERE id=?2 AND deleted_at IS NOT NULL) THEN '' ELSE ?4 END,?5,?6,?7)`,
   )
-    .bind(randomId(), m.sendJobId, m.accountId, m.recipientEmail, status, error, now)
+    .bind(logId, m.sendJobId, m.accountId, m.recipientEmail, status, error, now)
     .run();
   await env.DB.prepare(
     "UPDATE send_job_recipients SET status=?,finished_at=?,error=? WHERE send_job_id=? AND recipient_email=?",

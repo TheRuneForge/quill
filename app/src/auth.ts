@@ -374,7 +374,7 @@ export async function completeOAuthTotp(
   env: Env,
   pending: string | null,
   totpCode: string,
-): Promise<{ sessionToken: string }> {
+): Promise<{ sessionToken: string; sessionSeconds?: number }> {
   const value = pending ? await env.SESSIONS.get(`${OAUTH_TOTP_PREFIX}${pending}`) : null;
   const [accountId, sessionSeconds] = (value ?? "").split("|");
   if (!accountId) throw new Error("Inloggningen har gått ut — börja om");
@@ -392,7 +392,7 @@ export async function completeOAuthTotp(
   const sessionToken = randomId() + randomId();
   if (sessionSeconds) await writeSession(env, sessionToken, account, Date.now(), Number(sessionSeconds));
   else await writeSession(env, sessionToken, account);
-  return { sessionToken };
+  return { sessionToken, sessionSeconds: sessionSeconds ? Number(sessionSeconds) : undefined };
 }
 
 export async function getAccountFromSession(env: Env, sessionToken: string | null) {
