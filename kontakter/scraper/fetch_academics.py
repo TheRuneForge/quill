@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Synkar akademiska offentliga yrkeskontakter till D1.
 
 Kontakterna läses från academics.json i källkatalogen (se sources.py); koden
@@ -173,9 +172,12 @@ def main() -> None:
         print(f"Skrev {len(rows)} idempotenta akademikontakter till {args.sql_file}")
         return
 
+    import requests
     from d1 import D1Client
+    from mirror import current_emails, remove_departed
 
     client = D1Client()
+    before = {org: current_emails(client, "academia", org) for org in {r.organisation for r in rows}}
     ok = fail = 0
     for row in rows:
         try:
@@ -195,11 +197,14 @@ def main() -> None:
                 ],
             )
             ok += 1
-        except Exception as exc:
+        except (requests.RequestException, RuntimeError) as exc:
             print(f"FEL {row.name} <{row.email}>: {exc}")
             fail += 1
 
     print(f"Synkat akademi till D1: {ok} ok, {fail} fel")
+    if not fail:
+        for org in sorted({r.organisation for r in rows}):
+            fail += not remove_departed(client, "academia", org, [r.email for r in rows if r.organisation == org], before[org])
     if fail:
         raise SystemExit(1)
 

@@ -1,9 +1,9 @@
 """Delad testkonfiguration: gör projektets moduler importerbara och pekar om
 scraperns katalog-sidoeffekter (os.makedirs på import) till en temp-katalog."""
-import os
-import sys
 import atexit
+import os
 import shutil
+import sys
 
 _HERE = os.path.dirname(__file__)
 _ROOT = os.path.join(_HERE, "..")

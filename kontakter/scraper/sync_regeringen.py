@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Synkar regeringens 11 departement (registratorsadresser) till D1-tabellen
 `public_contacts` (area_type='regering').
@@ -18,8 +17,8 @@ import sys
 import time
 
 import requests
-
 from d1 import D1Client
+from mirror import current_emails, remove_departed
 
 DEPARTMENT_NAMES = {
     "arbetsmarknadsdepartementet": "Arbetsmarknadsdepartementet",
@@ -54,6 +53,11 @@ def main():
         emails = [line.strip() for line in f if line.strip()]
 
     now_ms = int(time.time() * 1000)
+    departments: dict[str, list[str]] = {}
+    for email in emails:
+        prefix = email.split(".registrator@")[0]
+        departments.setdefault(DEPARTMENT_NAMES.get(prefix, prefix.capitalize()), []).append(email)
+    before = {name: current_emails(client, "regering", name) for name in departments}
     ok = fail = 0
     for email in emails:
         prefix = email.split(".registrator@")[0]
@@ -65,6 +69,9 @@ def main():
         except (requests.RequestException, RuntimeError) as err:
             fail += 1
             print(f"FEL: {name} <{email}>: {err}")
+
+    if not fail:
+        fail += sum(not remove_departed(client, "regering", name, listed, before[name]) for name, listed in departments.items())
 
     print(f"Klart. {ok} synkade, {fail} misslyckades.")
     if fail > 0:

@@ -621,3 +621,7 @@ kontakter/scraper/.test-output/
 
 # Isolated documentation tooling
 .venv-docs/
+
+# Skrapade kontaktlistor och loggar hör inte hemma i repot
+kontakter/resultat/
+kontakter/output/
