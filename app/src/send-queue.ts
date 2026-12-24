@@ -241,8 +241,8 @@ async function processJobMessages(
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : "Okänt fel";
         if (isMailCredentialFailure(err)) {
-          await clearAttempt(env, m, errorMsg);
           await markJobAborted(env, sendJobId, errorMsg, m.mailCredentialId);
+          await clearAttempt(env, m, errorMsg);
           queueMsg.ack();
           aborted = true;
           continue;
@@ -402,13 +402,15 @@ async function logSend(
   uncertain = false,
 ): Promise<void> {
   const now = Date.now();
-  await env.DB.prepare(
+  const writeLog = () =>
+    env.DB.prepare(
     `INSERT OR IGNORE INTO send_log (id,send_job_id,account_id,recipient_email,status,error,sent_at)
      VALUES (?1,?2,?3,CASE WHEN EXISTS (SELECT 1 FROM send_jobs WHERE id=?2 AND deleted_at IS NOT NULL) THEN '' ELSE ?4 END,?5,?6,?7)`,
   )
     .bind(logId, m.sendJobId, m.accountId, m.recipientEmail, status, error, now)
     .run();
-  await env.DB.prepare(
+  const writeRow = () =>
+    env.DB.prepare(
     // Vid ett säkert misslyckande tas märkningen bort i samma skrivning, så att
     // ett nytt försök inte kan hinna emellan.
     `UPDATE send_job_recipients SET status=?1,finished_at=?2,error=?3,
@@ -424,6 +426,10 @@ async function logSend(
       m.recipientEmail,
     )
     .run();
+  // Ett misslyckande skrivs på raden först, så att märkningen försvinner även om
+  // loggen inte går att skriva. En leverans loggas först.
+  for (const write of status === "ok" ? [writeLog, writeRow] : [writeRow, writeLog])
+    await write();
   // Outcomes from a user-supplied SMTP server must not change the contact
   // registry shared by every account.
   if (!shareOutcome) return;

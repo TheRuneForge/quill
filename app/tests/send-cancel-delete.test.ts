@@ -218,6 +218,15 @@ test("an overtaken attempt does not release the new attempt's reservation", asyn
 
   await releaseSendReservation(env, "job", "a@x.example", 1);
   assert.equal(await held(), 1);
+  // Avbrutet medan ett annat försök levererar.
+  await env.DB.prepare(
+    "UPDATE send_job_recipients SET status = 'cancelled', queued_at = NULL, attempted_at = 3 WHERE recipient_email = 'a@x.example'",
+  ).run();
+  await releaseSendReservation(env, "job", "a@x.example", 1);
+  assert.equal(await held(), 1);
+  await env.DB.prepare(
+    "UPDATE send_job_recipients SET status = 'queued', queued_at = 2, attempted_at = NULL WHERE recipient_email = 'a@x.example'",
+  ).run();
   await releaseSendReservation(env, "job", "a@x.example", 2);
   assert.equal(await held(), 0);
 });

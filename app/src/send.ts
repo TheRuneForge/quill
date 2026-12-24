@@ -202,6 +202,15 @@ export async function maySendQueuedRecipient(
     .first<{ daily_cap: number | null }>();
   if (!credential) return deferRecipient();
 
+  // Ett omtaget försök får inte reservera kvot åt sig.
+  const current = await env.DB.prepare(
+    `SELECT 1 AS ok FROM send_job_recipients
+      WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?`,
+  )
+    .bind(sendJobId, recipientEmail, queuedAt)
+    .first<{ ok: number }>();
+  if (!current) return false;
+
   const reserve = async () =>
     (await reserveSendQuota(env, {
       sendJobId,
@@ -308,11 +317,13 @@ export async function releaseSendReservation(
   recipientEmail: string,
   queuedAt: number,
 ): Promise<void> {
-  // Har raden köats om hör reservationen till det nya försöket.
+  // Har raden köats om, eller levererar ett annat försök, hör reservationen dit.
+  // Det egna försöket har då redan rapporterat och tagit bort sin märkning.
   await env.DB.prepare(
     `DELETE FROM send_reservations WHERE send_job_id = ?1 AND recipient_email = ?2
        AND NOT EXISTS (SELECT 1 FROM send_job_recipients WHERE send_job_id = ?1
-         AND recipient_email = ?2 AND status = 'queued' AND queued_at != ?3)`,
+         AND recipient_email = ?2 AND status IN ('queued', 'cancelled')
+         AND (attempted_at IS NOT NULL OR (status = 'queued' AND queued_at != ?3)))`,
   )
     .bind(sendJobId, recipientEmail, queuedAt)
     .run();
