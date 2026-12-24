@@ -274,3 +274,36 @@ test("ingen kombination tappar, dubblerar eller felredovisar ett brev", async ()
       for (const second of outcomes) problems.push(...(await scenario(first, action, second)));
   assert.deepEqual(problems.slice(0, 40), [], `${problems.length} brott mot invarianterna`);
 });
+
+// Ett nytt försök kan hinna köa om raden och en annan mottagare börja leverera den
+// mellan det gamla försökets städning och dess loggning.
+test("an old definite failure does not overwrite a newer delivery in flight", async () => {
+  const w = await world();
+  const prepare = w.env.DB.prepare.bind(w.env.DB);
+  const row = () =>
+    w.db.prepare("SELECT status FROM send_job_recipients WHERE recipient_email = ?").get(A)!
+      .status;
+  let overtaken = false;
+  w.env.DB.prepare = ((sql: string) => {
+    const statement = prepare(sql);
+    if (overtaken || !sql.startsWith("INSERT OR IGNORE INTO send_log")) return statement;
+    overtaken = true;
+    return {
+      bind: (...values: unknown[]) => ({
+        run: async () => {
+          await act(w, "cancel+retry");
+          w.db.exec(`UPDATE send_job_recipients SET status = 'queued', queued_at = 1,
+            attempted_at = 1 WHERE recipient_email = '${A}'`);
+          return statement.bind(...values).run();
+        },
+      }),
+    };
+  }) as typeof w.env.DB.prepare;
+  smtp.deliverForTest = (to) =>
+    to === A ? Promise.reject(failures.permanent()) : Promise.resolve();
+  await send.enqueuePendingRecipientsForJob(w.env, "job", 10);
+  w.queue.length = 1;
+  await drain({ ...w, queue: w.queue.splice(0) });
+  assert.equal(overtaken, true);
+  assert.equal(row(), "queued");
+});

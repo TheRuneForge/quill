@@ -202,7 +202,8 @@ async function processJobMessages(
       }
       // Sista kontrollen och märkningen i ett steg: ett avbrott som hann före
       // stoppar brevet, ett som kommer efter ser att det kan vara på väg.
-      if (!(await claimDelivery(env, sendJobId, m.recipientEmail, m.queuedAt))) {
+      const claimedAt = await claimDelivery(env, sendJobId, m.recipientEmail, m.queuedAt);
+      if (claimedAt === null) {
         queueMsg.ack();
         continue;
       }
@@ -262,6 +263,9 @@ async function processJobMessages(
           errorMsg,
           isPermanentRecipientSmtpFailure(err),
           shareOutcome,
+          undefined,
+          // Bara en osäker leverans har kvar sin märkning att kännas igen på.
+          err instanceof UncertainDeliveryError ? claimedAt : null,
         );
         queueMsg.ack();
         if (bounceCount >= 5 && attempted >= MIN_FOR_RATE_CHECK) {
@@ -380,16 +384,17 @@ async function claimDelivery(
   sendJobId: string,
   email: string,
   queuedAt: number,
-): Promise<boolean> {
+): Promise<number | null> {
+  const claimedAt = Date.now();
   const claimed = await env.DB.prepare(
     `UPDATE send_job_recipients SET attempted_at = ?
       WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?
         AND attempted_at IS NULL
         AND EXISTS (SELECT 1 FROM send_jobs WHERE id = ? AND status IN ('pending', 'sending'))`,
   )
-    .bind(Date.now(), sendJobId, email, queuedAt, sendJobId)
+    .bind(claimedAt, sendJobId, email, queuedAt, sendJobId)
     .run();
-  return claimed.meta.changes === 1;
+  return claimed.meta.changes === 1 ? claimedAt : null;
 }
 async function clearDeliveryMark(
   env: Env,
@@ -407,6 +412,7 @@ async function logSend(
   markRecipientDead = false,
   shareOutcome = false,
   logId = randomId(),
+  ownAttempt: number | null = null,
 ): Promise<void> {
   const now = Date.now();
   await env.DB.prepare(
@@ -421,9 +427,9 @@ async function logSend(
     `UPDATE send_job_recipients SET status=?1,finished_at=?2,error=?3
       WHERE send_job_id=?4 AND recipient_email=?5
         AND (?1='ok' OR (status!='pending'
-          AND (status!='queued' OR queued_at=?6 OR attempted_at IS NOT NULL)))`,
+          AND (status!='queued' OR queued_at=?6 OR attempted_at=?7)))`,
   )
-    .bind(status, now, error, m.sendJobId, m.recipientEmail, m.queuedAt)
+    .bind(status, now, error, m.sendJobId, m.recipientEmail, m.queuedAt, ownAttempt)
     .run();
   // Outcomes from a user-supplied SMTP server must not change the contact
   // registry shared by every account.
