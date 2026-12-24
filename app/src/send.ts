@@ -858,12 +858,14 @@ async function handleSendJobAction(
       throw new Error("Välj ett giltigt mailkonto för det nya försöket");
     }
 
-    // En reservation hålls så länge en mottagare hanteras. Ett nytt försök samtidigt
-    // skulle köa om brev som det gamla fortfarande levererar.
+    // En påbörjad leverans som ännu inte har rapporterats kan vara på väg. Ett nytt
+    // försök får vänta på den; efter två timmar räknas den som förlorad.
+    const staleBefore = Date.now() - STALE_QUEUED_MS;
     const inFlight = await env.DB.prepare(
-      "SELECT 1 AS busy FROM send_reservations WHERE send_job_id = ? AND expires_at > ?",
+      `SELECT 1 AS busy FROM send_job_recipients
+        WHERE send_job_id = ? AND status IN ('queued', 'cancelled') AND attempted_at > ?`,
     )
-      .bind(sendJobId, Date.now())
+      .bind(sendJobId, staleBefore)
       .first<{ busy: number }>();
     if (inFlight)
       throw new Error("Ett brev i utskicket är på väg just nu. Försök igen om en stund.");
@@ -889,8 +891,14 @@ async function handleSendJobAction(
       // De osäkra raderna skickas inte om men ska synas i räkningen.
       env.DB.prepare(
         `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?, error = ?
-         WHERE send_job_id = ? AND status IN ('cancelled', 'queued') AND attempted_at IS NOT NULL`,
-      ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId),
+         WHERE send_job_id = ? AND status IN ('cancelled', 'queued') AND attempted_at <= ?`,
+      ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId, staleBefore),
+      // Det nya försöket reserverar kvot på nytt, mot sitt eget mailkonto.
+      env.DB.prepare(
+        `DELETE FROM send_reservations WHERE send_job_id = ?1 AND recipient_email IN
+           (SELECT recipient_email FROM send_job_recipients
+             WHERE send_job_id = ?1 AND attempted_at IS NULL)`,
+      ).bind(sendJobId),
       env.DB.prepare(
         "UPDATE send_jobs SET mail_credential_id = ?, status = 'pending', finished_at = NULL WHERE id = ? AND account_id = ?",
       ).bind(credentialId, sendJobId, accountId),

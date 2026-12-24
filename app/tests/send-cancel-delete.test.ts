@@ -143,8 +143,11 @@ test("an unconfirmed delivery is never retried automatically", () => {
 });
 
 test("retrying skips a recipient that may already have the letter", async () => {
-  const { act, onItsWay, rows, env } = setup();
-  onItsWay("a@x.example");
+  const { act, rows, env } = setup();
+  // Påbörjad för länge sedan och aldrig rapporterad.
+  await env.DB.prepare(
+    "UPDATE send_job_recipients SET attempted_at = 1 WHERE recipient_email = 'a@x.example'",
+  ).run();
   await act("cancel");
   allowRetry(env);
   await act("retry");
@@ -202,13 +205,9 @@ test("a job left without anything to send is finished by the cron", async () => 
 });
 
 test("retry is refused while a letter is on its way", async () => {
-  const { act, rows, env } = setup();
+  const { act, onItsWay, rows, env } = setup();
+  onItsWay("a@x.example");
   await act("cancel");
-  await env.DB.prepare(
-    "INSERT INTO send_reservations (send_job_id, recipient_email, account_id, mail_credential_id, reserved_at, expires_at) VALUES ('job', 'a@x.example', 'acc', 'cred', 1, ?)",
-  )
-    .bind(Date.now() + 60_000)
-    .run();
   allowRetry(env);
   await assert.rejects(act("retry"), /på väg just nu/);
   assert.deepEqual(
