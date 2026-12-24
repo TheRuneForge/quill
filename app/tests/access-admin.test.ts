@@ -1,24 +1,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-
-// Node does not resolve the Worker's extensionless imports or socket binding.
-const stub = (name: string) => ({ url: new URL(name, import.meta.url).href, shortCircuit: true });
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "cloudflare:sockets") return stub("./stub-cloudflare-sockets.mjs");
-    if (specifier === "./rate-limiter") return stub("./stub-rate-limiter.mjs");
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier))
-        return nextResolve(`${specifier}.ts`, context);
-      throw error;
-    }
-  },
-});
+import "./register-worker-stubs.ts";
 
 const { signInAccessAdmin, accessConfigured, resetAccessCertCacheForTests } = await import("../src/access-admin.ts");
 const { default: entry } = await import("../src/access-index.ts");
@@ -301,7 +285,7 @@ test("two first visits at once leave a single administrator", async () => {
 test("the Worker entry answers the admin page with a session cookie and a redirect", async () => {
   resetAccessCertCacheForTests();
   const { env } = setup();
-  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  const context = { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext;
   const response = await entry.fetch(await visit(), env, context);
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("Location"), "/admin");
@@ -318,7 +302,7 @@ test("an administrator with 2FA is asked for the code instead of being signed in
        VALUES ('boss', ?, 'h', 's', 1, 1, 1, 1)`,
     )
     .run(ADMIN);
-  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  const context = { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext;
   const response = await entry.fetch(await visit(), env, context);
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("Location"), "/");
@@ -332,7 +316,7 @@ test("an administrator with 2FA is asked for the code instead of being signed in
 test("the admin API and other methods never mint a session", async () => {
   resetAccessCertCacheForTests();
   const { sqlite, env } = setup();
-  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  const context = { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext;
   for (const [method, path] of [["POST", "/admin"], ["GET", "/admin/api/stats"], ["GET", "/"]]) {
     const request = new Request(`https://letters.example.com${path}`, {
       method,
@@ -363,7 +347,7 @@ test("password change revokes only the owner's keys and preserves only the curre
     VALUES ('owner-key', 'owner', 'h1', 'Owner key', 1),
            ('other-key', 'other', 'h2', 'Other key', 1);
   `);
-  const readOwner = () => sqlite.prepare("SELECT * FROM accounts WHERE id = 'owner'").get()!;
+  const readOwner = () => sqlite.prepare("SELECT * FROM accounts WHERE id = 'owner'").get() as Record<string, unknown>;
   const authenticatedAt = Date.now() - 1000;
   const put = t.mock.method(env.SESSIONS, "put");
   await writeSession(env, "current", readOwner(), authenticatedAt, 7);
@@ -385,7 +369,7 @@ test("password change revokes only the owner's keys and preserves only the curre
   });
   const staleRead = t.mock.method(env.DB, "prepare", (sql: string) => {
     if (passwordWritten && sql === "SELECT * FROM accounts WHERE id = ?") {
-      return { bind: () => ({ first: async () => staleOwner }) };
+      return { bind: () => ({ first: () => Promise.resolve(staleOwner) }) };
     }
     return prepare(sql);
   });
@@ -393,7 +377,7 @@ test("password change revokes only the owner's keys and preserves only the curre
     method: "POST",
     headers: { Cookie: "session=current", Origin: "https://example.com", "Content-Type": "application/json" },
     body: JSON.stringify({ newPassword }),
-  }), env, { waitUntil() {} } as unknown as ExecutionContext);
+  }), env, { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext);
   staleRead.mock.restore();
   assert.equal(response.status, 200, await response.text());
   const owner = readOwner();

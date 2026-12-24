@@ -301,7 +301,7 @@ async function saveApp(env: Env, input: Record<string, unknown>): Promise<void> 
     app.publicHost = host;
   }
   for (const [flag, fields] of Object.entries(CLEARABLE)) {
-    if (input[flag]) for (const field of fields) delete app[field];
+    if (input[flag]) for (const field of fields) Reflect.deleteProperty(app, field);
   }
   for (const field of APP_FIELDS) {
     const value = textField(input[field]);
@@ -349,7 +349,7 @@ async function firstAdmin(req: Request, env: Env, url: URL, input: Record<string
   const email = await createAdmin(env, input);
   // Spara adressen man når appen på, så att länkar i mejl fungerar utan inställningar.
   // Kontot finns redan här, så ett ogiltigt värdnamn får inte stoppa inloggningen.
-  if (!env.PUBLIC_HOST && env.MAIL_CRED_KEY) await saveApp(env, { publicHost: url.host }).catch(() => {});
+  if (!env.PUBLIC_HOST && env.MAIL_CRED_KEY) await saveApp(env, { publicHost: url.host }).catch(() => undefined);
   // Sign the new administrator in, so the next step can use the same visit.
   const account = await getAccountByEmail(env.DB, email);
   const token = randomId() + randomId();

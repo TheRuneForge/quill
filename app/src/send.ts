@@ -522,7 +522,7 @@ async function enqueueWithinLimits(
 // En påbörjad leverans som aldrig rapporterades skickas inte om. Den redovisas
 // som misslyckad, så att utskicket kan bli klart.
 async function closeUnreportedAttempts(env: Env, cutoff: number, now: number): Promise<void> {
-  const stale = `status = 'queued' AND attempted_at IS NOT NULL AND attempted_at <= ?1`;
+  const stale = "status = 'queued' AND attempted_at IS NOT NULL AND attempted_at <= ?1";
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE send_jobs SET bounce_count = bounce_count +

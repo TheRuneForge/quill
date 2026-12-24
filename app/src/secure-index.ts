@@ -104,13 +104,11 @@ function needsFreshSession(method: string, pathname: string): boolean {
       /^\/api\/mail-credentials\/[^/]+$/.test(pathname))
   )
     return true;
-  if (
+  return (
     (method === "POST" && /^\/api\/oauth-link\/[a-z]+\/start$/.test(pathname)) ||
     (method === "GET" && pathname === "/api/oauth-mail/microsoft/start") ||
     (method === "POST" && (pathname === "/api/setup/mail" || pathname === "/api/setup/settings"))
-  )
-    return true;
-  return false;
+  );
 }
 function isCrossSiteMutation(req: Request, url: URL, bearer: boolean): boolean {
   if (

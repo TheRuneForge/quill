@@ -59,7 +59,9 @@ export function createClient({ token, fetchImpl = fetch, readOnly = false }) {
     }
     if (readOnly && method !== "GET") fail(`Read-only run: refusing ${method} /${segments.join("/")}`);
     const search = new URLSearchParams(query).toString();
-    const target = new URL(`${API}/${segments.map(encodeURIComponent).join("/")}${search ? `?${search}` : ""}`);
+    const path = segments.map(encodeURIComponent).join("/");
+    const suffix = search ? "?" + search : "";
+    const target = new URL(`${API}/${path}${suffix}`);
     if (target.origin !== new URL(API).origin || !target.pathname.startsWith("/client/v4/accounts")) {
       fail("Refusing to call a URL outside the Cloudflare API.");
     }
@@ -71,7 +73,8 @@ export function createClient({ token, fetchImpl = fetch, readOnly = false }) {
     const json = await response.json().catch(() => ({}));
     if (!response.ok || json.success === false) {
       const detail = (json.errors ?? []).map((e) => `${e.message} [code: ${e.code}]`).join("; ");
-      fail(`${method} /${segments.join("/")} -> HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
+      const reason = detail ? ": " + detail : "";
+      fail(`${method} /${segments.join("/")} -> HTTP ${response.status}${reason}`);
     }
     return json.result;
   };
@@ -389,11 +392,18 @@ export async function currentAccess(api, account) {
   }
 }
 
+// Utan regexp: /\/+$/ tar kvadratisk tid på långa rader av snedstreck.
+function trimTrailingSlashes(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "/") end -= 1;
+  return text.slice(0, end);
+}
+
 // A destination covers a wizard address when it is the address, the bare host, or
 // a wildcard pattern ("host/*", "host/api/*", "*.example.com/*") matching it whole.
 // Matching ignores case and a trailing slash; a bare "*" and an empty host never count.
 export function destinationCovers(destination, uri, host) {
-  const normalise = (value) => String(value ?? "").trim().toLowerCase().replace(/\/+$/, "");
+  const normalise = (value) => trimTrailingSlashes(String(value ?? "").trim().toLowerCase());
   const pattern = normalise(destination);
   const wanted = normalise(uri);
   const bare = normalise(host);

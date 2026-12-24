@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { isTransientSmtpFailure, UncertainDeliveryError } from "../../shared/smtp-failure";
+import { memoryPrepare } from "./memory-d1.ts";
 import {
   findSendJobByIdempotencyKey,
   recoverStaleQueuedRecipients,
@@ -31,19 +32,7 @@ function setup() {
       `INSERT INTO ${table} (${names.join(",")}) VALUES (${names.map(() => "?").join(",")})`,
     ).run(...Object.values(values));
   };
-  const prepare = (sql: string) => {
-    let args: (string | number | null)[] = [];
-    const statement = {
-      bind(...values: (string | number | null)[]) {
-        args = values;
-        return statement;
-      },
-      first: () => Promise.resolve(db.prepare(sql).get(...args) ?? null),
-      all: () => Promise.resolve({ results: db.prepare(sql).all(...args) }),
-      run: () => Promise.resolve({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
-    };
-    return statement;
-  };
+  const prepare = memoryPrepare(db);
   const env = {
     DB: {
       prepare,

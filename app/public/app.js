@@ -655,7 +655,7 @@ async function signupSubmit(e) {
 function forgotPassword() {
   showModal(
     "Återställ lösenord",
-    `<form id="forgot-form" class="stack"><div class="field"><label>E-post</label><input class="input" name="email" type="email" autocomplete="email" required></div><div class="cf-turnstile" data-action="turnstile-spin-v1"></div><button class="button button--primary" type="submit">Skicka återställningslänk</button></form>`,
+    '<form id="forgot-form" class="stack"><div class="field"><label>E-post</label><input class="input" name="email" type="email" autocomplete="email" required></div><div class="cf-turnstile" data-action="turnstile-spin-v1"></div><button class="button button--primary" type="submit">Skicka återställningslänk</button></form>',
   );
   renderTurnstiles();
   $("#forgot-form").onsubmit = async (e) => {

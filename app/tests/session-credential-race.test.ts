@@ -1,24 +1,6 @@
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
-import test from "node:test";
-
-// Node does not resolve the Worker's extensionless imports or socket binding. The
-// stubs are real plain modules: tsx cannot load data: URLs and does not load
-// short-circuited .ts files on every Node version.
-const stub = (name: string) => ({ url: new URL(name, import.meta.url).href, shortCircuit: true });
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "cloudflare:sockets") return stub("./stub-cloudflare-sockets.mjs");
-    if (specifier === "./rate-limiter") return stub("./stub-rate-limiter.mjs");
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier))
-        return nextResolve(`${specifier}.ts`, context);
-      throw error;
-    }
-  },
-});
+import test, { type TestContext } from "node:test";
+import "./register-worker-stubs.ts";
 
 const { default: app } = await import("../src/secure-index.ts");
 const {
@@ -102,7 +84,7 @@ async function fixture() {
   const rateLimiter = {
     idFromName: (name: string) => name,
     get: (id: string) => ({
-      async fetch(url: string, init?: { body?: string }) {
+      fetch(url: string, init?: { body?: string }) {
         if (url.endsWith("/clear-attempts") && onClear) {
           const change = onClear;
           onClear = undefined;
@@ -112,7 +94,7 @@ async function fixture() {
         const single = init?.body !== undefined && JSON.parse(init.body).max === 1;
         const allowed = !(single && consumed.has(id));
         if (single) consumed.add(id);
-        return Response.json({ allowed });
+        return Promise.resolve(Response.json({ allowed }));
       },
     }),
   };
@@ -123,7 +105,7 @@ async function fixture() {
     OAUTH_GOOGLE_CLIENT_ID: "test-client",
     OAUTH_GOOGLE_CLIENT_SECRET: "test-secret",
   } as unknown as import("../src/db.ts").Env;
-  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  const context = { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext;
   const request = (path: string, body: object, token?: string) =>
     app.fetch(
       new Request(`https://example.com${path}`, {
@@ -427,8 +409,8 @@ test("a TOTP code cannot be used twice", async () => {
   assert.equal((await login()).status, 400);
 });
 
-test("an external sign-in still requires the TOTP code", async (context) => {
-  const setup = await fixture();
+/** Extern inloggning på ett konto med 2FA; ger den väntande nyckeln från svarets cookie. */
+async function pendingExternalSignIn(context: TestContext, setup: Awaited<ReturnType<typeof fixture>>) {
   setup.enableTotp();
   context.mock.method(globalThis, "fetch", (input: RequestInfo | URL) => {
     if (String(input).includes("token")) return Promise.resolve(Response.json({ access_token: "test-token" }));
@@ -448,6 +430,12 @@ test("an external sign-in still requires the TOTP code", async (context) => {
   assert.equal([...setup.values.keys()].filter((key) => key.startsWith("session:")).length, 0);
   const pending = callback.headers.get("Set-Cookie")?.match(/oauth_totp=([^;]+)/)?.[1];
   assert.ok(pending);
+  return pending;
+}
+
+test("an external sign-in still requires the TOTP code", async (context) => {
+  const setup = await fixture();
+  const pending = await pendingExternalSignIn(context, setup);
   const status = await app.fetch(
     new Request("https://example.com/api/oauth-totp", { headers: { Cookie: `oauth_totp=${pending}` } }),
     setup.env,
@@ -474,25 +462,7 @@ test("an external sign-in still requires the TOTP code", async (context) => {
 
 test("a pending external sign-in yields one session even when submitted twice at once", async (context) => {
   const setup = await fixture();
-  setup.enableTotp();
-  context.mock.method(globalThis, "fetch", (input: RequestInfo | URL) => {
-    if (String(input).includes("token")) return Promise.resolve(Response.json({ access_token: "test-token" }));
-    return Promise.resolve(
-      Response.json({ sub: "provider-user", email: "person@example.com", email_verified: true }),
-    );
-  });
-  setup.values.set("oauthstate:state", "1");
-  const callback = await app.fetch(
-    new Request("https://example.com/api/oauth/google/callback?code=code&state=state", {
-      headers: { Cookie: "oauth_state=state" },
-    }),
-    setup.env,
-    setup.context,
-  );
-  assert.equal(callback.status, 302);
-  assert.equal([...setup.values.keys()].filter((key) => key.startsWith("session:")).length, 0);
-  const pending = callback.headers.get("Set-Cookie")?.match(/oauth_totp=([^;]+)/)?.[1];
-  assert.ok(pending);
+  const pending = await pendingExternalSignIn(context, setup);
   const submit = (code: string) =>
     app.fetch(
       new Request("https://example.com/api/oauth-totp", {

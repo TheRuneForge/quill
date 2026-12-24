@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { memoryPrepare } from "./memory-d1.ts";
 
 // Socket-bindningen finns bara i Workern.
 registerHooks({
@@ -37,19 +38,7 @@ function setup() {
       `INSERT INTO accounts (${names.join(",")}) VALUES (${names.map(() => "?").join(",")})`,
     ).run(...Object.values(values));
   }
-  const prepare = (sql: string) => {
-    let args: (string | number)[] = [];
-    const statement = {
-      bind(...values: (string | number)[]) {
-        args = values;
-        return statement;
-      },
-      first: () => Promise.resolve(db.prepare(sql).get(...args) ?? null),
-      all: () => Promise.resolve({ results: db.prepare(sql).all(...args) }),
-      run: () => Promise.resolve({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
-    };
-    return statement;
-  };
+  const prepare = memoryPrepare(db);
   const env = {
     DB: {
       prepare,
