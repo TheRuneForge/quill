@@ -245,9 +245,12 @@
       );
       return;
     }
-    const next = data.retryable
-      ? "Öppna Utskick och välj Försök igen, så får bara de som inte har nåtts brevet."
-      : "Brevets innehåll har raderats, så utskicket kan inte startas om. Ett nytt brev kan nå samma mottagare en gång till, eftersom det inte visas vilka som redan har fått det.";
+    let next = "Alla i det kan redan ha fått brevet, så det finns inget att försöka igen.";
+    if (data.retryable)
+      next = "Öppna Utskick och välj Försök igen, så får bara de som inte har nåtts brevet.";
+    else if (data.contentRedacted)
+      next =
+        "Brevets innehåll har raderats, så utskicket kan inte startas om. Ett nytt brev kan nå samma mottagare en gång till, eftersom det inte visas vilka som redan har fått det.";
     notice(
       `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. ${next}`,
       "error",

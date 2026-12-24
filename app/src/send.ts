@@ -540,11 +540,15 @@ export const CLEAR_DELIVERY_MARK_SQL = `UPDATE send_job_recipients SET attempted
    queued_at = CASE WHEN status = 'queued' AND queued_at IS NOT ?3 THEN NULL ELSE queued_at END
  WHERE send_job_id = ?1 AND recipient_email = ?2`;
 
-// Rader som ett nytt försök kan göra något med. En rad som kan ha levererats
-// räknas bara medan den fortfarande kan vara på väg.
+// Rader som ett nytt försök kan göra något med. En påbörjad leverans räknas bara
+// medan den fortfarande kan vara på väg (samma två timmar som STALE_QUEUED_MS).
 const RESENDABLE_SQL = `SELECT COUNT(*) FROM send_job_recipients r
  WHERE r.send_job_id = send_jobs.id AND r.status IN ('pending', 'queued', 'bounce', 'cancelled')
-   AND (r.attempted_at IS NULL OR r.status = 'cancelled')`;
+   AND (r.attempted_at IS NULL OR (r.status IN ('queued', 'cancelled')
+     AND r.attempted_at > (CAST(strftime('%s', 'now') AS INTEGER) - 7200) * 1000))
+   AND NOT EXISTS (SELECT 1 FROM send_log l
+     WHERE l.send_job_id = r.send_job_id AND l.status = 'ok'
+       AND l.recipient_email = r.recipient_email COLLATE NOCASE)`;
 
 // Loggen visar att brevet gick iväg, även om radens uppdatering uteblev.
 const LOGGED_OK_SQL = `EXISTS (SELECT 1 FROM send_log l
@@ -556,9 +560,10 @@ const LOGGED_OK_SQL = `EXISTS (SELECT 1 FROM send_log l
 async function closeUnreportedAttempts(env: Env, cutoff: number, now: number): Promise<void> {
   // En påbörjad leverans som inte har rapporterats, även en som avbröts på vägen.
   const attempted = "status IN ('queued', 'cancelled') AND attempted_at IS NOT NULL AND attempted_at <= ?1";
-  // Gäller även rader från före attempted_at. Avbrutna sådana saknar queued_at.
+  // Gäller även köade rader från före attempted_at. Avbrutna sådana fångas av
+  // ett nytt försök, så att cronen inte söker igenom dem varje minut.
   const logged = `status IN ('queued', 'cancelled')
-    AND COALESCE(attempted_at, queued_at, finished_at) <= ?1 AND ${LOGGED_OK_SQL}`;
+    AND COALESCE(attempted_at, queued_at) <= ?1 AND ${LOGGED_OK_SQL}`;
   // Även utskick utan något kvar att göra, om arbetaren stannade före sluträkningen.
   const { results } = await env.DB.prepare(
     `SELECT send_job_id AS id FROM send_job_recipients WHERE (${attempted}) OR (${logged})
@@ -724,6 +729,7 @@ export async function findSendJobByIdempotencyKey(
   reachedCount: number;
   deleted: boolean;
   retryable: boolean;
+  contentRedacted: boolean;
 } | null> {
   // Räknarna på jobbet uppdateras först efter en hel omgång, så mottagarraderna
   // räknas också.
@@ -759,6 +765,7 @@ export async function findSendJobByIdempotencyKey(
           row.resendable > 0 &&
           row.html_body != null &&
           !isRedactedLetterData(row.html_body),
+        contentRedacted: row.html_body == null || isRedactedLetterData(row.html_body),
       }
     : null;
 }
@@ -883,13 +890,13 @@ async function handleSendJobAction(
       // kan fortfarande pågå och lämnas till rapporten eller återhämtningen.
       env.DB.prepare(
         `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?, error = ?
-         WHERE send_job_id = ? AND status = 'cancelled' AND attempted_at <= ?`,
+         WHERE send_job_id = ? AND status IN ('cancelled', 'queued') AND attempted_at <= ?`,
       ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId, Date.now() - STALE_QUEUED_MS),
       // Det som kan vara på väg hålls kvar som köat tills det rapporterats eller
       // återhämtats, så att utskicket inte blir klart före dess.
       env.DB.prepare(
         `UPDATE send_job_recipients SET status = 'queued', queued_at = ?, finished_at = NULL
-         WHERE send_job_id = ? AND status = 'cancelled' AND attempted_at IS NOT NULL`,
+         WHERE send_job_id = ? AND status IN ('cancelled', 'queued') AND attempted_at IS NOT NULL`,
       ).bind(Date.now(), sendJobId),
       env.DB.prepare(
         "UPDATE send_jobs SET mail_credential_id = ?, status = 'pending', finished_at = NULL WHERE id = ? AND account_id = ?",

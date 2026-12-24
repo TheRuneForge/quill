@@ -285,9 +285,11 @@ async function processJobMessages(
   }
   if (attempted > 0 || aborted) {
     await env.DB.prepare(
-      `UPDATE send_jobs SET status=CASE WHEN status IN ('pending','sending') THEN ? ELSE status END WHERE id=?`,
+      // Ett nytt försök med ett annat mailkonto stoppas inte av det gamla.
+      `UPDATE send_jobs SET status=CASE WHEN status IN ('pending','sending') THEN ? ELSE status END
+        WHERE id=? AND mail_credential_id=?`,
     )
-      .bind(aborted ? "aborted" : "sending", sendJobId)
+      .bind(aborted ? "aborted" : "sending", sendJobId, credentialId)
       .run();
     await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
   }
@@ -413,10 +415,14 @@ async function logSend(
   )
     .bind(logId, m.sendJobId, m.accountId, m.recipientEmail, status, error, now)
     .run();
+  // Har ett nytt försök tagit över raden får det gamla försökets misslyckande
+  // inte skriva över den. Att brevet kom fram gäller alltid.
   await env.DB.prepare(
-    "UPDATE send_job_recipients SET status=?,finished_at=?,error=? WHERE send_job_id=? AND recipient_email=?",
+    `UPDATE send_job_recipients SET status=?1,finished_at=?2,error=?3
+      WHERE send_job_id=?4 AND recipient_email=?5
+        AND (?1='ok' OR (status!='pending' AND (status!='queued' OR queued_at=?6)))`,
   )
-    .bind(status, now, error, m.sendJobId, m.recipientEmail)
+    .bind(status, now, error, m.sendJobId, m.recipientEmail, m.queuedAt)
     .run();
   // Outcomes from a user-supplied SMTP server must not change the contact
   // registry shared by every account.
