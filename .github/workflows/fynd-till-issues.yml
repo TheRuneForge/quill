@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       code-quality: read
+      contents: read
       issues: write
       security-events: read
       vulnerability-alerts: read
@@ -26,6 +27,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: refs/heads/${{ github.event.repository.default_branch }}
+          SHA: ${{ github.sha }}
           ETIKETT: säkerhetsfynd
           ANSVARIGA: DataRunesmith CampfireQueen
         run: |
@@ -49,8 +51,42 @@ jobs:
             exit 1
           }
 
-          # Gör om varje källas svar till nummer, titel och länk. Repot är publikt, så
-          # regel, paket, fil och rad får inte stå i issuen: dem ser bara den som är behörig.
+          # Skriver ut de berörda kodraderna med fem raders sammanhang. Pilen visar fyndet.
+          utdrag() {
+            local sokvag="$1" start="$2" slut="$3" ref="$4" fil
+            [[ -n "$sokvag" && "$start" =~ ^[0-9]+$ && "$slut" =~ ^[0-9]+$ ]] || return 0
+            fil="$(jq -rn --arg p "$sokvag" '$p | split("/") | map(@uri) | join("/")')"
+            gh api "repos/$REPO/contents/$fil?ref=$ref" -H "Accept: application/vnd.github.raw+json" \
+              >"$tmp/fil" 2>/dev/null || return 0
+            awk -v a="$start" -v b="$slut" \
+              'NR >= a - 5 && NR <= b + 5 { printf "%s %5d | %s\n", (NR >= a && NR <= b ? ">" : " "), NR, substr($0, 1, 300) }' "$tmp/fil"
+          }
+
+          # Hämtar hela fyndet. Regelns hjälptext finns bara i svaret för ett enskilt fynd.
+          berika() {
+            local kalla="$1" bas nummer sokvag start slut ref
+            case "$kalla" in
+              code-scanning) bas="repos/$REPO/code-scanning/alerts" ;;
+              code-quality) bas="repos/$REPO/code-quality/findings" ;;
+              *)
+                cat "$tmp/$kalla.json"
+                return 0
+                ;;
+            esac
+            : >"$tmp/$kalla.hela"
+            for nummer in $(jq -r '.[].number' "$tmp/$kalla.json"); do
+              gh api "$bas/$nummer" >"$tmp/ett.json"
+              IFS=$'\t' read -r start slut ref sokvag < <(jq -r --arg sha "$SHA" '
+                (.most_recent_instance.location // .location // {}) as $p
+                | [$p.start_line // "-", $p.end_line // $p.start_line // "-",
+                   .most_recent_instance.commit_sha // $sha, $p.path // ""] | @tsv' "$tmp/ett.json")
+              utdrag "$sokvag" "$start" "$slut" "$ref" >"$tmp/utdrag"
+              jq --rawfile u "$tmp/utdrag" '. + {utdrag: $u}' "$tmp/ett.json" >>"$tmp/$kalla.hela"
+            done
+            jq -s . "$tmp/$kalla.hela"
+          }
+
+          # Gör om varje källas svar till nummer, titel och brödtext.
           normalisera() {
             local kalla="$1" namn
             case "$kalla" in
@@ -62,11 +98,111 @@ jobs:
                 return 1
                 ;;
             esac
-            jq --arg namn "$namn" --arg kalla "$kalla" --arg bas "https://github.com/$REPO" '[.[] | {
-              nummer: .number,
-              titel: "\($namn): fynd nr \(.number)",
-              lank: (if $kalla == "code-quality" then "\($bas)/security/quality" else .html_url end)
-            }]'
+            jq --arg namn "$namn" --arg kalla "$kalla" --arg bas "https://github.com/$REPO" \
+              --arg sha "$SHA" '
+              def finns: . != null and . != "";
+              def rad($etikett): if finns then "| \($etikett) | \(tostring | gsub("\\|"; "\\|") | gsub("\n"; " ")) |" else empty end;
+              def avsnitt($rubrik): if finns then "## \($rubrik)\n\n\(.)" else empty end;
+              def tabell: "| Fält | Värde |\n|---|---|\n" + join("\n");
+              def kodlank($sha; $plats):
+                if ($plats.path | finns) then
+                  "\($bas)/blob/\($sha)/\($plats.path | split("/") | map(@uri) | join("/"))"
+                  + (if $plats.start_line then "#L\($plats.start_line)-L\($plats.end_line // $plats.start_line)" else "" end)
+                else null end;
+              # Hindrar att @namn i hämtad text skickar notiser.
+              def utan_omnamnanden: gsub("@(?<c>[A-Za-z0-9])"; "@\u200b\(.c)");
+              def kodblock($sprak): "~~~~\($sprak)\n" + gsub("~~~~"; "~~~") + "\n~~~~";
+
+              def code_quality:
+                {
+                  rubrik: "\(.rule.title // .rule.id) i \(.location.path // "okänd fil")",
+                  delar: [
+                    ([
+                      (.rule.id | rad("Regel")),
+                      (.rule.severity | rad("Allvarlighet")),
+                      (.rule.category | rad("Kategori")),
+                      (.location.path | rad("Fil")),
+                      (.location.start_line | rad("Rad")),
+                      (.state | rad("Status")),
+                      (.created_at | rad("Upptäckt"))
+                    ] | tabell),
+                    ((.message.markdown // .message.text) | avsnitt("Vad som hittades")),
+                    ((.utdrag // "") | if . == "" then empty else kodblock("") | avsnitt("Kodutdrag") end),
+                    (kodlank($sha; .location // {}) | avsnitt("Länk till koden")),
+                    (.rule.description | avsnitt("Om regeln")),
+                    (.rule.help | avsnitt("Förklaring och åtgärd"))
+                  ]
+                };
+
+              def code_scanning:
+                (.most_recent_instance // {}) as $i |
+                {
+                  rubrik: "\(.rule.description // .rule.id) i \($i.location.path // "okänd fil")",
+                  delar: [
+                    ([
+                      (.rule.id | rad("Regel")),
+                      (.rule.security_severity_level | rad("Säkerhetsnivå")),
+                      (.rule.severity | rad("Allvarlighet")),
+                      ([.tool.name, .tool.version] | map(select(finns)) | join(" ") | rad("Verktyg")),
+                      ($i.location.path | rad("Fil")),
+                      ($i.location.start_line | rad("Rad")),
+                      ($i.commit_sha | rad("Commit")),
+                      (.rule.tags // [] | join(", ") | rad("Taggar")),
+                      (.created_at | rad("Upptäckt"))
+                    ] | tabell),
+                    ($i.message.text | avsnitt("Vad som hittades")),
+                    ((.utdrag // "") | if . == "" then empty else kodblock("") | avsnitt("Kodutdrag") end),
+                    (kodlank($i.commit_sha // $sha; $i.location // {}) | avsnitt("Länk till koden")),
+                    (.rule.full_description | avsnitt("Om regeln")),
+                    (.rule.help | avsnitt("Förklaring och åtgärd")),
+                    (.rule.help_uri | avsnitt("Regelns dokumentation"))
+                  ]
+                };
+
+              def dependabot:
+                (.security_advisory // {}) as $a | (.security_vulnerability // {}) as $v |
+                {
+                  rubrik: "\(.dependency.package.name // "okänt paket"): \($a.summary // "sårbarhet")",
+                  delar: [
+                    ([
+                      (.dependency.package.name | rad("Paket")),
+                      (.dependency.package.ecosystem | rad("Ekosystem")),
+                      (.dependency.manifest_path | rad("Manifest")),
+                      (.dependency.scope | rad("Omfång")),
+                      (.dependency.relationship | rad("Beroendetyp")),
+                      (($v.severity // $a.severity) | rad("Allvarlighet")),
+                      ($a.cvss.score | rad("CVSS")),
+                      ($v.vulnerable_version_range | rad("Sårbara versioner")),
+                      (($v.first_patched_version.identifier // "ingen rättning ännu") | rad("Rättad i version")),
+                      ($a.ghsa_id | rad("GHSA")),
+                      ($a.cve_id | rad("CVE")),
+                      ($a.cwes // [] | map("\(.cwe_id) \(.name)") | join(", ") | rad("CWE")),
+                      (.created_at | rad("Upptäckt"))
+                    ] | tabell),
+                    ($a.description | avsnitt("Beskrivning")),
+                    ($a.references // [] | map("- \(.url)") | join("\n") | avsnitt("Referenser"))
+                  ]
+                };
+
+              [.[]
+               | . as $f
+               | "\($bas)/\(if $kalla == "code-quality" then "security/quality" elif $kalla == "dependabot" then "security/dependabot/\($f.number)" else "security/code-scanning/\($f.number)" end)" as $lank
+               | (if $kalla == "code-quality" then code_quality
+                  elif $kalla == "dependabot" then dependabot
+                  else code_scanning end) as $d
+               # Kodblock notifierar ingen, så bara löptexten rensas. GitHub tar högst 65536 tecken.
+               | ($d.delar
+                  | map(if startswith("## Kodutdrag") then . else utan_omnamnanden end)
+                  | join("\n\n"))[0:48000] as $text
+               | (del(.utdrag, .rule.help) | tojson)[0:(58000 - ($text | length))] as $ra
+               | {
+                   nummer: .number,
+                   titel: "\($namn) \(.number): \($d.rubrik)"[0:250],
+                   brodtext: ("<!-- fynd:\($kalla):\(.number) -->\nFynd nr \(.number): \($lank)\n\n\($text)\n\n"
+                              + "<details><summary>Rådata från GitHub</summary>\n\n"
+                              + ($ra | kodblock("json")) + "\n\n</details>")
+                 }
+              ]'
           }
 
           # Issues som den här automatiken tidigare har skapat.
@@ -78,8 +214,9 @@ jobs:
           }
 
           synka() {
-            local kalla="$1" rad nummer markor traff issue status orsak titel brodtext
-            normalisera "$kalla" <"$tmp/$kalla.json" >"$tmp/$kalla.fynd"
+            local kalla="$1" rad nummer markor traff issue status orsak titel brodtext andrad
+            berika "$kalla" >"$tmp/$kalla.full"
+            normalisera "$kalla" <"$tmp/$kalla.full" >"$tmp/$kalla.fynd"
             echo "$kalla: $(jq length "$tmp/$kalla.fynd") öppna fynd"
 
             while IFS= read -r rad; do
@@ -89,9 +226,9 @@ jobs:
                 'map(select((.body // "") | contains($m))) | first // empty | "\(.number) \(.state) \(.state_reason)"' \
                 "$tmp/issues.json")"
 
+              titel="$(jq -r .titel <<<"$rad")"
+              brodtext="$(jq -r .brodtext <<<"$rad")"
               if [[ -z "$traff" ]]; then
-                titel="$(jq -r .titel <<<"$rad")"
-                brodtext="$(jq -r --arg m "$markor" '"\($m)\nFynd nr \(.nummer): \(.lank)\n"' <<<"$rad")"
                 jq -n --arg t "$titel" --arg b "$brodtext" --arg l "$ETIKETT" --arg a "$ANSVARIGA" \
                   '{title: $t, body: $b, labels: [$l], assignees: ($a | split(" "))}' |
                   gh api --method POST "repos/$REPO/issues" --input - --jq '"Skapade issue #\(.number)"'
@@ -101,6 +238,20 @@ jobs:
                 if [[ "$status" == closed && "$orsak" == completed ]]; then
                   gh api --method PATCH "repos/$REPO/issues/$issue" -f state=open --silent
                   echo "Återöppnade issue #$issue"
+                  status=open
+                fi
+                # Uppdatera öppna issues när innehållet har ändrats. Bara en ny commit räknas inte.
+                if [[ "$status" == open ]]; then
+                  andrad="$(jq --argjson i "$issue" --arg t "$titel" --arg b "$brodtext" '
+                    def norm: gsub("\r"; "") | gsub("[0-9a-f]{40}"; "-") | sub("\n+$"; "");
+                    any(.[]; .number == $i and (.title != $t or ((.body // "") | norm) != ($b | norm)))' \
+                    "$tmp/issues.json")"
+                  if [[ "$andrad" == true ]]; then
+                    jq -n --arg t "$titel" --arg b "$brodtext" '{title: $t, body: $b}' |
+                      gh api --method PATCH "repos/$REPO/issues/$issue" --input - --silent
+                    echo "Uppdaterade issue #$issue"
+                    sleep 1
+                  fi
                 fi
               fi
             done < <(jq -c '.[]' "$tmp/$kalla.fynd")
