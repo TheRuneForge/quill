@@ -6,10 +6,12 @@ import test from "node:test";
 // spärrar mot att ett brev skickas två gånger.
 test("the live send button cannot mail the recipients twice", () => {
   const source = readFileSync(new URL("../public/letter-editor.js", import.meta.url), "utf8");
-  assert.match(source, /idempotencyKey: await draftSendKey\(payload\)/);
+  assert.match(source, /await draftSendKey\(payload\)[\s\S]{0,200}idempotencyKey: key/);
   assert.match(source, /if \(sendButton\.disabled\) return;/);
   assert.match(source, /sendButton\.disabled = true;/);
-  assert.match(source, /if \(stored\?\.digest === digest\) return stored\.key;/);
+  // Ett annat utkast får inte skriva över nyckeln för ett obekräftat försök.
+  assert.match(source, /if \(!keys\[digest\]\) \{/);
+  assert.doesNotMatch(source, /removeItem\("draft:sendKey/);
   assert.match(source, /state\.oneTimeRecipients\?\.clear\(\);/);
 });
 
@@ -24,5 +26,5 @@ test("the send key follows the letter and recipients, not the account or order",
   assert.match(identity, /sorted\(payload\.areaNames\)/);
   assert.doesNotMatch(identity, /mailCredentialId|dailyLimit|switchAfterDays/);
   assert.match(source, /\["aborted", "cancelled"\]\.includes\(data\.status\)/);
-  assert.match(source, /if \(!data\.reachedCount\) \{\s*sessionStorage\.removeItem\("draft:sendKey"\);/);
+  assert.match(source, /if \(!data\.reachedCount\) \{\s*forgetSendKey\(data\.digest\);/);
 });

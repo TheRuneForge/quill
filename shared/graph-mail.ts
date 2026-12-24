@@ -1,3 +1,4 @@
+import { UncertainDeliveryError } from "./smtp-failure";
 // Mailsändning via Microsoft Graph (OAuth) som alternativ till SMTP —
 // gratis att registrera (Azure App Registration + publisher-verifiering
 // kostar inget, till skillnad från Gmails CASA-granskning som kräver
@@ -122,24 +123,31 @@ export async function sendGraphMail(
   accessToken: string,
   opts: { to: string; subject?: string; html: string; attachments?: GraphMailAttachment[] },
 ): Promise<void> {
-  const resp = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      message: {
-        subject: opts.subject ?? "",
-        body: { contentType: "HTML", content: opts.html },
-        toRecipients: [{ emailAddress: { address: opts.to } }],
-        attachments: (opts.attachments ?? []).map((att) => ({
-          "@odata.type": "#microsoft.graph.fileAttachment",
-          name: att.filename,
-          contentType: att.contentType,
-          contentBytes: bytesToBase64(att.bytes),
-        })),
-      },
-      saveToSentItems: true,
-    }),
-  });
+  let resp: Response;
+  try {
+    resp = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: {
+          subject: opts.subject ?? "",
+          body: { contentType: "HTML", content: opts.html },
+          toRecipients: [{ emailAddress: { address: opts.to } }],
+          attachments: (opts.attachments ?? []).map((att) => ({
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            name: att.filename,
+            contentType: att.contentType,
+            contentBytes: bytesToBase64(att.bytes),
+          })),
+        },
+        saveToSentItems: true,
+      }),
+    });
+  } catch {
+    throw new UncertainDeliveryError();
+  }
+  // Ett serverfel säger inget om brevet hann skickas.
+  if (resp.status >= 500) throw new UncertainDeliveryError();
   if (!resp.ok) {
     throw new Error(`Microsoft Graph nekade sändning (${resp.status})`);
   }

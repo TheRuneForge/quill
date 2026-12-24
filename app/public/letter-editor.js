@@ -187,7 +187,6 @@
       state.files = [];
       sessionStorage.removeItem("draft:subject");
       sessionStorage.removeItem("draft:body");
-      sessionStorage.removeItem("draft:sendKey");
       intros.clearSelection();
       intros.renderOptions($("#intro-options"));
       files.value = "";
@@ -230,7 +229,7 @@
   // de som redan fått brevet inte får det en gång till.
   function reportStoppedSend(data) {
     if (!data.reachedCount) {
-      sessionStorage.removeItem("draft:sendKey");
+      forgetSendKey(data.digest);
       notice(
         "Det tidigare utskicket av brevet stoppades innan något skickades. Tryck igen för att skicka.",
         "error",
@@ -241,6 +240,17 @@
       `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. Ta bort dem ur urvalet eller ändra brevet innan du skickar igen.`,
       "error",
     );
+  }
+
+  // Nycklar för försök som inte har bekräftats, en per brev och urval. Ett försök
+  // med ett annat utkast får inte skriva över dem.
+  const readSendKeys = () => JSON.parse(sessionStorage.getItem("draft:sendKeys") || "{}");
+  const writeSendKeys = (keys) => sessionStorage.setItem("draft:sendKeys", JSON.stringify(keys));
+
+  function forgetSendKey(digest) {
+    const keys = readSendKeys();
+    delete keys[digest];
+    writeSendKeys(keys);
   }
 
   // Samma brev till samma mottagare får samma nyckel tills utskicket har lyckats,
@@ -263,11 +273,12 @@
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
       b.toString(16).padStart(2, "0"),
     ).join("");
-    const stored = JSON.parse(sessionStorage.getItem("draft:sendKey") || "null");
-    if (stored?.digest === digest) return stored.key;
-    const key = crypto.randomUUID();
-    sessionStorage.setItem("draft:sendKey", JSON.stringify({ digest, key }));
-    return key;
+    const keys = readSendKeys();
+    if (!keys[digest]) {
+      keys[digest] = crypto.randomUUID();
+      writeSendKeys(keys);
+    }
+    return { digest, key: keys[digest] };
   }
 
   renderReview = async function () {
@@ -334,16 +345,17 @@
             switchAfterDays: val("#switch-days"),
             nextDailyLimit: val("#limit-after"),
         };
+        const { digest, key } = await draftSendKey(payload);
         const data = await api("/api/send", {
           method: "POST",
-          body: JSON.stringify({ ...payload, idempotencyKey: await draftSendKey(payload) }),
+          body: JSON.stringify({ ...payload, idempotencyKey: key }),
         });
         if (data.alreadyCreated && ["aborted", "cancelled"].includes(data.status)) {
           sendButton.disabled = false;
-          reportStoppedSend(data);
+          reportStoppedSend({ ...data, digest });
           return;
         }
-        sessionStorage.removeItem("draft:sendKey");
+        forgetSendKey(digest);
         sessionStorage.removeItem("draft:subject");
         sessionStorage.removeItem("draft:body");
         intros.clearSelection();
