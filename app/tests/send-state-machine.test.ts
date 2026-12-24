@@ -176,11 +176,15 @@ async function act({ env }: World, action: Action) {
   if (action.startsWith("abort"))
     await env.DB.prepare("UPDATE send_jobs SET status = 'aborted' WHERE id = 'job'").run();
   if (action.endsWith("delete")) await update({ action: "delete" });
-  if (action.includes("retry"))
-    await update({
-      action: "retry",
-      mailCredentialId: action.endsWith("other") ? "cred2" : "cred",
-    });
+  // Medan brevet är på väg nekas ett nytt försök.
+  if (action.includes("retry")) await assert.rejects(retry({ env } as World, action), /på väg just nu/);
+}
+
+function retry({ env }: World, action: Action) {
+  return send.updateSendJobRate(env, "acc", "job", {
+    action: "retry",
+    mailCredentialId: action.endsWith("other") ? "cred2" : "cred",
+  });
 }
 
 async function scenario(first: Outcome, action: Action, second: Outcome) {
@@ -204,6 +208,15 @@ async function scenario(first: Outcome, action: Action, second: Outcome) {
   // Utan att klockan går: återhämtningen ska inte behövas för att bli klar.
   await send.enqueuePendingUserSendJobs(w.env);
   await drain(w);
+  // Användaren försöker igen när leveransen är klar.
+  if (action.includes("retry")) {
+    try {
+      await retry(w, action);
+    } catch (error) {
+      assert.match(String(error), /ingen att skicka till|inget misslyckat/);
+    }
+    await drain(w);
+  }
   const snapshot = () =>
     JSON.stringify([
       w.db.prepare("SELECT status, sent_count, bounce_count FROM send_jobs").all(),
@@ -274,41 +287,3 @@ test("ingen kombination tappar, dubblerar eller felredovisar ett brev", async ()
       for (const second of outcomes) problems.push(...(await scenario(first, action, second)));
   assert.deepEqual(problems.slice(0, 40), [], `${problems.length} brott mot invarianterna`);
 });
-
-// Ett nytt försök kan hinna köa om raden och en annan mottagare börja leverera den
-// mellan det gamla försökets städning och dess loggning.
-for (const newer of ["queued", "ok"])
-  test(`an old definite failure leaves a newer ${newer} delivery alone`, async () => {
-    const w = await world();
-    const prepare = w.env.DB.prepare.bind(w.env.DB);
-    const row = () =>
-      w.db.prepare("SELECT status FROM send_job_recipients WHERE recipient_email = ?").get(A)!
-        .status;
-    let overtaken = false;
-    w.env.DB.prepare = ((sql: string) => {
-      const statement = prepare(sql);
-      if (overtaken || !sql.startsWith("INSERT OR IGNORE INTO send_log")) return statement;
-      overtaken = true;
-      return {
-        bind: (...values: unknown[]) => ({
-          run: async () => {
-            await act(w, "cancel+retry");
-            w.db.exec(`UPDATE send_job_recipients SET status = '${newer}', queued_at = 1,
-              attempted_at = 1 WHERE recipient_email = '${A}'`);
-            return statement.bind(...values).run();
-          },
-        }),
-      };
-    }) as typeof w.env.DB.prepare;
-    smtp.deliverForTest = (to) =>
-      to === A ? Promise.reject(failures.permanent()) : Promise.resolve();
-    await send.enqueuePendingRecipientsForJob(w.env, "job", 10);
-    await drain({ ...w, queue: w.queue.splice(0, 1) });
-    assert.equal(overtaken, true);
-    assert.equal(row(), newer);
-    // Kvoten för leveransen som pågår får det gamla försöket inte släppa.
-    const held = w.db
-      .prepare("SELECT COUNT(*) AS n FROM send_reservations WHERE recipient_email = ?")
-      .get(A)!.n;
-    assert.equal(held, newer === "queued" ? 1 : 0);
-  });

@@ -245,7 +245,8 @@
       );
       return;
     }
-    let next = "Alla i det kan redan ha fått brevet, så det finns inget att försöka igen.";
+    let next =
+      "Det finns ingen att försöka igen just nu: de som återstår kan redan ha fått brevet.";
     if (data.retryable)
       next = "Öppna Utskick och välj Försök igen, så får bara de som inte har nåtts brevet.";
     else if (data.contentRedacted)

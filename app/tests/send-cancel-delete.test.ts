@@ -5,7 +5,6 @@ import { DatabaseSync } from "node:sqlite";
 import { isTransientSmtpFailure, UncertainDeliveryError } from "../../shared/smtp-failure";
 import { memoryPrepare } from "./memory-d1.ts";
 import {
-  CLEAR_DELIVERY_MARK_SQL,
   findSendJobByIdempotencyKey,
   recoverStaleQueuedRecipients,
   updateSendJobRate,
@@ -149,13 +148,11 @@ test("retrying skips a recipient that may already have the letter", async () => 
   await act("cancel");
   allowRetry(env);
   await act("retry");
-  // Den som kan vara på väg skickas inte om utan väntar på besked.
+  // Den osäkra räknas som misslyckad och skickas inte om.
   assert.deepEqual(
     rows().map((r) => r.status),
-    ["queued", "pending"],
+    ["bounce", "pending"],
   );
-  await recoverStaleQueuedRecipients(env, Date.now() + 3 * 60 * 60 * 1000);
-  assert.equal(rows()[0].status, "bounce");
 });
 
 test("a job with redacted content cannot be retried", async () => {
@@ -204,15 +201,20 @@ test("a job left without anything to send is finished by the cron", async () => 
   assert.equal(job().sent_count, 2);
 });
 
-test("a delivery that fails after a retry goes back to pending", async () => {
-  const { act, onItsWay, rows, job, env } = setup();
-  onItsWay("a@x.example");
+test("retry is refused while a letter is on its way", async () => {
+  const { act, rows, env } = setup();
   await act("cancel");
+  await env.DB.prepare(
+    "INSERT INTO send_reservations (send_job_id, recipient_email, account_id, mail_credential_id, reserved_at, expires_at) VALUES ('job', 'a@x.example', 'acc', 'cred', 1, ?)",
+  )
+    .bind(Date.now() + 60_000)
+    .run();
   allowRetry(env);
-  await act("retry");
-  await env.DB.prepare(CLEAR_DELIVERY_MARK_SQL).bind("job", "a@x.example", 1).run();
-  assert.equal(rows()[0].status, "pending");
-  assert.notEqual(job().status, "done");
+  await assert.rejects(act("retry"), /på väg just nu/);
+  assert.deepEqual(
+    rows().map((r) => r.status),
+    ["cancelled", "cancelled"],
+  );
 });
 
 test("retrying does not resend a cancelled recipient that the log shows as delivered", async () => {

@@ -306,15 +306,11 @@ export async function releaseSendReservation(
   env: Env,
   sendJobId: string,
   recipientEmail: string,
-  queuedAt: number,
 ): Promise<void> {
-  // Har raden köats om hör reservationen till det nya försöket.
   await env.DB.prepare(
-    `DELETE FROM send_reservations WHERE send_job_id = ?1 AND recipient_email = ?2
-       AND NOT EXISTS (SELECT 1 FROM send_job_recipients WHERE send_job_id = ?1
-         AND recipient_email = ?2 AND status = 'queued' AND queued_at != ?3)`,
+    "DELETE FROM send_reservations WHERE send_job_id = ? AND recipient_email = ?",
   )
-    .bind(sendJobId, recipientEmail, queuedAt)
+    .bind(sendJobId, recipientEmail)
     .run();
 }
 
@@ -536,20 +532,10 @@ export const FINISH_JOB_SQL = `UPDATE send_jobs SET status = 'done', finished_at
    (SELECT 1 FROM send_job_recipients r WHERE r.send_job_id = send_jobs.id
      AND r.status IN ('pending', 'queued'))`;
 
-// Efter ett säkert fel tas märkningen bort. Har ett nytt försök köat om raden
-// under tiden går den tillbaka till väntan, eftersom det gamla meddelandet inte
-// längre kan leverera den. Parametrar: utskick, mottagare, meddelandets queued_at.
-export const CLEAR_DELIVERY_MARK_SQL = `UPDATE send_job_recipients SET attempted_at = NULL,
-   status = CASE WHEN status = 'queued' AND queued_at IS NOT ?3 THEN 'pending' ELSE status END,
-   queued_at = CASE WHEN status = 'queued' AND queued_at IS NOT ?3 THEN NULL ELSE queued_at END
- WHERE send_job_id = ?1 AND recipient_email = ?2`;
-
-// Rader som ett nytt försök kan göra något med. En påbörjad leverans räknas bara
-// medan den fortfarande kan vara på väg (samma två timmar som STALE_QUEUED_MS).
+// Rader som ett nytt försök kan skicka. En rad som kan ha levererats räknas inte.
 const RESENDABLE_SQL = `SELECT COUNT(*) FROM send_job_recipients r
  WHERE r.send_job_id = send_jobs.id AND r.status IN ('pending', 'queued', 'bounce', 'cancelled')
-   AND (r.attempted_at IS NULL OR (r.status IN ('queued', 'cancelled')
-     AND r.attempted_at > (CAST(strftime('%s', 'now') AS INTEGER) - 7200) * 1000))
+   AND r.attempted_at IS NULL
    AND NOT EXISTS (SELECT 1 FROM send_log l
      WHERE l.send_job_id = r.send_job_id AND l.status = 'ok'
        AND l.recipient_email = r.recipient_email COLLATE NOCASE)`;
@@ -872,6 +858,16 @@ async function handleSendJobAction(
       throw new Error("Välj ett giltigt mailkonto för det nya försöket");
     }
 
+    // En reservation hålls så länge en mottagare hanteras. Ett nytt försök samtidigt
+    // skulle köa om brev som det gamla fortfarande levererar.
+    const inFlight = await env.DB.prepare(
+      "SELECT 1 AS busy FROM send_reservations WHERE send_job_id = ? AND expires_at > ?",
+    )
+      .bind(sendJobId, Date.now())
+      .first<{ busy: number }>();
+    if (inFlight)
+      throw new Error("Ett brev i utskicket är på väg just nu. Försök igen om en stund.");
+
     const resendable = await env.DB.prepare(
       `SELECT (${RESENDABLE_SQL}) AS n FROM send_jobs WHERE id = ?`,
     )
@@ -890,18 +886,11 @@ async function handleSendJobAction(
          SET status = 'pending', queued_at = NULL, finished_at = NULL, error = NULL
          WHERE send_job_id = ? AND status IN ('bounce', 'cancelled', 'queued') AND attempted_at IS NULL`,
       ).bind(sendJobId),
-      // Gamla osäkra försök skickas inte om men ska synas i räkningen. Ett färskt
-      // kan fortfarande pågå och lämnas till rapporten eller återhämtningen.
+      // De osäkra raderna skickas inte om men ska synas i räkningen.
       env.DB.prepare(
         `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?, error = ?
-         WHERE send_job_id = ? AND status IN ('cancelled', 'queued') AND attempted_at <= ?`,
-      ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId, Date.now() - STALE_QUEUED_MS),
-      // Det som kan vara på väg hålls kvar som köat tills det rapporterats eller
-      // återhämtats, så att utskicket inte blir klart före dess.
-      env.DB.prepare(
-        `UPDATE send_job_recipients SET status = 'queued', queued_at = ?, finished_at = NULL
          WHERE send_job_id = ? AND status IN ('cancelled', 'queued') AND attempted_at IS NOT NULL`,
-      ).bind(Date.now(), sendJobId),
+      ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId),
       env.DB.prepare(
         "UPDATE send_jobs SET mail_credential_id = ?, status = 'pending', finished_at = NULL WHERE id = ? AND account_id = ?",
       ).bind(credentialId, sendJobId, accountId),
