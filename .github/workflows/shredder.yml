@@ -1,0 +1,236 @@
+name: Shredder
+
+# Torrkörning tills repository-variabeln SHREDDER_ENABLED är 'true'.
+# - En PR vars aktuella huvud misslyckas som den tredje misslyckade körningen (per commit) stängs
+#   och grenen raderas, efter att alla kontroller på huvudet är klara och en rapport är skriven.
+#   Grenen raderas sist och lämnas kvar om en annan öppen PR använder den.
+# - En PR där minst SHREDDER_SIMILARITY procent (standard 60) av de tillagda raderna finns i
+#   tidigare raderade PR:er (etikett 'shredded') stängs och grenen raderas.
+# Undantag: grenar som börjar med dependabot/, renovate/ eller release-please--, samt etiketten 'keep'.
+# Startar bara via workflow_run: koden tas från standardgrenen och PR-kod checkas aldrig ut
+# eller körs. PR:er från forks och utkast hanteras inte.
+
+on:
+  workflow_run:
+    workflows: ["CI", "Docs", "no-suppressions", "CodeQL"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: shredder-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  shredder:
+    # Aldrig för forks.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHREDDER_ENABLED: ${{ vars.SHREDDER_ENABLED }}
+      SHREDDER_SIMILARITY: ${{ vars.SHREDDER_SIMILARITY }}
+      SHREDDER_WATCHED: '["CI", "Docs", "no-suppressions", "CodeQL"]'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Shredder
+        run: |
+          python3 - <<'SHREDDER_PY'
+          """Shredder: en PR som misslyckats tre gånger raderas, och en ny PR som mest innehåller
+          gammal (raderad) kod raderas direkt. Torrkörning om SHREDDER_ENABLED inte är 'true'."""
+          import json
+          import os
+          import re
+          import subprocess
+          import urllib.parse
+
+          REPO = os.environ.get("GITHUB_REPOSITORY", "")
+          ENABLED = os.environ.get("SHREDDER_ENABLED") == "true"
+          THRESHOLD = int(os.environ.get("SHREDDER_SIMILARITY") or 60)   # procent
+          MIN_LINES = int(os.environ.get("SHREDDER_MIN_LINES") or 20)
+          STRIKES = int(os.environ.get("SHREDDER_STRIKES") or 3)
+          WATCHED = json.loads(os.environ.get("SHREDDER_WATCHED") or "[]")
+          EXEMPT_PREFIXES = ("dependabot/", "renovate/", "release-please--")
+          EXEMPT_LABELS = {"keep"}
+
+          def sh(*args, check=True):
+              r = subprocess.run(args, capture_output=True, text=True, errors="replace", check=False)
+              if check and r.returncode != 0:
+                  raise RuntimeError(f"{' '.join(args)} -> {r.stderr.strip()}")
+              return r.stdout
+
+          def pr_info(n):
+              pr = json.loads(sh("gh", "pr", "view", str(n), "--repo", REPO, "--json",
+                                 "number,state,isDraft,headRefName,headRefOid,isCrossRepository,labels,url,baseRefName"))
+              pr["baseRefOid"] = base_oid(n)
+              return pr
+
+          def base_oid(n):
+              # gh pr view saknar fältet i en del versioner; REST har det alltid.
+              return sh("gh", "api", f"repos/{REPO}/pulls/{n}", "--jq", ".base.sha").strip()
+
+          def api_list(path, jq):
+              """Alla sidor, en JSON-post per rad."""
+              out = sh("gh", "api", "--paginate", f"repos/{REPO}/{path}", "--jq", jq)
+              return [json.loads(line) for line in out.split("\n") if line]
+
+          def bot_comments(n):
+              """Bara workflowets egna kommentarer: andra kan inte skriva markeringar åt shreddern."""
+              return api_list(f"issues/{n}/comments?per_page=100", '.[] | select(.user.login == "github-actions[bot]") | .body | tojson')
+
+          def exempt(pr):
+              if pr["headRefName"] == "main" or pr["headRefName"].startswith(EXEMPT_PREFIXES): return True
+              return bool(EXEMPT_LABELS & {l["name"] for l in pr["labels"]})
+
+          # ---------------- likhet ----------------
+          SKIP_PATHS = [":!*.lock", ":!*package-lock.json", ":!*pnpm-lock.yaml", ":!CHANGELOG.md", ":!*.svg"]
+
+          def added_lines(base, head):
+              """Alla tillagda rader, med förekomster, mot PR:ens egen målgren."""
+              diff = sh("git", "diff", "--unified=0", f"{base}...{head}", "--", ".", *SKIP_PATHS)
+              out, in_hunk = [], False
+              for l in diff.split("\n"):
+                  if l.startswith("diff --git "):
+                      in_hunk = False
+                  elif l.startswith("@@"):
+                      in_hunk = True
+                  elif in_hunk and l.startswith("+"):
+                      out.append(l[1:].strip())
+              return out
+
+          def telling(line):
+              """Korta rader och klamrar säger inget om varifrån koden kommer."""
+              return len(line) >= 8 and re.search(r"\w", line) is not None
+
+          def shredded_head(n):
+              """Den commit shreddern själv raderade, eller None om den inte har gjort det."""
+              marks = [m for body in bot_comments(n) for m in re.findall(r"<!-- shredder:act ([0-9a-f]{40}) -->", body)]
+              return marks[-1] if marks else None
+
+          def similarity_check(pr):
+              shredded = json.loads(sh("gh", "pr", "list", "--repo", REPO, "--state", "closed", "--label", "shredded",
+                                       "--limit", "200", "--json", "number,isCrossRepository"))
+              new = added_lines(pr["baseRefOid"], pr["headRefOid"])
+              if len(new) < MIN_LINES:
+                  print(f"För få nya rader ({len(new)}), hoppar över likhetskontroll"); return None
+              old = set()
+              for s in shredded:
+                  # Etiketten ensam räcker inte: forks och handsatta etiketter räknas inte.
+                  head = None if s["isCrossRepository"] else shredded_head(s["number"])
+                  if head is None: continue
+                  sh("git", "fetch", "-q", "origin", f"pull/{s['number']}/head", check=False)
+                  try: old.update(filter(telling, added_lines(base_oid(s["number"]), head)))
+                  except RuntimeError: pass  # en gammal PR vars commit inte kan läsas hoppas över
+              matched = sum(line in old for line in new)
+              pct = 100 * matched // len(new)  # avrundas nedåt, så att texten aldrig visar gränsen i onödan
+              print(f"Likhet mot raderade PR:er: {pct}% av {len(new)} rader (gräns {THRESHOLD}%)")
+              return pct if 100 * matched >= THRESHOLD * len(new) else None
+
+          # ---------------- strikes ----------------
+          def failed_shas(pr):
+              branch = urllib.parse.quote(pr["headRefName"], safe="")
+              runs = api_list(f"actions/runs?event=pull_request&branch={branch}&per_page=100",
+                              ".workflow_runs[] | {headSha: .head_sha, status, conclusion, workflowName: .name, url: .html_url} | tojson")
+              # Bara PR:ens egna commits: ett återanvänt grennamn får inte ärva gamla misslyckanden.
+              own = set(api_list(f"pulls/{pr['number']}/commits?per_page=100", ".[] | .sha | tojson"))
+              runs = [r for r in runs if r["workflowName"] in WATCHED and r["headSha"] in own]
+              by_sha = {}
+              for r in runs: by_sha.setdefault(r["headSha"], []).append(r)
+              failed = {s: [r for r in rs if r["conclusion"] in ("failure", "timed_out")] for s, rs in by_sha.items()}
+              failed = {s: rs for s, rs in failed.items() if rs}
+              running = [r for r in by_sha.get(pr["headRefOid"], []) if r["status"] != "completed"]
+              return failed, running
+
+          def strike_check(pr):
+              failed, running = failed_shas(pr)
+              if running:
+                  print("Kontroller pågår på aktuellt huvud; väntar på nästa avslutade körning"); return None
+              if pr["headRefOid"] not in failed:
+                  print("Aktuellt huvud har inga misslyckade kontroller"); return None
+              if len(failed) < STRIKES:
+                  print(f"{len(failed)} av {STRIKES} misslyckade körningar"); return None
+              return failed
+
+          # ---------------- åtgärder ----------------
+          def comment(n, body):
+              sh("gh", "pr", "comment", str(n), "--repo", REPO, "--body", body)
+
+          def branch_users(pr):
+              """Andra öppna PR:er som har grenen som källa eller mål."""
+              users = set()
+              for side in ("--head", "--base"):
+                  found = json.loads(sh("gh", "pr", "list", "--repo", REPO, "--state", "open", side, pr["headRefName"],
+                                        "--limit", "100", "--json", "number,isCrossRepository"))
+                  users.update(p["number"] for p in found if side == "--base" or not p["isCrossRepository"])
+              return sorted(users - {pr["number"]})
+
+          def delete_branch(branch, sha):
+              """Raderar grenen bara om den fortfarande pekar på sha. git avgör det atomärt."""
+              ref = f"refs/heads/{branch}"
+              sh("git", "push", "-q", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}")
+
+          def shred(pr, reason_title, details):
+              n, head = pr["number"], pr["headRefOid"]
+              # Läs om PR:en: ett nytt huvud, etiketten keep eller en stängning upphäver beslutet.
+              now = pr_info(n)
+              if now["state"] != "OPEN" or now["headRefOid"] != head or now["baseRefName"] != pr["baseRefName"] or exempt(now):
+                  print("PR:en har ändrats sedan bedömningen; gör inget"); return
+              mark = f"<!-- shredder:{'act' if ENABLED else 'dry'} {head} -->"
+              users = branch_users(now)
+              mode = "" if ENABLED else "**Torrkörning (SHREDDER_ENABLED är inte 'true'): inget raderas.**\n\n"
+              fate = "grenen raderas"
+              if users:
+                  fate = "grenen lämnas kvar eftersom " + ", ".join(f"#{u}" for u in users) + " använder den"
+              body = f"{mark}\n{mode}### Shredder: {reason_title}\n\n{details}\n\n"
+              body += (f"PR:en stängs och {fate}. Arbetet görs om från `main`." if ENABLED
+                       else f"Med aktiv shredder hade PR:en stängts och {fate}.")
+              # Rapporten först och raderingen sist: ett avbrott kan då aldrig förlora kod utan anteckning.
+              if not any(mark in c for c in bot_comments(n)):
+                  comment(n, body)
+              if not ENABLED:
+                  return
+              sh("gh", "label", "create", "shredded", "--repo", REPO, "--color", "B60205",
+                 "--description", "Raderad av shredder", "--force", check=False)
+              sh("gh", "pr", "edit", str(n), "--repo", REPO, "--add-label", "shredded")
+              sh("gh", "pr", "close", str(n), "--repo", REPO)
+              last = pr_info(n)
+              if last["headRefOid"] != head or exempt(last) or branch_users(last):
+                  print("Grenen lämnas kvar"); return
+              sh("gh", "auth", "setup-git")
+              delete_branch(last["headRefName"], head)
+
+          def main():
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+                  event = json.load(f)
+              prs = event["workflow_run"].get("pull_requests") or []
+              if not prs:
+                  print("Ingen PR kopplad (fork eller push); hoppar över"); return
+              pr = pr_info(prs[0]["number"])
+              if pr["state"] != "OPEN" or pr["isDraft"] or pr["isCrossRepository"] or exempt(pr):
+                  print("PR stängd, utkast, från en fork eller undantagen; hoppar över"); return
+              sh("git", "fetch", "-q", "origin", f"pull/{pr['number']}/head", check=False)
+              pct = similarity_check(pr)
+              if pct is not None:
+                  shred(pr, f"{pct}% av koden är gammal", f"{pct}% av de tillagda raderna finns redan i tidigare raderade PR:er (gräns {THRESHOLD}%).")
+                  return
+              failed = strike_check(pr)
+              if failed:
+                  lines = []
+                  for sha, rs in failed.items():
+                      lines.append(f"- `{sha[:9]}`: " + ", ".join(f"[{r['workflowName']}]({r['url']})" for r in rs))
+                  shred(pr, f"{len(failed)} misslyckade körningar", "Misslyckade körningar per commit:\n" + "\n".join(lines))
+
+          if __name__ == "__main__":
+              main()
+          SHREDDER_PY
