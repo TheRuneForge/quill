@@ -1,24 +1,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-
-// Node does not resolve the Worker's extensionless imports or socket binding.
-const stub = (name: string) => ({ url: new URL(name, import.meta.url).href, shortCircuit: true });
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "cloudflare:sockets") return stub("./stub-cloudflare-sockets.mjs");
-    if (specifier === "./rate-limiter") return stub("./stub-rate-limiter.mjs");
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier))
-        return nextResolve(`${specifier}.ts`, context);
-      throw error;
-    }
-  },
-});
+import "./register-worker-stubs.ts";
 
 const { signInAccessAdmin, accessConfigured, resetAccessCertCacheForTests } = await import("../src/access-admin.ts");
 const { default: entry } = await import("../src/access-index.ts");
@@ -205,7 +189,7 @@ test("an account registered earlier for the address is removed with its data, no
     .run(ADMIN, squatter.hash, squatter.salt);
   // What the squatter attached: a linked sign-in and an API key.
   sqlite.prepare("INSERT INTO oauth_identities (provider, provider_user_id, account_id, provider_email, created_at) VALUES ('google', 'g1', 'squat', ?, 1)").run(ADMIN);
-  const oldToken = "squatters-session";
+  const oldToken = crypto.randomUUID();
   await writeSession(env, oldToken, sqlite.prepare("SELECT * FROM accounts WHERE id = 'squat'").get() as Record<string, unknown>);
   assert.ok(await getSessionContext(env, oldToken));
 
@@ -301,18 +285,38 @@ test("two first visits at once leave a single administrator", async () => {
 test("the Worker entry answers the admin page with a session cookie and a redirect", async () => {
   resetAccessCertCacheForTests();
   const { env } = setup();
-  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  const context = { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext;
   const response = await entry.fetch(await visit(), env, context);
   assert.equal(response.status, 302);
-  assert.equal(response.headers.get("Location"), "https://__PUBLIC_HOST__/admin");
+  assert.equal(response.headers.get("Location"), "/admin");
   assert.match(response.headers.get("Set-Cookie") ?? "", /^session=[^;]+; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=86400$/);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
+});
+
+test("an administrator with 2FA is asked for the code instead of being signed in", async () => {
+  resetAccessCertCacheForTests();
+  const { sqlite, env } = setup();
+  sqlite
+    .prepare(
+      `INSERT INTO accounts (id, email, password_hash, password_salt, email_verified, is_admin, totp_enabled, created_at)
+       VALUES ('boss', ?, 'h', 's', 1, 1, 1, 1)`,
+    )
+    .run(ADMIN);
+  const context = { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext;
+  const response = await entry.fetch(await visit(), env, context);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("Location"), "/");
+  const cookie = response.headers.get("Set-Cookie") ?? "";
+  assert.match(cookie, /^oauth_totp=[^;]+; HttpOnly; Secure; SameSite=Lax; Path=\/api\/oauth-totp/);
+  // Ingen ny session, och en eventuell gammal rensas.
+  assert.doesNotMatch(cookie, /session=[^;]/);
+  assert.match(cookie, /session=; [^,]*Max-Age=0/);
 });
 
 test("the admin API and other methods never mint a session", async () => {
   resetAccessCertCacheForTests();
   const { sqlite, env } = setup();
-  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  const context = { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext;
   for (const [method, path] of [["POST", "/admin"], ["GET", "/admin/api/stats"], ["GET", "/"]]) {
     const request = new Request(`https://letters.example.com${path}`, {
       method,
@@ -331,6 +335,7 @@ test("accessConfigured accepts the ACCESS_* names written by tools/setup.mjs", (
 });
 
 test("password change revokes only the owner's keys and preserves only the current session until its original expiry", async (t) => {
+  const newPassword = crypto.randomUUID();
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
   const { sqlite, env } = setup();
   t.after(() => sqlite.close());
@@ -342,7 +347,7 @@ test("password change revokes only the owner's keys and preserves only the curre
     VALUES ('owner-key', 'owner', 'h1', 'Owner key', 1),
            ('other-key', 'other', 'h2', 'Other key', 1);
   `);
-  const readOwner = () => sqlite.prepare("SELECT * FROM accounts WHERE id = 'owner'").get()!;
+  const readOwner = () => sqlite.prepare("SELECT * FROM accounts WHERE id = 'owner'").get() as Record<string, unknown>;
   const authenticatedAt = Date.now() - 1000;
   const put = t.mock.method(env.SESSIONS, "put");
   await writeSession(env, "current", readOwner(), authenticatedAt, 7);
@@ -364,20 +369,20 @@ test("password change revokes only the owner's keys and preserves only the curre
   });
   const staleRead = t.mock.method(env.DB, "prepare", (sql: string) => {
     if (passwordWritten && sql === "SELECT * FROM accounts WHERE id = ?") {
-      return { bind: () => ({ first: async () => staleOwner }) };
+      return { bind: () => ({ first: () => Promise.resolve(staleOwner) }) };
     }
     return prepare(sql);
   });
   const response = await app.fetch(new Request("https://example.com/api/set-password", {
     method: "POST",
     headers: { Cookie: "session=current", Origin: "https://example.com", "Content-Type": "application/json" },
-    body: JSON.stringify({ newPassword: "new-password-123" }),
-  }), env, { waitUntil() {} } as unknown as ExecutionContext);
+    body: JSON.stringify({ newPassword }),
+  }), env, { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext);
   staleRead.mock.restore();
   assert.equal(response.status, 200, await response.text());
   const owner = readOwner();
   assert.equal(owner.password_set_by_user, 1);
-  assert.ok(await verifyPassword("new-password-123", String(owner.password_hash), String(owner.password_salt)));
+  assert.ok(await verifyPassword(newPassword, String(owner.password_hash), String(owner.password_salt)));
   assert.deepEqual(sqlite.prepare("SELECT id FROM api_keys ORDER BY id").all().map((key) => key.id), ["other-key"]);
   assert.equal(await getSessionContext(env, "other"), null);
   assert.equal((await getSessionContext(env, "current"))?.authenticatedAt, authenticatedAt);

@@ -7,6 +7,28 @@ clearRecipientSelection = function () {
   state.privateSelectedListIds.clear();
   state.oneTimeRecipients.clear();
 };
+// Efter Google eller Microsoft krävs fortfarande 2FA-koden.
+function askOAuthTotp() {
+  showModal(
+    "Ange 2FA-kod",
+    '<form id="oauth-totp-form" class="stack"><p class="muted">Ange koden från din autentiseringsapp för att slutföra inloggningen.</p><div class="field"><label for="oauth-totp">2FA-kod</label><input class="input" id="oauth-totp" name="totpCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></div><div id="oauth-totp-error"></div><button class="button button--primary" type="submit">Logga in</button></form>',
+  );
+  $("#oauth-totp-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/oauth-totp", {
+        method: "POST",
+        body: JSON.stringify({ totpCode: new FormData(e.currentTarget).get("totpCode") }),
+      });
+      location.replace("/");
+    } catch (err) {
+      const host = $("#oauth-totp-error");
+      // Rutan kan ha stängts medan koden kontrollerades.
+      if (host) host.innerHTML = `<div class="notice notice--error">${esc(err.message)}</div>`;
+      else notice(err.message, "error");
+    }
+  };
+}
 async function adminData(key, path, ttl = 15000, force = false) {
   const now = Date.now(),
     hit = adminCache.get(key);
@@ -67,25 +89,35 @@ async function adminAccounts(force = false) {
     d.className = "admin-row";
     d.dataset.search = `${a.email} ${a.id}`.toLowerCase();
     d.innerHTML = `<div class="row row--between"><div><div class="card__title">${esc(a.email)}</div><div class="card__meta">${esc(a.id)} · ${a.is_admin ? "Admin · " : ""}${a.disabled ? "Inaktiverat" : "Aktivt"}</div></div><div class="row"><button class="button button--secondary reset">Återställ lösenord</button><button class="button button--secondary toggle">${a.disabled ? "Aktivera" : "Inaktivera"}</button>${a.email !== state.me.email ? '<button class="button button--danger remove">Radera</button>' : ""}</div></div>`;
-    $(".reset", d).onclick = async () => {
-      await api(`/api/admin/accounts/${a.id}/reset-password`, { method: "POST" });
-      notice("Återställningslänk skickad.", "success");
+    const attempt = async (action) => {
+      try {
+        await action();
+      } catch (err) {
+        notice(err.message, "error");
+      }
     };
-    $(".toggle", d).onclick = async () => {
-      await api(`/api/admin/accounts/${a.id}/toggle-disabled`, {
-        method: "POST",
-        body: JSON.stringify({ disabled: !a.disabled }),
+    $(".reset", d).onclick = () =>
+      attempt(async () => {
+        await api(`/api/admin/accounts/${a.id}/reset-password`, { method: "POST" });
+        notice("Återställningslänk skickad.", "success");
       });
-      adminCache.delete("accounts");
-      adminAccounts(true);
-    };
-    if ($(".remove", d))
-      $(".remove", d).onclick = async () => {
-        if (!confirm(`Radera ${a.email}?`)) return;
-        await api(`/api/admin/accounts/${a.id}`, { method: "DELETE" });
+    $(".toggle", d).onclick = () =>
+      attempt(async () => {
+        await api(`/api/admin/accounts/${a.id}/toggle-disabled`, {
+          method: "POST",
+          body: JSON.stringify({ disabled: !a.disabled }),
+        });
         adminCache.delete("accounts");
-        adminAccounts(true);
-      };
+        await adminAccounts(true);
+      });
+    if ($(".remove", d))
+      $(".remove", d).onclick = () =>
+        attempt(async () => {
+          if (!confirm(`Radera ${a.email}?`)) return;
+          await api(`/api/admin/accounts/${a.id}`, { method: "DELETE" });
+          adminCache.delete("accounts");
+          await adminAccounts(true);
+        });
     host.append(d);
   }
   if (!rows.length) host.innerHTML = '<div class="empty">Inga konton.</div>';
@@ -206,6 +238,13 @@ async function boot() {
       sessionStorage.setItem("pending:route", protectedRoute);
     }
     renderPublicHome($("#root"));
+    // Efter Google eller Microsoft kan inloggningen vänta på 2FA-koden. Startsidan
+    // visas först, så att den inte väntar på svaret.
+    const oauthTotp = await api("/api/oauth-totp").catch(() => null);
+    if (oauthTotp?.pending) {
+      renderAuth();
+      askOAuthTotp();
+    }
     return;
   }
   const resumeSend = sessionStorage.getItem("pending:startSend") === "1",

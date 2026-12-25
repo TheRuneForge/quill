@@ -14,13 +14,15 @@ import { htmlToText } from "../../shared/html";
 import { validateMailboxAddress } from "../../shared/input-safety";
 import { generateTotpSecret, totpAuthUri, verifyTotpCode } from "../../shared/totp";
 import {
+  assertNotLastAdmin,
+  KEEPS_AN_ADMIN,
   createAccount,
   getAccountByEmail,
   getAccountById,
   verifyAccountEmail,
   deleteAccount,
   purgeAccountData,
-  type Env,
+  type Env, publicOrigin
 } from "./db";
 import { clearAttempts, enforceAttemptLimit } from "./rate-limit";
 
@@ -57,6 +59,12 @@ async function verifyAccountTotp(
   if (await env.SESSIONS.get(key)) return false;
   await env.SESSIONS.put(key, "1", { expirationTtl: TOTP_USED_TTL_SECONDS });
   return true;
+}
+
+// Ett tal har ingen längd och skulle annars slinka förbi kravet.
+function assertPassword(password: unknown): void {
+  if (typeof password !== "string" || password.length < 10)
+    throw new Error("Lösenordet måste vara minst 10 tecken");
 }
 
 function normalizeAccountEmail(value: string): string {
@@ -198,7 +206,7 @@ export async function signup(
   password: string,
 ): Promise<{ accountId: string; verified?: true }> {
   email = normalizeAccountEmail(email);
-  if (password.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
+  assertPassword(password);
   let existing = await getAccountByEmail(env.DB, email);
   if (
     existing &&
@@ -233,13 +241,14 @@ export async function signup(
         await sendSystemMail(
           env,
           email,
-          "Någon försökte skapa ett konto — __PUBLIC_HOST__",
+          "Någon försökte skapa ett konto — Politiker Kontakt",
           "<p>Någon försökte skapa ett konto med din e-postadress, men det finns redan ett. Om det var du kan du välja Glömt lösenord på inloggningssidan. Annars kan du bortse från det här mejlet.</p>",
         );
       } catch {
         // Same outward behavior whether or not the notice could be sent.
       }
-      return { accountId: crypto.randomUUID() };
+      // Samma form som ett riktigt id, annars avslöjar svaret att adressen finns.
+      return { accountId: randomId() };
     }
     throw new Error("E-postadressen är redan registrerad");
   }
@@ -263,7 +272,7 @@ export async function signup(
   await sendSystemMail(
     env,
     email,
-    "Bekräfta din e-postadress — __PUBLIC_HOST__",
+    "Bekräfta din e-postadress — Politiker Kontakt",
     verificationEmailHtml(code),
   );
 
@@ -341,6 +350,51 @@ export async function login(
   return { sessionToken };
 }
 
+const OAUTH_TOTP_PREFIX = "oauth-totp:";
+export const OAUTH_TOTP_TTL_SECONDS = 5 * 60;
+
+// Ett externt inloggningssätt ersätter lösenordet, inte den andra faktorn.
+// Returnerar en tillfällig nyckel när kontot kräver en TOTP-kod, annars null.
+export async function startOAuthTotp(env: Env, accountId: string, sessionSeconds?: number): Promise<string | null> {
+  const account = await getAccountById(env.DB, accountId);
+  if (!account?.totp_enabled) return null;
+  const pending = randomId() + randomId();
+  const value = sessionSeconds ? `${accountId}|${sessionSeconds}` : accountId;
+  await env.SESSIONS.put(`${OAUTH_TOTP_PREFIX}${pending}`, value, {
+    expirationTtl: OAUTH_TOTP_TTL_SECONDS,
+  });
+  return pending;
+}
+
+export async function hasPendingOAuthTotp(env: Env, pending: string | null): Promise<boolean> {
+  return Boolean(pending && (await env.SESSIONS.get(`${OAUTH_TOTP_PREFIX}${pending}`)));
+}
+
+export async function completeOAuthTotp(
+  env: Env,
+  pending: string | null,
+  totpCode: string,
+): Promise<{ sessionToken: string; sessionSeconds?: number }> {
+  const value = pending ? await env.SESSIONS.get(`${OAUTH_TOTP_PREFIX}${pending}`) : null;
+  const [accountId, sessionSeconds] = (value ?? "").split("|");
+  if (!accountId) throw new Error("Inloggningen har gått ut — börja om");
+  await enforceAttemptLimit(env, "oauth-totp", accountId, {
+    max: LOGIN_MAX_ATTEMPTS,
+    windowSeconds: LOGIN_WINDOW_SECONDS,
+  });
+  const account = await getAccountById(env.DB, accountId);
+  if (!account || account.disabled) throw new Error("Konto saknas eller är inaktiverat");
+  if (!(await verifyAccountTotp(env, account, totpCode))) throw new Error("Fel TOTP-kod");
+  // KV kan inte förbrukas atomärt: två samtidiga anrop får inte båda en session.
+  await enforceAttemptLimit(env, "oauth-totp-used", pending as string, { max: 1, windowSeconds: OAUTH_TOTP_TTL_SECONDS });
+  await env.SESSIONS.delete(`${OAUTH_TOTP_PREFIX}${pending}`);
+  await clearAttempts(env, "oauth-totp", accountId);
+  const sessionToken = randomId() + randomId();
+  if (sessionSeconds) await writeSession(env, sessionToken, account, Date.now(), Number(sessionSeconds));
+  else await writeSession(env, sessionToken, account);
+  return { sessionToken, sessionSeconds: sessionSeconds ? Number(sessionSeconds) : undefined };
+}
+
 export async function getAccountFromSession(env: Env, sessionToken: string | null) {
   return (await getSessionContext(env, sessionToken))?.account ?? null;
 }
@@ -413,11 +467,11 @@ export async function requestPasswordReset(
     .bind(await sha256Hex(token), Date.now() + RESET_TTL_MS, account.id)
     .run();
 
-  const resetUrl = `https://__PUBLIC_HOST__/?reset=${token}`;
+  const resetUrl = `${publicOrigin(env)}/?reset=${token}`;
   const send = sendSystemMail(
     env,
     email,
-    "Återställ ditt lösenord — __PUBLIC_HOST__",
+    "Återställ ditt lösenord — Politiker Kontakt",
     `<p>Klicka för att återställa ditt lösenord: <a href="${resetUrl}">${resetUrl}</a></p><p>Länken gäller i 30 minuter. Om du inte begärt detta kan du ignorera mejlet.</p>`,
   );
   // The mail goes out in the background so the response time is the same for
@@ -427,7 +481,7 @@ export async function requestPasswordReset(
 }
 
 export async function resetPassword(env: Env, token: string, newPassword: string): Promise<void> {
-  if (newPassword.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
+  assertPassword(newPassword);
 
   const account = await env.DB.prepare(
     "SELECT id, email, reset_expires_at, email_verified FROM accounts WHERE reset_token = ?",
@@ -474,6 +528,9 @@ export async function startTotpSetup(
 ): Promise<{ secret: string; authUri: string }> {
   const account = await getAccountById(env.DB, accountId);
   if (!account) throw new Error("Konto saknas");
+  // En ny hemlighet får inte ersätta en aktiv utan att den gamla först stängs av,
+  // vilket kräver den nuvarande koden.
+  if (account.totp_enabled) throw new Error("Stäng av 2FA innan du aktiverar den på nytt");
   const secret = generateTotpSecret();
 
   // Byt inte ut en aktiv TOTP-hemlighet förrän den nya koden verifierats.
@@ -489,6 +546,8 @@ export async function confirmTotpSetup(env: Env, accountId: string, code: string
     max: CODE_MAX_ATTEMPTS,
     windowSeconds: CODE_WINDOW_SECONDS,
   });
+  if ((await getAccountById(env.DB, accountId))?.totp_enabled)
+    throw new Error("Stäng av 2FA innan du aktiverar den på nytt");
   const sealed = await env.SESSIONS.get(`totp-pending:${accountId}`);
   if (!sealed) throw new Error("Ingen TOTP-uppsättning pågår eller så har den gått ut");
   const secret = await openTotpSecret(env, sealed);
@@ -504,11 +563,11 @@ export async function confirmTotpSetup(env: Env, accountId: string, code: string
 }
 
 export async function setPassword(env: Env, accountId: string, newPassword: string): Promise<Record<string, unknown>> {
-  if (newPassword.length < 10) throw new Error("Lösenordet måste vara minst 10 tecken");
+  assertPassword(newPassword);
   const { hash, salt } = await hashPassword(newPassword);
   const [accountResult] = await env.DB.batch([
     env.DB.prepare(
-      "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1 WHERE id = ? RETURNING *",
+      "UPDATE accounts SET password_hash = ?, password_salt = ?, password_set_by_user = 1, reset_token = NULL, reset_expires_at = NULL WHERE id = ? RETURNING *",
     ).bind(hash, salt, accountId),
     env.DB.prepare("DELETE FROM api_keys WHERE account_id = ?").bind(accountId),
   ]);
@@ -536,11 +595,11 @@ export async function adminResetPassword(env: Env, targetAccountId: string): Pro
     .bind(await sha256Hex(token), Date.now() + RESET_TTL_MS, targetAccountId)
     .run();
 
-  const resetUrl = `https://__PUBLIC_HOST__/?reset=${token}`;
+  const resetUrl = `${publicOrigin(env)}/?reset=${token}`;
   await sendSystemMail(
     env,
     account.email as string,
-    "Återställ ditt lösenord — __PUBLIC_HOST__",
+    "Återställ ditt lösenord — Politiker Kontakt",
     `<p>En administratör har begärt en lösenordsåterställning åt dig. Klicka för att sätta ett nytt lösenord: <a href="${resetUrl}">${resetUrl}</a></p><p>Länken gäller i 30 minuter. Kontakta oss om du inte förväntade dig detta.</p>`,
   );
 }
@@ -550,9 +609,11 @@ export async function setAccountDisabled(
   targetAccountId: string,
   disabled: boolean,
 ): Promise<void> {
+  if (disabled) await assertNotLastAdmin(env, targetAccountId, "inaktivera");
   const statements = [
     env.DB.prepare(
-      "UPDATE accounts SET disabled = ?, security_version = security_version + 1 WHERE id = ? AND deletion_requested_at IS NULL",
+      `UPDATE accounts SET disabled = ?1, security_version = security_version + 1
+        WHERE id = ?2 AND deletion_requested_at IS NULL AND (?1 = 0 OR ${KEEPS_AN_ADMIN})`,
     ).bind(disabled ? 1 : 0, targetAccountId),
   ];
   // A disabled account must stop sending: abort its running jobs so neither
@@ -560,10 +621,21 @@ export async function setAccountDisabled(
   if (disabled)
     statements.push(
       env.DB.prepare(
-        "UPDATE send_jobs SET status = 'aborted', finished_at = ? WHERE account_id = ? AND status IN ('pending', 'sending')",
+        `UPDATE send_jobs SET status = 'aborted', finished_at = ?1 WHERE account_id = ?2 AND status IN ('pending', 'sending')
+           AND EXISTS (SELECT 1 FROM accounts WHERE id = ?2 AND disabled = 1)`,
       ).bind(Date.now(), targetAccountId),
     );
-  await env.DB.batch(statements);
+  const written = await env.DB.batch(statements);
+  if (disabled && written?.[0]?.meta?.changes === 0) {
+    const active = await env.DB.prepare("SELECT 1 FROM accounts WHERE id = ? AND deletion_requested_at IS NULL")
+      .bind(targetAccountId)
+      .first();
+    throw new Error(
+      active
+        ? "Kan inte inaktivera det sista admin-kontot — utse en annan administratör först"
+        : "Kontot finns inte längre",
+    );
+  }
 }
 
 // Självbetjäning: kontoinnehavaren raderar sitt EGET konto permanent. Kräver
@@ -609,7 +681,7 @@ export async function sendSystemMail(
         to,
         // Resend kräver att avsändaren ligger på en verifierad domän; Return-Path och
         // dess DNS-poster hanteras separat i Resend.
-        from: `Quill <${env.SYSTEM_FROM_ADDRESS}>`,
+        from: `Politiker Kontakt <${env.SYSTEM_FROM_ADDRESS}>`,
         subject,
         html,
         text: htmlToText(html),

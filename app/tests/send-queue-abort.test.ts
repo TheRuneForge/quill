@@ -29,11 +29,10 @@ function fixture(t: TestContext, status = "sending", reassign = false) {
     CREATE TABLE send_jobs (
       id TEXT, letter_id TEXT, mail_credential_id TEXT, intro_text TEXT, status TEXT, finished_at INTEGER,
       daily_limit INTEGER, next_daily_limit INTEGER, limit_switch_at INTEGER, account_id TEXT,
-      sent_count INTEGER, bounce_count INTEGER, total_recipients INTEGER
+      sent_count INTEGER, bounce_count INTEGER, total_recipients INTEGER, deleted_at INTEGER
     );
     CREATE TABLE send_job_recipients (
-      send_job_id TEXT, status TEXT, error TEXT, recipient_email TEXT, queued_at INTEGER, subject TEXT
-    );
+      send_job_id TEXT, status TEXT, error TEXT, recipient_email TEXT, queued_at INTEGER, subject TEXT, attempted_at INTEGER DEFAULT NULL);
     CREATE TABLE mail_credentials (id TEXT, provider TEXT, revoked_at INTEGER,
       smtp_host TEXT, smtp_port INTEGER, smtp_user TEXT, encrypted_password TEXT, from_address TEXT,
       oauth_access_token TEXT, oauth_refresh_token TEXT, oauth_token_expires_at INTEGER,
@@ -47,9 +46,9 @@ function fixture(t: TestContext, status = "sending", reassign = false) {
     );
     CREATE TABLE send_log (send_job_id TEXT, account_id TEXT, sent_at INTEGER, status TEXT);
     INSERT INTO send_job_recipients VALUES
-      ('job', 'queued', NULL, 'person@example.com', 123, NULL),
-      ('job', 'sent', NULL, 'sent@example.com', 123, NULL),
-      ('other', 'queued', NULL, 'other@example.com', 123, NULL);
+      ('job', 'queued', NULL, 'person@example.com', 123, NULL, NULL),
+      ('job', 'sent', NULL, 'sent@example.com', 123, NULL, NULL),
+      ('other', 'queued', NULL, 'other@example.com', 123, NULL, NULL);
     INSERT INTO letters VALUES ('letter', '');
     INSERT INTO accounts VALUES ('account', 10, 0);
   `);

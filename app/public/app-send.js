@@ -747,13 +747,14 @@ async function renderJobs(root) {
     host.append(d);
   }
 }
-async function jobAction(j, action) {
-  if (!confirm(action === "delete" ? "Ta bort utskicket?" : "Avbryt utskicket?")) return;
+async function jobAction(j, action, mailCredentialId) {
+  const question = { delete: "Ta bort utskicket?", retry: "Skicka igen till dem som inte har fått brevet?" };
+  if (!confirm(question[action] || "Avbryt utskicket?")) return;
   const jobId = encodeURIComponent(String(j.id));
   try {
     await api(`/api/send-jobs/${jobId}/rate`, {
       method: "PATCH",
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, mailCredentialId }),
     });
     await renderJobs($("#root"));
   } catch (err) {

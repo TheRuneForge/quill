@@ -213,6 +213,90 @@
     };
   };
 
+  async function readAttachments() {
+    const attachments = [];
+    for (const file of state.files)
+      attachments.push({
+        filename: file.name,
+        contentType: file.type || "application/octet-stream",
+        mode: "attach",
+        base64Data: await file64(file),
+      });
+    return attachments;
+  }
+
+  // Har ingen nåtts kan brevet skickas på nytt. Annars behålls nyckeln, så att
+  // de som redan fått brevet inte får det en gång till.
+  function reportStoppedSend(data) {
+    if (data.deleted) {
+      // Andra tryckningen är ett uttryckligt ja: nyckeln glöms och brevet går till alla igen.
+      forgetSendKey(data.digest);
+      notice(
+        `Brevet har redan nått ${num(data.reachedCount)} mottagare i ett utskick som du har tagit bort, så inget skickades. Tryck igen om det ska skickas till alla en gång till.`,
+        "error",
+      );
+      return;
+    }
+    if (!data.reachedCount) {
+      forgetSendKey(data.digest);
+      notice(
+        "Det tidigare utskicket av brevet stoppades innan något skickades. Tryck igen för att skicka.",
+        "error",
+      );
+      return;
+    }
+    let next =
+      "Det finns ingen att försöka igen just nu: de som återstår kan redan ha fått brevet.";
+    if (data.retryable)
+      next = "Öppna Utskick och välj Försök igen, så får bara de som inte har nåtts brevet.";
+    else if (data.contentRedacted)
+      next =
+        "Brevets innehåll har raderats, så utskicket kan inte startas om. Ett nytt brev kan nå samma mottagare en gång till, eftersom det inte visas vilka som redan har fått det.";
+    notice(
+      `Det tidigare utskicket av brevet stoppades efter ${num(data.reachedCount)} mottagare, så inget skickades. ${next}`,
+      "error",
+    );
+  }
+
+  // Nycklar för försök som inte har bekräftats, en per brev och urval. Ett försök
+  // med ett annat utkast får inte skriva över dem.
+  const readSendKeys = () => JSON.parse(sessionStorage.getItem("draft:sendKeys") || "{}");
+  const writeSendKeys = (keys) => sessionStorage.setItem("draft:sendKeys", JSON.stringify(keys));
+
+  function forgetSendKey(digest) {
+    const keys = readSendKeys();
+    delete keys[digest];
+    writeSendKeys(keys);
+  }
+
+  // Samma brev till samma mottagare får samma nyckel tills utskicket har lyckats,
+  // även efter ”Tillbaka” eller omladdning. Konto och takt ingår inte, och
+  // ordningen spelar ingen roll: annars kunde ett nytt försök mejla alla igen.
+  async function draftSendKey(payload) {
+    const sorted = (list) => (list || []).map((item) => JSON.stringify(item)).sort();
+    const identity = [
+      payload.letterHtml,
+      payload.introText,
+      payload.subject,
+      sorted(payload.areaNames),
+      sorted(payload.excludeParties),
+      sorted(payload.excludeEmails),
+      sorted(payload.includeRoles),
+      sorted(payload.includeEmails),
+      sorted(payload.attachments),
+    ];
+    const bytes = new TextEncoder().encode(JSON.stringify(identity));
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    const keys = readSendKeys();
+    if (!keys[digest]) {
+      keys[digest] = crypto.randomUUID();
+      writeSendKeys(keys);
+    }
+    return { digest, key: keys[digest] };
+  }
+
   renderReview = async function () {
     const el = $("#send-step"),
       t = tools(),
@@ -238,29 +322,35 @@
       renderSend($("#root"));
     };
     $("#send-now").onclick = async () => {
+      const sendButton = $("#send-now");
+      if (sendButton.disabled) return;
       const credential = $("#credential").value;
-      if (!credential) return notice("Välj mailkonto.", "error");
+      if (!credential) {
+        notice("Välj mailkonto.", "error");
+        return;
+      }
       let letterHtml;
       try {
         letterHtml = t.sanitizeHtml(bodyHtml);
         const text = t.htmlToText(letterHtml, { validate: false });
         if (!text.trim()) throw new Error("Skriv ett brev först.");
       } catch (error) {
-        return notice(error instanceof Error ? error.message : "Kontrollera brevtexten.", "error");
+        notice(error instanceof Error ? error.message : "Kontrollera brevtexten.", "error");
+        return;
       }
-      const attachments = [];
-      for (const file of state.files)
-        attachments.push({
-          filename: file.name,
-          contentType: file.type || "application/octet-stream",
-          mode: "attach",
-          base64Data: await file64(file),
-        });
+      // Spärr mot dubbelklick; idempotensnyckeln täcker nya försök.
+      sendButton.disabled = true;
+      let attachments = [];
+      try {
+        attachments = await readAttachments();
+      } catch (error) {
+        sendButton.disabled = false;
+        notice(error instanceof Error ? error.message : "Bilagan kunde inte läsas.", "error");
+        return;
+      }
       const val = (id) => ($(id).value.trim() ? Number($(id).value) : null);
       try {
-        const data = await api("/api/send", {
-          method: "POST",
-          body: JSON.stringify({
+        const payload = {
             letterHtml,
             introText: introText || undefined,
             subject: subject || undefined,
@@ -270,17 +360,34 @@
             dailyLimit: val("#limit-now"),
             switchAfterDays: val("#switch-days"),
             nextDailyLimit: val("#limit-after"),
-          }),
+        };
+        const { digest, key } = await draftSendKey(payload);
+        const data = await api("/api/send", {
+          method: "POST",
+          body: JSON.stringify({ ...payload, idempotencyKey: key }),
         });
+        if (data.alreadyCreated && (data.deleted || ["aborted", "cancelled"].includes(data.status))) {
+          sendButton.disabled = false;
+          reportStoppedSend({ ...data, digest });
+          return;
+        }
+        forgetSendKey(digest);
         sessionStorage.removeItem("draft:subject");
         sessionStorage.removeItem("draft:body");
         intros.clearSelection();
         state.files = [];
         state.jobs = null;
-        notice(`Utskicket startades för ${num(data.totalRecipients)} mottagare.`, "success");
+        state.oneTimeRecipients?.clear();
+        notice(
+          data.alreadyCreated
+            ? "Utskicket var redan startat, så inget skickades en gång till."
+            : `Utskicket startades för ${num(data.totalRecipients)} mottagare.`,
+          "success",
+        );
         state.step = 1;
         go("jobs");
       } catch (error) {
+        sendButton.disabled = false;
         notice(error instanceof Error ? error.message : "Utskicket kunde inte startas.", "error");
       }
     };
@@ -322,6 +429,47 @@
     };
   }
 
+  function jobButtons(job) {
+    if (["pending", "queued", "sending"].includes(job.status))
+      return [
+        button("Redigera brev", "secondary", () => openLetterEditor(job)),
+        button("Ändra takt", "secondary", () => openRate(job)),
+        button("Avbryt", "danger", () => jobAction(job, "cancel")),
+      ];
+    const unsent = ["aborted", "cancelled"].includes(job.status) || Number(job.bounce_count) > 0;
+    const retry = unsent && !job.content_redacted && job.resendable_count !== 0 ? [button("Försök igen", "secondary", () => retryJob(job))] : [];
+    return [...retry, button("Ta bort", "secondary", () => jobAction(job, "delete"))];
+  }
+
+  // Det gamla mailkontot kan vara borta eller trasigt, så flera konton ger ett val.
+  function retryJob(job) {
+    const accounts = state.credentials || [];
+    if (accounts.length < 2) return jobAction(job, "retry", accounts[0]?.id);
+    showModal(
+      "Försök igen",
+      `<form id="retry-form" class="stack"><div class="field"><label>Skicka från</label><select class="input" name="credential">${accounts.map((c) => `<option value="${esc(c.id)}"${c.id === job.mail_credential_id ? " selected" : ""}>${esc(c.from_address)} · ${esc(c.provider)}</option>`).join("")}</select></div><button class="button button--primary" type="submit">Försök igen</button></form>`,
+    );
+    const form = $("#retry-form");
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const credential = form.elements.credential.value;
+      closeModal();
+      await jobAction(job, "retry", credential);
+    };
+  }
+
+  function jobCard(job) {
+    const sent = Number(job.sent_count || 0),
+      failed = Number(job.bounce_count || job.failed_count || 0),
+      total = Number(job.total_recipients || 0),
+      pct = total ? Math.min(1, (sent + failed) / total) : 0,
+      card = document.createElement("article");
+    card.className = "card";
+    card.innerHTML = `<div class="row row--between"><span class="badge ${statusClass(job.status)}">${esc(statusLabel(job.status))}</span><span class="card__meta">${fmtDate(job.created_at)}</span></div>${job.subject ? `<div class="card__title section">${esc(job.subject)}</div>` : ""}<div class="kpis section"><div class="kpi"><strong>${num(sent)}</strong><span>Skickade</span></div><div class="kpi"><strong>${num(failed)}</strong><span>Misslyckade</span></div><div class="kpi"><strong>${num(Math.max(0, total - sent - failed))}</strong><span>Kvar</span></div></div><progress class="progress section" max="1" value="${pct}">${Math.round(pct * 100)}%</progress>${job.last_error ? `<div class="notice notice--error section">${esc(job.last_error)}</div>` : ""}<div class="row actions section"></div>`;
+    $(".actions", card).append(...jobButtons(job));
+    return card;
+  }
+
   renderJobs = async function (root) {
     root.innerHTML = `<div class="page">${pageHead("Utskick", "Status, takt och åtgärder för dina utskick.")}<div id="jobs" class="list"></div></div>`;
     try {
@@ -336,23 +484,6 @@
       host.innerHTML = '<div class="card empty">Inga utskick ännu.</div>';
       return;
     }
-    for (const job of state.jobs) {
-      const sent = Number(job.sent_count || 0),
-        failed = Number(job.bounce_count || job.failed_count || 0),
-        total = Number(job.total_recipients || 0),
-        pct = total ? Math.min(1, (sent + failed) / total) : 0,
-        card = document.createElement("article");
-      card.className = "card";
-      card.innerHTML = `<div class="row row--between"><span class="badge ${statusClass(job.status)}">${esc(statusLabel(job.status))}</span><span class="card__meta">${fmtDate(job.created_at)}</span></div>${job.subject ? `<div class="card__title section">${esc(job.subject)}</div>` : ""}<div class="kpis section"><div class="kpi"><strong>${num(sent)}</strong><span>Skickade</span></div><div class="kpi"><strong>${num(failed)}</strong><span>Misslyckade</span></div><div class="kpi"><strong>${num(Math.max(0, total - sent - failed))}</strong><span>Kvar</span></div></div><progress class="progress section" max="1" value="${pct}">${Math.round(pct * 100)}%</progress>${job.last_error ? `<div class="notice notice--error section">${esc(job.last_error)}</div>` : ""}<div class="row actions section"></div>`;
-      const actions = $(".actions", card);
-      if (["pending", "queued", "sending"].includes(job.status))
-        actions.append(
-          button("Redigera brev", "secondary", () => openLetterEditor(job)),
-          button("Ändra takt", "secondary", () => openRate(job)),
-          button("Avbryt", "danger", () => jobAction(job, "cancel")),
-        );
-      else actions.append(button("Ta bort", "secondary", () => jobAction(job, "delete")));
-      host.append(card);
-    }
+    for (const job of state.jobs) host.append(jobCard(job));
   };
 })();

@@ -15,6 +15,10 @@ function keyFor(env: PrivacyEnv): string {
 function isCiphertextShaped(payload: string): boolean {
   return payload.length >= 40 && /^[A-Za-z0-9+/]+={0,2}$/.test(payload);
 }
+/** Brevet är raderat av gallringen och kan inte skickas igen. */
+export function isRedactedLetterData(stored: string): boolean {
+  return stored === REDACTED;
+}
 export function isEncryptedLetterData(value: string): boolean {
   return value.startsWith(PREFIX) && isCiphertextShaped(value.slice(PREFIX.length));
 }

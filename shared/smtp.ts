@@ -17,7 +17,7 @@ export interface SmtpConfig {
   fromAddress: string;
 }
 
-import { SmtpError, SmtpTransportError } from "./smtp-failure";
+import { SmtpError, SmtpTransportError, UncertainDeliveryError } from "./smtp-failure";
 export { SmtpError, SmtpTransportError };
 
 interface SmtpResponse {
@@ -43,7 +43,7 @@ async function openConnection(host: string, port: number): Promise<Connection> {
 
   try {
     await expect(await read(), 220, "Servern svarade inte med 220 vid anslutning");
-    await write("EHLO __PUBLIC_HOST__");
+    await write("EHLO politikerkontakt.invalid");
     await expect(await read(), 250, "Servern accepterade inte EHLO");
 
     if (!useDirectTls) {
@@ -54,7 +54,7 @@ async function openConnection(host: string, port: number): Promise<Connection> {
       socket = await socket.startTls();
       writer = socket.writable.getWriter();
       reader = socket.readable.getReader();
-      await write("EHLO __PUBLIC_HOST__");
+      await write("EHLO politikerkontakt.invalid");
       await expect(await read(), 250, "Servern accepterade inte EHLO efter STARTTLS");
     }
 
@@ -126,8 +126,15 @@ export async function sendSmtpMail(
     await expect(await conn.read(), 354, "Servern accepterade inte DATA");
     const message = buildMimeMessage(from, to, opts.subject, opts.html, opts.attachments ?? []);
     const stuffed = message.replace(/\r?\n\./g, "\r\n..");
-    await conn.write(`${stuffed}\r\n.`);
-    await expect(await conn.read(), 250, "Mejlet accepterades inte av servern");
+    // Härifrån kan servern ha tagit emot brevet även om svaret uteblir.
+    let reply: SmtpResponse;
+    try {
+      await conn.write(`${stuffed}\r\n.`);
+      reply = await conn.read();
+    } catch {
+      throw new UncertainDeliveryError();
+    }
+    await expect(reply, 250, "Mejlet accepterades inte av servern");
   } finally {
     await conn.quit();
   }

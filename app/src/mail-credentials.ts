@@ -6,8 +6,9 @@ import {
   updateStoredSmtpCredentialPasswordWithDeps,
 } from "./smtp-credential-test";
 import { exchangeMicrosoftMailCode } from "../../shared/graph-mail";
-import type { Env } from "./db";
+import { publicOrigin, type Env } from "./db";
 import { enforceAttemptLimit } from "./rate-limit";
+import { CANCEL_RECIPIENTS_SQL } from "./send";
 
 export const MICROSOFT_GRAPH_DAILY_LIMIT = 300;
 export const HARDCODED_CEILING_PCT = 0.9;
@@ -187,6 +188,7 @@ export async function addMicrosoftGraphMailCredential(
     env.OAUTH_MICROSOFT_CLIENT_ID!,
     env.OAUTH_MICROSOFT_CLIENT_SECRET!,
     code,
+    publicOrigin(env),
   );
   const email = validateMailboxAddress(tokens.email, "Microsoft-kontots e-postadress");
   const id = randomId();
@@ -322,7 +324,7 @@ export async function deleteMailCredential(
       `UPDATE send_jobs SET status = 'cancelled', finished_at = ? WHERE account_id = ? AND mail_credential_id = ? AND status IN ('pending', 'sending')`,
     ).bind(now, accountId, credentialId),
     env.DB.prepare(
-      `UPDATE send_job_recipients SET status = 'cancelled', queued_at = NULL, finished_at = ? WHERE send_job_id IN (SELECT id FROM send_jobs WHERE account_id = ? AND mail_credential_id = ?) AND status IN ('pending', 'queued')`,
+      `${CANCEL_RECIPIENTS_SQL} AND send_job_id IN (SELECT id FROM send_jobs WHERE account_id = ?2 AND mail_credential_id = ?3)`,
     ).bind(now, accountId, credentialId),
     env.DB.prepare(
       `UPDATE mail_credentials SET encrypted_password = '', oauth_access_token = NULL, oauth_refresh_token = NULL, oauth_token_expires_at = NULL, revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL`,

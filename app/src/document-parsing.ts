@@ -24,7 +24,7 @@ const SAFE_SIMPLE_TAGS = new Set([
 function safeHref(value: string): string | null {
   const href = value.trim();
   try {
-    const url = new URL(href, "https://__PUBLIC_HOST__/");
+    const url = new URL(href, "https://relative.invalid/");
     if (url.protocol === "https:" || url.protocol === "http:" || url.protocol === "mailto:")
       return href;
   } catch {}

@@ -1,3 +1,4 @@
+import { UncertainDeliveryError } from "./smtp-failure";
 // Mailsändning via Microsoft Graph (OAuth) som alternativ till SMTP —
 // gratis att registrera (Azure App Registration + publisher-verifiering
 // kostar inget, till skillnad från Gmails CASA-granskning som kräver
@@ -5,7 +6,7 @@
 // "Logga in med Microsoft" (OAUTH_MICROSOFT_CLIENT_ID/SECRET), men begär
 // extra scopes (Mail.Send + offline_access) i just detta flöde.
 
-const REDIRECT_URI = "https://__PUBLIC_HOST__/api/oauth-mail/microsoft/callback";
+const callbackUrl = (origin: string) => `${origin}/api/oauth-mail/microsoft/callback`;
 // User.Read krävs för GET /me nedan (hämtar avsändaradressen). openid/email/
 // profile ger bara id_token-claims, inte Graph-åtkomst — utan User.Read ger
 // /me 403 och kopplingen kraschar med "Kunde inte hämta din e-postadress".
@@ -19,10 +20,10 @@ export interface GraphTokens {
   email: string;
 }
 
-export function getMicrosoftMailAuthorizeUrl(clientId: string, state: string): string {
+export function getMicrosoftMailAuthorizeUrl(clientId: string, state: string, appOrigin: string): string {
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: REDIRECT_URI,
+    redirect_uri: callbackUrl(appOrigin),
     response_type: "code",
     scope: MAIL_SEND_SCOPE,
     response_mode: "query",
@@ -35,6 +36,7 @@ export async function exchangeMicrosoftMailCode(
   clientId: string,
   clientSecret: string,
   code: string,
+  appOrigin: string,
 ): Promise<GraphTokens> {
   const tokenResp = await fetch("https://login.microsoftonline.com/common/oauth2/v2.0/token", {
     method: "POST",
@@ -43,7 +45,7 @@ export async function exchangeMicrosoftMailCode(
       client_id: clientId,
       client_secret: clientSecret,
       code,
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: callbackUrl(appOrigin),
       grant_type: "authorization_code",
       scope: MAIL_SEND_SCOPE,
     }),
@@ -121,24 +123,31 @@ export async function sendGraphMail(
   accessToken: string,
   opts: { to: string; subject?: string; html: string; attachments?: GraphMailAttachment[] },
 ): Promise<void> {
-  const resp = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      message: {
-        subject: opts.subject ?? "",
-        body: { contentType: "HTML", content: opts.html },
-        toRecipients: [{ emailAddress: { address: opts.to } }],
-        attachments: (opts.attachments ?? []).map((att) => ({
-          "@odata.type": "#microsoft.graph.fileAttachment",
-          name: att.filename,
-          contentType: att.contentType,
-          contentBytes: bytesToBase64(att.bytes),
-        })),
-      },
-      saveToSentItems: true,
-    }),
-  });
+  let resp: Response;
+  try {
+    resp = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: {
+          subject: opts.subject ?? "",
+          body: { contentType: "HTML", content: opts.html },
+          toRecipients: [{ emailAddress: { address: opts.to } }],
+          attachments: (opts.attachments ?? []).map((att) => ({
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            name: att.filename,
+            contentType: att.contentType,
+            contentBytes: bytesToBase64(att.bytes),
+          })),
+        },
+        saveToSentItems: true,
+      }),
+    });
+  } catch {
+    throw new UncertainDeliveryError();
+  }
+  // Ett serverfel säger inget om brevet hann skickas.
+  if (resp.status >= 500) throw new UncertainDeliveryError();
   if (!resp.ok) {
     throw new Error(`Microsoft Graph nekade sändning (${resp.status})`);
   }

@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Renders a deployable copy of this repo with your own values.
 //
 //   node tools/render.mjs <values.env | -> <out-dir> [overlay-dir]
@@ -37,8 +36,7 @@ import { fileURLToPath } from "node:url";
 
 const [valuesFile, outArg, overlayArg] = process.argv.slice(2);
 if (!valuesFile || !outArg) {
-  console.error("usage: node tools/render.mjs <values.env | -> <out-dir> [overlay-dir]");
-  process.exit(2);
+  throw new Error("usage: node tools/render.mjs <values.env | -> <out-dir> [overlay-dir]");
 }
 const source = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 // Output and overlay paths must stay strictly beneath the repo, the working
@@ -123,12 +121,7 @@ if (overlayArg) {
   if (!existsSync(checked)) throw new Error("Overlay directory does not exist.");
 }
 mkdirSync(dirname(out), { recursive: true });
-let outInfo;
-try {
-  outInfo = lstatSync(out);
-} catch (error) {
-  if (error.code !== "ENOENT") throw error;
-}
+const outInfo = lstatSync(out, { throwIfNoEntry: false });
 if (outInfo?.isSymbolicLink()) throw new Error("Refusing to replace a symbolic-link output path.");
 if (outInfo && !outInfo.isDirectory()) throw new Error("Output path exists and is not a directory.");
 
@@ -208,10 +201,9 @@ const values =
     : parseEnv(valuesFile);
 const missing = declared.filter((name) => !values.has(name));
 if (missing.length) {
-  console.error(
+  throw new Error(
     `${valuesFile === "-" ? "the environment" : valuesFile} is missing: ${missing.join(", ")}`,
   );
-  process.exit(1);
 }
 
 // Only a dedicated generated output directory (or a path outside the repo)
@@ -286,9 +278,19 @@ let replaced = 0;
       ) continue;
       let text = readFileSync(fd, "utf8");
       const before = text;
+      // Utan domän blir länkarna i sidorna relativa i stället för trasiga.
+      if (!values.get("PUBLIC_HOST") && [".html", ".xml", ".txt"].includes(extname(entry.name)))
+        // En sitemap måste ha fullständiga adresser, så utan domän blir den tom.
+        text = text
+          .split("\n")
+          .filter((line) => !/^(Sitemap: |\s*<url><loc>)https:\/\/__PUBLIC_HOST__/.test(line))
+          .join("\n")
+          .replaceAll("https://__PUBLIC_HOST__", "");
       for (const name of declared) text = text.split(`__${name}__`).join(values.get(name));
       if (entry.name === "wrangler.jsonc") {
         text = text.replace(/\{\s*"pattern":\s*""[^}]*\},?\s*/g, "");
+        // Without a domain of its own the Worker would answer nowhere.
+        if (!values.get("PUBLIC_HOST")) text = text.replace('"workers_dev": false', '"workers_dev": true');
         text = text.replace(/\{[^{}]*"store_id":\s*""[^{}]*\},?\s*/g, "");
       }
       if (text !== before) {

@@ -7,8 +7,8 @@ import {
 } from "./db";
 import type { Env } from "./db";
 import type { SendJobMessage } from "../../shared/types";
-import { decryptLetterData, encryptLetterData } from "./letter-privacy";
-import { visibleSendJobError } from "../../shared/smtp-failure";
+import { decryptLetterData, encryptLetterData, isRedactedLetterData } from "./letter-privacy";
+import { UncertainDeliveryError, visibleSendJobError } from "../../shared/smtp-failure";
 import { normalizeSelectedLetterIntroText } from "./letter-intro-presets";
 
 const STAGE_CHUNK_SIZE = 500;
@@ -182,7 +182,8 @@ export async function maySendQueuedRecipient(
   const deferRecipient = async () => {
     await env.DB.prepare(
       `UPDATE send_job_recipients SET status = 'pending', queued_at = NULL
-       WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?`,
+       WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?
+         AND attempted_at IS NULL`,
     )
       .bind(sendJobId, recipientEmail, queuedAt)
       .run();
@@ -201,6 +202,15 @@ export async function maySendQueuedRecipient(
     .bind(job.mail_credential_id, job.account_id)
     .first<{ daily_cap: number | null }>();
   if (!credential) return deferRecipient();
+
+  // Ett omtaget försök får inte reservera kvot åt sig.
+  const current = await env.DB.prepare(
+    `SELECT 1 AS ok FROM send_job_recipients
+      WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?`,
+  )
+    .bind(sendJobId, recipientEmail, queuedAt)
+    .first<{ ok: number }>();
+  if (!current) return false;
 
   const reserve = async () =>
     (await reserveSendQuota(env, {
@@ -306,11 +316,17 @@ export async function releaseSendReservation(
   env: Env,
   sendJobId: string,
   recipientEmail: string,
+  queuedAt: number,
 ): Promise<void> {
+  // Har raden köats om, eller levererar ett annat försök, hör reservationen dit.
+  // Kunde det egna försöket inte rapportera får reservationen löpa ut.
   await env.DB.prepare(
-    "DELETE FROM send_reservations WHERE send_job_id = ? AND recipient_email = ?",
+    `DELETE FROM send_reservations WHERE send_job_id = ?1 AND recipient_email = ?2
+       AND NOT EXISTS (SELECT 1 FROM send_job_recipients WHERE send_job_id = ?1
+         AND recipient_email = ?2 AND status IN ('queued', 'cancelled')
+         AND (attempted_at IS NOT NULL OR (status = 'queued' AND queued_at != ?3)))`,
   )
-    .bind(sendJobId, recipientEmail)
+    .bind(sendJobId, recipientEmail, queuedAt)
     .run();
 }
 
@@ -519,8 +535,67 @@ async function enqueueWithinLimits(
   );
 }
 
+// Räknarna härleds ur mottagarraderna, så att en sen rapport aldrig räknas två gånger.
+// Ett borttaget utskick har inga rader kvar och behåller sina siffror.
+export const REFRESH_COUNTS_SQL = `UPDATE send_jobs SET
+   sent_count = (SELECT COUNT(*) FROM send_job_recipients r WHERE r.send_job_id = send_jobs.id AND r.status = 'ok'),
+   bounce_count = (SELECT COUNT(*) FROM send_job_recipients r WHERE r.send_job_id = send_jobs.id AND r.status = 'bounce')
+ WHERE id = ? AND deleted_at IS NULL`;
+
+// Klart när inget väntar eller är på väg. En rad som avbröts under leverans blockerar inte.
+export const FINISH_JOB_SQL = `UPDATE send_jobs SET status = 'done', finished_at = ?
+ WHERE id = ? AND status IN ('pending', 'sending') AND NOT EXISTS
+   (SELECT 1 FROM send_job_recipients r WHERE r.send_job_id = send_jobs.id
+     AND r.status IN ('pending', 'queued'))`;
+
+// Rader som ett nytt försök kan skicka. En rad som kan ha levererats räknas inte.
+const RESENDABLE_SQL = `SELECT COUNT(*) FROM send_job_recipients r
+ WHERE r.send_job_id = send_jobs.id AND r.status IN ('pending', 'queued', 'bounce', 'cancelled')
+   AND r.attempted_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM send_log l
+     WHERE l.send_job_id = r.send_job_id AND l.status = 'ok'
+       AND l.recipient_email = r.recipient_email COLLATE NOCASE)`;
+
+// Loggen visar att brevet gick iväg, även om radens uppdatering uteblev.
+const LOGGED_OK_SQL = `EXISTS (SELECT 1 FROM send_log l
+   WHERE l.send_job_id = send_job_recipients.send_job_id AND l.status = 'ok'
+     AND l.recipient_email = send_job_recipients.recipient_email COLLATE NOCASE)`;
+
+// En påbörjad leverans som aldrig rapporterades skickas inte om. Den redovisas
+// som misslyckad, så att utskicket kan bli klart.
+async function closeUnreportedAttempts(env: Env, cutoff: number, now: number): Promise<void> {
+  // En påbörjad leverans som inte har rapporterats, även en som avbröts på vägen.
+  const attempted = "status IN ('queued', 'cancelled') AND attempted_at IS NOT NULL AND attempted_at <= ?1";
+  // Gäller även köade rader från före attempted_at. Avbrutna sådana stäms av en
+  // gång i migrationen, så att cronen inte söker igenom dem varje minut.
+  const logged = `status IN ('queued', 'cancelled')
+    AND COALESCE(attempted_at, queued_at) <= ?1 AND ${LOGGED_OK_SQL}`;
+  // Även utskick utan något kvar att göra, om arbetaren stannade före sluträkningen.
+  const { results } = await env.DB.prepare(
+    `SELECT send_job_id AS id FROM send_job_recipients WHERE (${attempted}) OR (${logged})
+     UNION SELECT id FROM send_jobs j WHERE j.status IN ('pending', 'sending') AND NOT EXISTS
+       (SELECT 1 FROM send_job_recipients r WHERE r.send_job_id = j.id AND r.status IN ('pending', 'queued'))`,
+  )
+    .bind(cutoff)
+    .all<{ id: string }>();
+  if (!results.length) return;
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE send_job_recipients SET status = 'ok', finished_at = ?2, error = NULL WHERE ${logged}`,
+    ).bind(cutoff, now),
+    env.DB.prepare(
+      `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?2, error = ?3 WHERE ${attempted}`,
+    ).bind(cutoff, now, new UncertainDeliveryError().message),
+    ...results.flatMap(({ id }) => [
+      env.DB.prepare(REFRESH_COUNTS_SQL).bind(id),
+      env.DB.prepare(FINISH_JOB_SQL).bind(now, id),
+    ]),
+  ]);
+}
+
 export async function recoverStaleQueuedRecipients(env: Env, now = Date.now()): Promise<number> {
   const cutoff = now - STALE_QUEUED_MS;
+  await closeUnreportedAttempts(env, cutoff, now);
   const recovered = await env.DB.prepare(
     `UPDATE send_job_recipients
      SET status = 'pending', queued_at = NULL, error = NULL
@@ -531,6 +606,7 @@ export async function recoverStaleQueuedRecipients(env: Env, now = Date.now()): 
        WHERE r.status = 'queued'
          AND r.queued_at IS NOT NULL
          AND r.queued_at <= ?
+         AND r.attempted_at IS NULL
          AND j.status IN ('pending', 'sending')
          AND NOT EXISTS (
            SELECT 1 FROM send_log l
@@ -639,17 +715,65 @@ export async function createAndEnqueueSendJob(
   return { sendJobId, totalRecipients: recipients.length };
 }
 
+export const CANCEL_RECIPIENTS_SQL = `UPDATE send_job_recipients
+   SET status = 'cancelled', finished_at = ?1, queued_at = NULL
+ WHERE status IN ('pending', 'queued')`;
+
+// Mottagare som har eller kan ha fått brevet.
+const REACHED_SQL = `SELECT COUNT(*) FROM send_job_recipients r
+ WHERE r.send_job_id = send_jobs.id AND (r.attempted_at IS NOT NULL OR r.status = 'ok')`;
+
 export async function findSendJobByIdempotencyKey(
   env: Env,
   accountId: string,
   key: string,
-): Promise<{ sendJobId: string; totalRecipients: number } | null> {
+): Promise<{
+  sendJobId: string;
+  totalRecipients: number;
+  alreadyCreated: boolean;
+  status: string;
+  reachedCount: number;
+  deleted: boolean;
+  retryable: boolean;
+  contentRedacted: boolean;
+} | null> {
+  // Räknarna på jobbet uppdateras först efter en hel omgång, så mottagarraderna
+  // räknas också.
   const row = await env.DB.prepare(
-    "SELECT id, total_recipients FROM send_jobs WHERE account_id = ? AND idempotency_key = ?",
+    `SELECT id, total_recipients, status, sent_count, deleted_at,
+            (SELECT html_body FROM letters WHERE letters.id = send_jobs.letter_id) AS html_body,
+            MAX(reached_count, (${REACHED_SQL})) AS reached,
+            (${RESENDABLE_SQL}) AS resendable
+       FROM send_jobs WHERE account_id = ? AND idempotency_key = ?`,
   )
     .bind(accountId, key)
-    .first<{ id: string; total_recipients: number }>();
-  return row ? { sendJobId: row.id, totalRecipients: row.total_recipients } : null;
+    .first<{
+      id: string;
+      total_recipients: number;
+      status: string;
+      sent_count: number;
+      reached: number;
+      resendable: number;
+      deleted_at: number | null;
+      html_body: string | null;
+    }>();
+  // Klienten måste kunna skilja ett redan skapat utskick från ett nytt.
+  return row
+    ? {
+        sendJobId: row.id,
+        totalRecipients: row.total_recipients,
+        alreadyCreated: true,
+        status: row.status,
+        reachedCount: Math.max(row.sent_count, row.reached),
+        deleted: row.deleted_at != null,
+        retryable:
+          row.deleted_at == null &&
+          row.resendable > 0 &&
+          row.html_body != null &&
+          !isRedactedLetterData(row.html_body),
+        contentRedacted: row.html_body == null || isRedactedLetterData(row.html_body),
+      }
+    : null;
 }
 
 export async function getSendJobsForAccount(env: Env, accountId: string) {
@@ -667,6 +791,7 @@ export async function getSendJobsForAccount(env: Env, accountId: string) {
             (SELECT COUNT(*) FROM send_job_recipients r WHERE r.send_job_id = sj.id AND r.status = 'queued') AS queued_count,
             (SELECT error FROM send_job_recipients r WHERE r.send_job_id = sj.id AND r.error IS NOT NULL ORDER BY COALESCE(r.finished_at, r.queued_at) DESC LIMIT 1) AS last_error,
             (SELECT subject FROM send_job_recipients r WHERE r.send_job_id = sj.id AND r.status IN ('pending','queued') ORDER BY r.rowid LIMIT 1) AS subject,
+            (${RESENDABLE_SQL.replace("send_jobs.id", "sj.id")}) AS resendable_count,
             l.html_body AS stored_letter_html
      FROM send_jobs sj
      JOIN letters l ON l.id = sj.letter_id
@@ -687,7 +812,12 @@ export async function getSendJobsForAccount(env: Env, accountId: string) {
           letter_html = null;
         }
       }
-      return { ...job, last_error: visibleSendJobError(row.status, row.last_error), letter_html };
+      return {
+        ...job,
+        last_error: visibleSendJobError(row.status, row.last_error),
+        letter_html,
+        content_redacted: isRedactedLetterData(storedLetterHtml),
+      };
     }),
   );
 }
@@ -722,9 +852,7 @@ async function handleSendJobAction(
       env.DB.prepare(
         "UPDATE send_jobs SET status = 'cancelled', finished_at = ? WHERE id = ? AND account_id = ?",
       ).bind(now, sendJobId, accountId),
-      env.DB.prepare(
-        "UPDATE send_job_recipients SET status = 'cancelled', finished_at = ?, queued_at = NULL WHERE send_job_id = ? AND status IN ('pending', 'queued')",
-      ).bind(now, sendJobId),
+      env.DB.prepare(`${CANCEL_RECIPIENTS_SQL} AND send_job_id = ?2`).bind(now, sendJobId),
     ]);
     return { ok: true, status: "cancelled" };
   }
@@ -734,21 +862,68 @@ async function handleSendJobAction(
       job.status === "aborted" || job.status === "cancelled" || job.bounce_count > 0;
     if (!retryable) throw new Error("Det finns inget misslyckat eller avbrutet att försöka igen");
 
+    const letter = await env.DB.prepare("SELECT html_body FROM letters WHERE id = ?")
+      .bind(job.letter_id)
+      .first<{ html_body: string }>();
+    if (!letter || isRedactedLetterData(letter.html_body))
+      throw new Error("Brevets innehåll har raderats, så utskicket kan inte startas om");
+
     const credentialId = input.mailCredentialId ?? job.mail_credential_id;
     const credential = await getMailCredential(env.DB, credentialId);
     if (!credential || credential.account_id !== accountId) {
       throw new Error("Välj ett giltigt mailkonto för det nya försöket");
     }
 
+    // En påbörjad leverans som ännu inte har rapporterats kan vara på väg. Ett nytt
+    // försök får vänta på den; efter två timmar räknas den som förlorad.
+    const staleBefore = Date.now() - STALE_QUEUED_MS;
+    const inFlight = await env.DB.prepare(
+      `SELECT 1 AS busy FROM send_job_recipients
+        WHERE send_job_id = ? AND status IN ('queued', 'cancelled') AND attempted_at > ?
+          AND NOT ${LOGGED_OK_SQL}`,
+    )
+      .bind(sendJobId, staleBefore)
+      .first<{ busy: number }>();
+    if (inFlight)
+      throw new Error(
+        "Ett brev i utskicket kan vara på väg. Försök igen om en stund. Har leveransen avbrutits kan det dröja upp till två timmar.",
+      );
+
+    const resendable = await env.DB.prepare(
+      `SELECT (${RESENDABLE_SQL}) AS n FROM send_jobs WHERE id = ?`,
+    )
+      .bind(sendJobId)
+      .first<{ n: number }>();
+    if (!resendable?.n)
+      throw new Error("Det finns ingen att skicka till igen: alla kan redan ha fått brevet");
+
     await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE send_job_recipients SET status = 'ok', error = NULL
+         WHERE send_job_id = ? AND status IN ('bounce', 'cancelled', 'queued') AND ${LOGGED_OK_SQL}`,
+      ).bind(sendJobId),
       env.DB.prepare(
         `UPDATE send_job_recipients
          SET status = 'pending', queued_at = NULL, finished_at = NULL, error = NULL
-         WHERE send_job_id = ? AND status IN ('bounce', 'cancelled', 'queued')`,
+         WHERE send_job_id = ? AND status IN ('bounce', 'cancelled', 'queued') AND attempted_at IS NULL`,
+      ).bind(sendJobId),
+      // De osäkra raderna skickas inte om men ska synas i räkningen.
+      env.DB.prepare(
+        `UPDATE send_job_recipients SET status = 'bounce', finished_at = ?, error = ?
+         WHERE send_job_id = ? AND status IN ('cancelled', 'queued') AND attempted_at <= ?`,
+      ).bind(Date.now(), new UncertainDeliveryError().message, sendJobId, staleBefore),
+      // Det nya försöket reserverar kvot på nytt, mot sitt eget mailkonto.
+      env.DB.prepare(
+        `DELETE FROM send_reservations WHERE send_job_id = ?1 AND recipient_email IN
+           (SELECT recipient_email FROM send_job_recipients
+             WHERE send_job_id = ?1 AND attempted_at IS NULL)`,
       ).bind(sendJobId),
       env.DB.prepare(
-        "UPDATE send_jobs SET mail_credential_id = ?, status = 'pending', bounce_count = 0, finished_at = NULL WHERE id = ? AND account_id = ?",
+        "UPDATE send_jobs SET mail_credential_id = ?, status = 'pending', finished_at = NULL WHERE id = ? AND account_id = ?",
       ).bind(credentialId, sendJobId, accountId),
+      env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId),
+      // Finns inget kvar att skicka blir utskicket inte stående som pågående.
+      env.DB.prepare(FINISH_JOB_SQL).bind(Date.now(), sendJobId),
     ]);
 
     const quota = await remainingQuotaForCredential(env, accountId, credentialId);
@@ -766,9 +941,10 @@ async function handleSendJobAction(
     throw new Error("Avbryt utskicket innan det tas bort");
   }
 
-  // Daily caps count today's send_log rows, which reference the job. A job that
-  // sent today is therefore hidden and stripped of recipient data rather than
-  // removed, so deleting it can neither keep personal data nor reset the quota.
+  // Daily caps count today's send_log rows, which reference the job, and the
+  // idempotency key stops the same letter from being sent again. A job that
+  // reached anyone is therefore hidden and stripped of recipient data rather
+  // than removed; its content is redacted by the next retention run.
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
   const sentToday = await env.DB.prepare(
@@ -776,17 +952,20 @@ async function handleSendJobAction(
   )
     .bind(sendJobId, accountId, startOfDay.getTime())
     .first<{ n: number }>();
-  if ((sentToday?.n ?? 0) > 0) {
+  const reached = await env.DB.prepare(
+    `SELECT MAX(sent_count, reached_count, (${REACHED_SQL})) AS n FROM send_jobs WHERE id = ?`,
+  )
+    .bind(sendJobId)
+    .first<{ n: number }>();
+  if ((sentToday?.n ?? 0) > 0 || (reached?.n ?? 0) > 0) {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM send_job_recipients WHERE send_job_id = ?").bind(sendJobId),
       env.DB.prepare(
         "UPDATE send_log SET recipient_email = '' WHERE send_job_id = ? AND account_id = ?",
       ).bind(sendJobId, accountId),
-      env.DB.prepare("UPDATE send_jobs SET deleted_at = ?, idempotency_key = NULL WHERE id = ? AND account_id = ?").bind(
-        Date.now(),
-        sendJobId,
-        accountId,
-      ),
+      env.DB.prepare(
+        "UPDATE send_jobs SET deleted_at = ?1, content_delete_at = ?1, reached_count = ?2 WHERE id = ?3 AND account_id = ?4",
+      ).bind(Date.now(), reached?.n ?? 0, sendJobId, accountId),
     ]);
     return { ok: true, deleted: true };
   }

@@ -1,6 +1,7 @@
 import secureApp from "./secure-index";
 import { accessRoute, requestWithPath, robotsPolicy } from "./access-routing";
-import { ACCESS_SESSION_SECONDS, signInAccessAdmin } from "./access-admin";
+import { ACCESS_SESSION_SECONDS, signInAccessAdmin, startAccessAdminTotp } from "./access-admin";
+import { OAUTH_TOTP_TTL_SECONDS } from "./auth";
 import type { Env } from "./db";
 import type { SendJobMessage } from "../../shared/types";
 
@@ -56,12 +57,32 @@ export default {
           new Response(null, {
             status: 302,
             headers: {
-              Location: "https://__PUBLIC_HOST__/admin",
+              Location: "/admin",
               "Set-Cookie": `session=${sessionToken}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${ACCESS_SESSION_SECONDS}`,
               "Cache-Control": "no-store",
               "Referrer-Policy": "no-referrer",
               "X-Content-Type-Options": "nosniff",
             },
+          }),
+          externalUrl.pathname,
+        );
+      }
+    }
+
+    if (request.method === "GET" && (externalUrl.pathname === "/admin" || externalUrl.pathname === "/admin/")) {
+      const pending = await startAccessAdminTotp(request, env);
+      if (pending) {
+        return withRobotsPolicy(
+          new Response(null, {
+            status: 302,
+            headers: [
+              ["Location", "/"],
+              ["Set-Cookie", `oauth_totp=${pending}; HttpOnly; Secure; SameSite=Lax; Path=/api/oauth-totp; Max-Age=${OAUTH_TOTP_TTL_SECONDS}`],
+              ["Set-Cookie", "session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"],
+              ["Cache-Control", "no-store"],
+              ["Referrer-Policy", "no-referrer"],
+              ["X-Content-Type-Options", "nosniff"],
+            ],
           }),
           externalUrl.pathname,
         );

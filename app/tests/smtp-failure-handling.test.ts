@@ -105,11 +105,11 @@ test("only permanent recipient rejections mark an address as dead", () => {
 test("queue aborts on credential failures without counting them as sent or poisoning the recipient", () => {
   assertSourceMatch(
     queueSource,
-    /if\s*\(\s*isMailCredentialFailure\(err\)\s*\)\s*\{[\s\S]*?recordBlockingSendError\(env\s*,\s*m\s*,\s*errorMsg\)[\s\S]*?queueMsg\.ack\(\)[\s\S]*?aborted\s*=\s*true[\s\S]*?continue\s*;/,
+    /if\s*\(\s*isMailCredentialFailure\(err\)\s*\)\s*\{[\s\S]*?markJobAborted\(env\s*,\s*sendJobId\s*,\s*errorMsg[\s\S]*?queueMsg\.ack\(\)[\s\S]*?aborted\s*=\s*true[\s\S]*?continue\s*;/,
   );
   assertSourceMatch(
     queueSource,
-    /\.bind\(\s*sentCount\s*,\s*bounceCount\s*,\s*aborted\s*\?\s*"aborted"\s*:\s*"sending"\s*,\s*sendJobId\s*\)/,
+    /\.bind\(\s*aborted\s*\?\s*"aborted"\s*:\s*"sending"\s*,\s*sendJobId\s*,\s*credentialId\s*\)/,
   );
   assertSourceMatch(
     queueSource,
@@ -124,7 +124,7 @@ test("queue retries transient SMTP failures before recording a bounce", () => {
   );
   assertSourceMatch(
     queueSource,
-    /recordTransientSendError\(env,m,errorMsg\);queueMsg\.retry\(\{delaySeconds:transientSmtpRetryDelaySeconds\(queueMsg\.attempts\)\}\);continue;/,
+    /clearAttempt\(env,m,errorMsg,claimedAt\);queueMsg\.retry\(\{delaySeconds:transientSmtpRetryDelaySeconds\(queueMsg\.attempts\)\}\);continue;/,
   );
   assert.ok(
     queueSource.indexOf("if(isTransientSmtpFailure(err)") < queueSource.indexOf("bounceCount++;"),

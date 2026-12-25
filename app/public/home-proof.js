@@ -17,7 +17,7 @@
 
     const proof = document.createElement("div");
     proof.className = "hero-proof";
-    proof.setAttribute("aria-label", "Varför Quill");
+    proof.setAttribute("aria-label", "Varför Politiker Kontakt");
 
     for (const [src, title, detail] of items) {
       const item = document.createElement("div");

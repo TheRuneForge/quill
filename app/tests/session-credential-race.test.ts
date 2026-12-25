@@ -1,31 +1,28 @@
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
-import test from "node:test";
-
-// Node does not resolve the Worker's extensionless imports or socket binding. The
-// stubs are real plain modules: tsx cannot load data: URLs and does not load
-// short-circuited .ts files on every Node version.
-const stub = (name: string) => ({ url: new URL(name, import.meta.url).href, shortCircuit: true });
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "cloudflare:sockets") return stub("./stub-cloudflare-sockets.mjs");
-    if (specifier === "./rate-limiter") return stub("./stub-rate-limiter.mjs");
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier))
-        return nextResolve(`${specifier}.ts`, context);
-      throw error;
-    }
-  },
-});
+import test, { type TestContext } from "node:test";
+import "./register-worker-stubs.ts";
 
 const { default: app } = await import("../src/secure-index.ts");
-const { getSessionContext, setAccountDisabled } = await import("../src/auth.ts");
+const {
+  getSessionContext,
+  setAccountDisabled,
+  startTotpSetup,
+  confirmTotpSetup,
+  signup,
+  resetPassword,
+  setPassword,
+} = await import("../src/auth.ts");
 const { hashPassword } = await import("../../shared/crypto.ts");
+const { generateTotpSecret } = await import("../../shared/totp.ts");
+const totpSecret = generateTotpSecret();
+
+function decodeBase32(text: string): Uint8Array {
+  const bits = Array.from(text, (c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  return Uint8Array.from({ length: Math.floor(bits.length / 8) }, (_, i) => Number.parseInt(bits.slice(i * 8, i * 8 + 8), 2));
+}
 
 async function fixture() {
-  const oldPassword = "old-password-123";
+  const oldPassword = crypto.randomUUID();
   const old = await hashPassword(oldPassword);
   const replacement = await hashPassword("new-password-123");
   const account: Record<string, unknown> = {
@@ -83,16 +80,21 @@ async function fixture() {
   };
   // Attempt limits live in a Durable Object; clearing them happens right after
   // a factor is verified, which is where a concurrent change is injected.
+  const consumed = new Set<string>();
   const rateLimiter = {
     idFromName: (name: string) => name,
-    get: () => ({
-      async fetch(url: string) {
+    get: (id: string) => ({
+      fetch(url: string, init?: { body?: string }) {
         if (url.endsWith("/clear-attempts") && onClear) {
           const change = onClear;
           onClear = undefined;
           change();
         }
-        return Response.json({ allowed: true });
+        // Gränser med max 1 används som engångsspärrar.
+        const single = init?.body !== undefined && JSON.parse(init.body).max === 1;
+        const allowed = !(single && consumed.has(id));
+        if (single) consumed.add(id);
+        return Promise.resolve(Response.json({ allowed }));
       },
     }),
   };
@@ -103,7 +105,7 @@ async function fixture() {
     OAUTH_GOOGLE_CLIENT_ID: "test-client",
     OAUTH_GOOGLE_CLIENT_SECRET: "test-secret",
   } as unknown as import("../src/db.ts").Env;
-  const context = { waitUntil() {} } as unknown as ExecutionContext;
+  const context = { waitUntil: (work: Promise<unknown>) => void work } as unknown as ExecutionContext;
   const request = (path: string, body: object, token?: string) =>
     app.fetch(
       new Request(`https://example.com${path}`, {
@@ -139,10 +141,10 @@ async function fixture() {
     },
     enableTotp() {
       account.totp_enabled = 1;
-      account.totp_secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+      account.totp_secret = totpSecret;
     },
     changeTotp() {
-      account.totp_secret = "JBSWY3DPEHPK3PXP";
+      account.totp_secret = generateTotpSecret();
     },
     onClear(change: () => void) {
       onClear = change;
@@ -192,7 +194,7 @@ async function totpCode(stepOffset = 0) {
   new DataView(bytes.buffer).setBigUint64(0, BigInt(counter));
   const key = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode("12345678901234567890"),
+    decodeBase32(totpSecret),
     { name: "HMAC", hash: "SHA-1" },
     false,
     ["sign"],
@@ -286,10 +288,10 @@ test("disabling or enabling an account bumps its security version", async () => 
   const env = {
     DB: {
       prepare(sql: string) {
-        statements.push(sql);
-        return { bind: () => ({ run: async () => ({}) }) };
+        if (!sql.startsWith("SELECT")) statements.push(sql);
+        return { bind: () => ({ run: () => Promise.resolve({}), first: () => Promise.resolve(null) }) };
       },
-      batch: async () => [],
+      batch: () => Promise.resolve([]),
     },
   } as unknown as import("../src/db.ts").Env;
   await setAccountDisabled(env, "account-a", true);
@@ -304,15 +306,15 @@ test("disabling or enabling an account bumps its security version", async () => 
 });
 
 test("sessions keep the account id under the legacy key and need both keys", async () => {
-  const f = await fixture();
-  const token = await f.login();
-  assert.equal(f.values.get(`session:${token}`), "account-a");
-  assert.ok(await getSessionContext(f.env, token));
-  f.values.delete(`session:${token}`);
-  assert.equal(await getSessionContext(f.env, token), null);
-  const other = await f.login();
-  f.values.delete(`sessionbind:${other}`);
-  assert.equal(await getSessionContext(f.env, other), null);
+  const setup = await fixture();
+  const token = await setup.login();
+  assert.equal(setup.values.get(`session:${token}`), "account-a");
+  assert.ok(await getSessionContext(setup.env, token));
+  setup.values.delete(`session:${token}`);
+  assert.equal(await getSessionContext(setup.env, token), null);
+  const other = await setup.login();
+  setup.values.delete(`sessionbind:${other}`);
+  assert.equal(await getSessionContext(setup.env, other), null);
 });
 
 test("signup for a registered address looks like a fresh signup when system mail is on", async (t) => {
@@ -343,12 +345,12 @@ test("signup for a registered address looks like a fresh signup when system mail
 });
 
 test("OAuth login without the matching browser cookie is rejected", async () => {
-  const f = await fixture();
-  f.values.set("oauthstate:state", "1");
+  const setup = await fixture();
+  setup.values.set("oauthstate:state", "1");
   const response = await app.fetch(
     new Request("https://example.com/api/oauth/google/callback?code=code&state=state"),
-    f.env,
-    f.context,
+    setup.env,
+    setup.context,
   );
   assert.equal(response.status, 400);
 });
@@ -398,11 +400,126 @@ test("signup over an unverified address replaces the pending account", async (t)
 });
 
 test("a TOTP code cannot be used twice", async () => {
-  const f = await fixture();
-  f.enableTotp();
+  const setup = await fixture();
+  setup.enableTotp();
   const code = await totpCode();
   const login = () =>
-    f.request("/api/login", { email: f.account.email, password: f.oldPassword, totpCode: code });
+    setup.request("/api/login", { email: setup.account.email, password: setup.oldPassword, totpCode: code });
   assert.equal((await login()).status, 200);
   assert.equal((await login()).status, 400);
+});
+
+/** Extern inloggning på ett konto med 2FA; ger den väntande nyckeln från svarets cookie. */
+async function pendingExternalSignIn(context: TestContext, setup: Awaited<ReturnType<typeof fixture>>) {
+  setup.enableTotp();
+  context.mock.method(globalThis, "fetch", (input: RequestInfo | URL) => {
+    if (String(input).includes("token")) return Promise.resolve(Response.json({ access_token: "test-token" }));
+    return Promise.resolve(
+      Response.json({ sub: "provider-user", email: "person@example.com", email_verified: true }),
+    );
+  });
+  setup.values.set("oauthstate:state", "1");
+  const callback = await app.fetch(
+    new Request("https://example.com/api/oauth/google/callback?code=code&state=state", {
+      headers: { Cookie: "oauth_state=state" },
+    }),
+    setup.env,
+    setup.context,
+  );
+  assert.equal(callback.status, 302);
+  assert.equal([...setup.values.keys()].filter((key) => key.startsWith("session:")).length, 0);
+  const pending = callback.headers.get("Set-Cookie")?.match(/oauth_totp=([^;]+)/)?.[1];
+  assert.ok(pending);
+  return pending;
+}
+
+test("an external sign-in still requires the TOTP code", async (context) => {
+  const setup = await fixture();
+  const pending = await pendingExternalSignIn(context, setup);
+  const status = await app.fetch(
+    new Request("https://example.com/api/oauth-totp", { headers: { Cookie: `oauth_totp=${pending}` } }),
+    setup.env,
+    setup.context,
+  );
+  assert.deepEqual(await status.json(), { pending: true });
+  const submit = (code: string) =>
+    app.fetch(
+      new Request("https://example.com/api/oauth-totp", {
+        method: "POST",
+        headers: { Origin: "https://example.com", Cookie: `oauth_totp=${pending}` },
+        body: JSON.stringify({ totpCode: code }),
+      }),
+      setup.env,
+      setup.context,
+    );
+  assert.equal((await submit("000000x")).status, 400);
+  const accepted = await submit(await totpCode());
+  assert.equal(accepted.status, 200);
+  const token = accepted.headers.get("Set-Cookie")?.match(/(?:^|, )session=([^;]+)/)?.[1];
+  assert.ok(token && (await getSessionContext(setup.env, token)));
+  assert.equal((await submit(await totpCode(1))).status, 400, "the pending key is single use");
+});
+
+test("a pending external sign-in yields one session even when submitted twice at once", async (context) => {
+  const setup = await fixture();
+  const pending = await pendingExternalSignIn(context, setup);
+  const submit = (code: string) =>
+    app.fetch(
+      new Request("https://example.com/api/oauth-totp", {
+        method: "POST",
+        headers: { Origin: "https://example.com", Cookie: `oauth_totp=${pending}` },
+        body: JSON.stringify({ totpCode: code }),
+      }),
+      setup.env,
+      setup.context,
+    );
+  const results = await Promise.all([submit(await totpCode()), submit(await totpCode(1))]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
+});
+
+test("an active TOTP secret cannot be replaced", async () => {
+  const setup = await fixture();
+  const token = await setup.login();
+  setup.enableTotp();
+  await assert.rejects(startTotpSetup(setup.env, "account-a"), /Stäng av 2FA/);
+  await assert.rejects(confirmTotpSetup(setup.env, "account-a", "000000"), /Stäng av 2FA/);
+  assert.ok(token);
+});
+
+test("a number cannot be used as a password", async () => {
+  const setup = await fixture();
+  await assert.rejects(signup(setup.env, "new@example.com", 1 as unknown as string), /minst 10/);
+  await assert.rejects(resetPassword(setup.env, "token", 1 as unknown as string), /minst 10/);
+  await assert.rejects(setPassword(setup.env, "account-a", 1 as unknown as string), /minst 10/);
+});
+
+test("the last administrator cannot be disabled", async () => {
+  const env = {
+    DB: {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          first: () => Promise.resolve(sql.startsWith("SELECT is_admin") ? { is_admin: 1 } : { n: 0 }),
+        }),
+      }),
+      batch: () => Promise.reject(new Error("nothing may be written")),
+    },
+  } as unknown as import("../src/db.ts").Env;
+  await assert.rejects(setAccountDisabled(env, "account-a", true), /sista admin-kontot/);
+});
+
+test("the admin page is served from the front page", async () => {
+  const setup = await fixture();
+  let served = "";
+  const env = {
+    ...setup.env,
+    ASSETS: {
+      fetch: (request: Request) => {
+        served = new URL(request.url).pathname;
+        return Promise.resolve(new Response("<html></html>"));
+      },
+    },
+  } as unknown as import("../src/db.ts").Env;
+  const { default: inner } = await import("../src/index.ts");
+  await inner.fetch(new Request("https://example.com/admin"), env, setup.context);
+  assert.equal(served, "/");
 });

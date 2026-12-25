@@ -6,10 +6,10 @@ const oauthSource = readFileSync(new URL("../src/oauth.ts", import.meta.url), "u
 const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const settingsSource = readFileSync(new URL("../public/app-settings.js", import.meta.url), "utf8");
 
-test("Microsoft email claims cannot auto-link or verify Quill accounts", () => {
+test("Microsoft email claims cannot auto-link or verify Politiker Kontakt accounts", () => {
   assert.match(oauthSource, /provider !== "google" \|\| !email/);
   assert.match(oauthSource, /userData\.email_verified !== true/);
-  assert.match(oauthSource, /Microsofts e-postuppgift kan inte verifiera ett Quill-konto/);
+  assert.match(oauthSource, /Microsofts e-postuppgift kan inte verifiera ett konto i Politiker Kontakt/);
 });
 
 test("external identities can only be linked to the currently authenticated account", () => {

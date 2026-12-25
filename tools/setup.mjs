@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Deploy command of Cloudflare Workers Builds (also usable from your computer).
 //
 //   node tools/setup.mjs            find or create the Cloudflare resources, then
@@ -29,6 +28,8 @@ export const DEFAULT_DATABASE = "quill";
 export const PRODUCTION_BRANCH = "main";
 // The Cloudflare Access application that protects the setup wizard and /admin.
 export const ACCESS_APP = "quill-setup";
+// Skickas inte tillbaka när Access-applikationen uppdateras.
+const REPLACED_ACCESS_FIELDS = new Set(["id", "aud", "created_at", "updated_at", "uid", "policies", "domain", "self_hosted_domains"]);
 export const MAIL_KEY = "MAIL_CRED_KEY";
 const EMAIL = /^[^\s@"\\]+@[^\s@"\\]+\.[^\s@"\\]+$/;
 const TEAM_DOMAIN = /^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/i;
@@ -58,7 +59,9 @@ export function createClient({ token, fetchImpl = fetch, readOnly = false }) {
     }
     if (readOnly && method !== "GET") fail(`Read-only run: refusing ${method} /${segments.join("/")}`);
     const search = new URLSearchParams(query).toString();
-    const target = new URL(`${API}/${segments.map(encodeURIComponent).join("/")}${search ? "?" + search : ""}`);
+    const path = segments.map(encodeURIComponent).join("/");
+    const suffix = search ? "?" + search : "";
+    const target = new URL(`${API}/${path}${suffix}`);
     if (target.origin !== new URL(API).origin || !target.pathname.startsWith("/client/v4/accounts")) {
       fail("Refusing to call a URL outside the Cloudflare API.");
     }
@@ -70,7 +73,8 @@ export function createClient({ token, fetchImpl = fetch, readOnly = false }) {
     const json = await response.json().catch(() => ({}));
     if (!response.ok || json.success === false) {
       const detail = (json.errors ?? []).map((e) => `${e.message} [code: ${e.code}]`).join("; ");
-      fail(`${method} /${segments.join("/")} -> HTTP ${response.status}${detail ? ": " + detail : ""}`);
+      const reason = detail ? ": " + detail : "";
+      fail(`${method} /${segments.join("/")} -> HTTP ${response.status}${reason}`);
     }
     return json.result;
   };
@@ -96,7 +100,7 @@ export function renderedValues(env) {
   const values = new Map();
   for (const [, name] of config.matchAll(/__([A-Z][A-Z0-9_]*)__/g)) {
     const value = clean(env, name);
-    if (/[\u0000-\u001f\u007f"\\]/.test(value)) fail(`${name} must not contain quotes, backslashes, line breaks or control characters.`);
+    if (/[\p{Cc}"\\]/u.test(value)) fail(`${name} must not contain quotes, backslashes, line breaks or control characters.`);
     values.set(name, value);
   }
   return Object.fromEntries(values);
@@ -107,7 +111,8 @@ export function readSettings(env) {
   if (!token) fail("CLOUDFLARE_API_TOKEN is missing. Workers Builds provides it as the Build token.");
   if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) fail("CLOUDFLARE_API_TOKEN looks malformed.");
   const host = clean(env, "PUBLIC_HOST");
-  if (!HOST.test(host)) fail("PUBLIC_HOST must be set to a plain hostname such as letters.example.com.");
+  // Without a domain the Worker is served on workers.dev until one is set.
+  if (host && !HOST.test(host)) fail("PUBLIC_HOST must be a plain hostname such as letters.example.com, or empty.");
   const account = clean(env, "CLOUDFLARE_ACCOUNT_ID");
   if (account && !HEX32.test(account)) fail("CLOUDFLARE_ACCOUNT_ID must be 32 hex characters.");
   const dbName = clean(env, "D1_DATABASE_NAME") || DEFAULT_DATABASE;
@@ -275,11 +280,15 @@ export async function ensureAccess(api, account, settings, { create, say }) {
     say("Access settings were given as build variables (used as they are)");
     return null;
   }
+  if (!settings.values.PUBLIC_HOST) {
+    say("Access: needs PUBLIC_HOST, so the Access sign-in to /admin stays off");
+    return null;
+  }
   try {
     const org = await api("GET", ["accounts", account, "access", "organizations"]);
     const team = String(org?.auth_domain ?? "");
     if (!TEAM_DOMAIN.test(team)) {
-      say("Access: Zero Trust has no team domain yet, so the setup wizard and the Access sign-in to /admin stay off");
+      say("Access: Zero Trust has no team domain yet, so the Access sign-in to /admin stays off");
       return null;
     }
     const apps = await listAll(api, ["accounts", account, "access", "apps"]);
@@ -301,7 +310,7 @@ export async function ensureAccess(api, account, settings, { create, say }) {
             (policy.require ?? []).length === 0,
         );
       if (!safe) {
-        say(`Access: application "${ACCESS_APP}" exists but its policy is not an allowlist of ADMIN_EMAIL, so the setup wizard and the Access sign-in to /admin stay off`);
+        say(`Access: application "${ACCESS_APP}" exists but its policy is not an allowlist of ADMIN_EMAIL, so the Access sign-in to /admin stays off`);
         return null;
       }
       const host = settings.values.PUBLIC_HOST ?? "";
@@ -320,7 +329,8 @@ export async function ensureAccess(api, account, settings, { create, say }) {
           return null;
         }
         // The older single-host fields are left out, so they cannot override the destinations.
-        const { id, aud, created_at, updated_at, uid, policies: listed, domain, self_hosted_domains, ...body } = app;
+        const { id, aud } = app;
+        const body = Object.fromEntries(Object.entries(app).filter(([key]) => !REPLACED_ACCESS_FIELDS.has(key)));
         body.destinations = [...(app.destinations ?? []), ...missing.map((uri) => ({ type: "public", uri }))];
         body.policies = policies.map((policy) => policy.id);
         const updated = await api("PUT", ["accounts", account, "access", "apps", id], { body });
@@ -334,7 +344,7 @@ export async function ensureAccess(api, account, settings, { create, say }) {
       return null;
     } else {
       if (!settings.accessEmails.length) {
-        say("Access: set ADMIN_EMAIL to protect the setup wizard and /admin; they stay off");
+        say("Access: set ADMIN_EMAIL to protect /admin with Access; it stays off");
         return null;
       }
       const host = settings.values.PUBLIC_HOST ?? "";
@@ -356,7 +366,7 @@ export async function ensureAccess(api, account, settings, { create, say }) {
       say(`Created Access application "${ACCESS_APP}"`);
     }
     if (!app?.aud || !/^[A-Za-z0-9]+$/.test(app.aud)) {
-      say("Access: the application has no audience tag, so the setup wizard and the Access sign-in to /admin stay off");
+      say("Access: the application has no audience tag, so the Access sign-in to /admin stays off");
       return null;
     }
     return { ACCESS_TEAM_DOMAIN: team.toLowerCase(), ACCESS_AUD: app.aud };
@@ -382,14 +392,21 @@ export async function currentAccess(api, account) {
   }
 }
 
+// Utan regexp: /\/+$/ tar kvadratisk tid på långa rader av snedstreck.
+function trimTrailingSlashes(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "/") end -= 1;
+  return text.slice(0, end);
+}
+
 // A destination covers a wizard address when it is the address, the bare host, or
 // a wildcard pattern ("host/*", "host/api/*", "*.example.com/*") matching it whole.
 // Matching ignores case and a trailing slash; a bare "*" and an empty host never count.
 export function destinationCovers(destination, uri, host) {
-  const clean = (value) => String(value ?? "").trim().toLowerCase().replace(/\/+$/, "");
-  const pattern = clean(destination);
-  const wanted = clean(uri);
-  const bare = clean(host);
+  const normalise = (value) => trimTrailingSlashes(String(value ?? "").trim().toLowerCase());
+  const pattern = normalise(destination);
+  const wanted = normalise(uri);
+  const bare = normalise(host);
   if (!pattern || !bare || pattern === "*") return false;
   if (pattern === wanted || pattern === bare) return true;
   if (!pattern.includes("*")) return false;
@@ -551,7 +568,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
       : await currentAccess(api, found.account)
     : ensured;
   if (check) {
-    await ensureMailKey(api, found.account, { create: false, say }).catch(() => {});
+    await ensureMailKey(api, found.account, { create: false, say }).catch(() => undefined);
     await ensureBuildSettings(api, found.account, { create: false, say });
     return 0;
   }
@@ -577,9 +594,9 @@ export async function main({ argv = process.argv.slice(2), env = process.env, fe
 
 if (import.meta.main) {
   try {
-    process.exit(await main());
+    process.exitCode = await main();
   } catch (error) {
     console.error(`Error: ${error.message}`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }

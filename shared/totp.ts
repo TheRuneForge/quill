@@ -15,7 +15,7 @@ export function generateTotpSecret(): string {
 export function totpAuthUri(
   secret: string,
   accountEmail: string,
-  issuer = "__PUBLIC_HOST__",
+  issuer = "Politiker Kontakt",
 ): string {
   return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(accountEmail)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&digits=${DIGITS}&period=${STEP_SECONDS}`;
 }

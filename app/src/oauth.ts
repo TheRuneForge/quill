@@ -1,6 +1,6 @@
 import { randomId, hashPassword } from "../../shared/crypto";
 import { validateMailboxAddress } from "../../shared/input-safety";
-import { purgeAccountData, type Env } from "./db";
+import { purgeAccountData, type Env, publicOrigin } from "./db";
 
 interface ProviderConfig {
   authorizeUrl: string;
@@ -30,7 +30,7 @@ const PROVIDERS: Record<string, ProviderConfig> = {
   },
 };
 
-const REDIRECT_BASE = "https://__PUBLIC_HOST__/api/oauth";
+const redirectBase = (env: Env) => `${publicOrigin(env)}/api/oauth`;
 
 function normalizeEmail(email: string): string {
   return validateMailboxAddress(email, "e-postadress").toLocaleLowerCase("sv-SE");
@@ -44,7 +44,7 @@ export function getAuthorizeUrl(provider: string, env: Env, state: string): stri
 
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: `${REDIRECT_BASE}/${provider}/callback`,
+    redirect_uri: `${redirectBase(env)}/${provider}/callback`,
     response_type: "code",
     scope: cfg.scope,
     state,
@@ -63,7 +63,7 @@ async function exchangeCodeForUserInfo(
   const clientSecret = env[cfg.clientSecretEnvKey] as string | undefined;
   if (!clientId || !clientSecret) throw new Error(`${provider}-inloggning är inte konfigurerad än`);
 
-  const redirectUri = `${REDIRECT_BASE}/${provider}/callback`;
+  const redirectUri = `${redirectBase(env)}/${provider}/callback`;
   const tokenResp = await fetch(cfg.tokenUrl, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
@@ -131,7 +131,7 @@ export async function handleOAuthCallback(
 
   if (provider !== "google" || !email) {
     throw new Error(
-      "Microsofts e-postuppgift kan inte verifiera ett Quill-konto. Skapa först ett konto med e-post/lösenord eller Google, logga in och koppla sedan Microsoft under Inställningar.",
+      "Microsofts e-postuppgift kan inte verifiera ett konto i Politiker Kontakt. Skapa först ett konto med e-post/lösenord eller Google, logga in och koppla sedan Microsoft under Inställningar.",
     );
   }
 
@@ -260,7 +260,7 @@ export async function handleOAuthLinkCallback(
     .first<{ account_id: string }>();
   if (existingIdentity) {
     if (existingIdentity.account_id !== currentAccountId)
-      throw new Error("Det här externa kontot är redan kopplat till ett annat Quill-konto");
+      throw new Error("Det här externa kontot är redan kopplat till ett annat konto i Politiker Kontakt");
     return;
   }
 
@@ -275,7 +275,7 @@ export async function handleOAuthLinkCallback(
   const account = await env.DB.prepare("SELECT id FROM accounts WHERE id = ?")
     .bind(currentAccountId)
     .first<{ id: string }>();
-  if (!account) throw new Error("Quill-kontot finns inte längre");
+  if (!account) throw new Error("Kontot i Politiker Kontakt finns inte längre");
 
   await env.DB.prepare(
     "INSERT INTO oauth_identities (id, account_id, provider, provider_user_id, provider_email, created_at) VALUES (?, ?, ?, ?, ?, ?)",

@@ -4,13 +4,19 @@ import {
   isMailCredentialFailure,
   isPermanentRecipientSmtpFailure,
   isTransientSmtpFailure,
+  UncertainDeliveryError,
 } from "../../shared/smtp-failure";
 import { sendGraphMail, refreshMicrosoftToken, MicrosoftGrantError } from "../../shared/graph-mail";
 import type { SendJobMessage } from "../../shared/types";
 import { messagesPerMinuteFor } from "../../shared/provider-rates";
 import type { Env } from "./db";
 import { personalizeLetter } from "./personalize-letter";
-import { maySendQueuedRecipient, releaseSendReservation } from "./send";
+import {
+  FINISH_JOB_SQL,
+  REFRESH_COUNTS_SQL,
+  maySendQueuedRecipient,
+  releaseSendReservation,
+} from "./send";
 import { decryptLetterData } from "./letter-privacy";
 
 interface CredentialRow {
@@ -102,6 +108,7 @@ async function processJobMessages(
     .first<CredentialRow>();
   if (!credentialRow) {
     await markJobAborted(env, sendJobId, "Mailkontot finns inte längre", credentialId);
+    await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
     for (const message of messages) message.ack();
     return;
   }
@@ -121,6 +128,7 @@ async function processJobMessages(
         "Microsoft-kopplingen kunde inte förnyas; koppla kontot igen",
         credentialId,
       );
+      await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
       for (const message of messages) message.ack();
       return;
     }
@@ -128,7 +136,6 @@ async function processJobMessages(
   const attachments = await fetchAttachments(env, job.letter_id);
   let bounceCount = 0,
     attempted = 0,
-    sentCount = 0,
     aborted = false,
     cachedStoredBody: string | null = null,
     cachedLetterBody = "";
@@ -194,6 +201,13 @@ async function processJobMessages(
         aborted = true;
         continue;
       }
+      // Sista kontrollen och märkningen i ett steg: ett avbrott som hann före
+      // stoppar brevet, ett som kommer efter ser att det kan vara på väg.
+      const claimedAt = await claimDelivery(env, sendJobId, m.recipientEmail, m.queuedAt);
+      if (claimedAt === null) {
+        queueMsg.ack();
+        continue;
+      }
       attempted++;
       const shareOutcome = credentialRow.provider !== "generic";
       try {
@@ -211,12 +225,12 @@ async function processJobMessages(
           current.subject ?? undefined,
           attachments,
         );
-        sentCount++;
         // The mail is already delivered; a failed log write must never be
         // treated as a send failure, or the message would be re-sent.
+        const logId = randomId();
         for (let tries = 1; ; tries++) {
           try {
-            await logSend(env, m, "ok", null, false, shareOutcome);
+            await logSend(env, m, "ok", null, false, shareOutcome, logId);
             break;
           } catch (logErr) {
             if (tries >= 3) {
@@ -230,13 +244,17 @@ async function processJobMessages(
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : "Okänt fel";
         if (isMailCredentialFailure(err)) {
-          await recordBlockingSendError(env, m, errorMsg);
+          await orClearAttempt(env, m, errorMsg, claimedAt, () =>
+            markJobAborted(env, sendJobId, errorMsg, m.mailCredentialId, [
+              clearAttemptStatement(env, m, errorMsg, claimedAt),
+            ]),
+          );
           queueMsg.ack();
           aborted = true;
           continue;
         }
         if (isTransientSmtpFailure(err) && queueMsg.attempts < TRANSIENT_SMTP_MAX_ATTEMPTS) {
-          await recordTransientSendError(env, m, errorMsg);
+          await clearAttempt(env, m, errorMsg, claimedAt);
           queueMsg.retry({ delaySeconds: transientSmtpRetryDelaySeconds(queueMsg.attempts) });
           continue;
         }
@@ -248,6 +266,8 @@ async function processJobMessages(
           errorMsg,
           isPermanentRecipientSmtpFailure(err),
           shareOutcome,
+          undefined,
+          err instanceof UncertainDeliveryError ? null : claimedAt,
         );
         queueMsg.ack();
         if (bounceCount >= 5 && attempted >= MIN_FOR_RATE_CHECK) {
@@ -266,15 +286,19 @@ async function processJobMessages(
     } finally {
       // Held quota is released only once the send result is logged (or the send
       // is abandoned), so an abort elsewhere cannot free in-flight capacity.
-      await releaseSendReservation(env, sendJobId, m.recipientEmail);
+      await releaseSendReservation(env, sendJobId, m.recipientEmail, m.queuedAt);
     }
   }
-  if (attempted > 0 || aborted)
+  if (attempted > 0 || aborted) {
     await env.DB.prepare(
-      `UPDATE send_jobs SET sent_count=sent_count+?,bounce_count=bounce_count+?,status=CASE WHEN status IN ('pending','sending') THEN ? ELSE status END WHERE id=?`,
+      // Ett nytt försök med ett annat mailkonto stoppas inte av det gamla.
+      `UPDATE send_jobs SET status=CASE WHEN status IN ('pending','sending') THEN ? ELSE status END
+        WHERE id=? AND mail_credential_id=?`,
     )
-      .bind(sentCount, bounceCount, aborted ? "aborted" : "sending", sendJobId)
+      .bind(aborted ? "aborted" : "sending", sendJobId, credentialId)
       .run();
+  }
+  await env.DB.prepare(REFRESH_COUNTS_SQL).bind(sendJobId).run();
   await maybeFinishJob(env, sendJobId);
 }
 
@@ -357,6 +381,23 @@ async function refreshAndPersistMicrosoftToken(
     oauth_token_expires_at: fresh.expiresAt,
   };
 }
+async function claimDelivery(
+  env: Env,
+  sendJobId: string,
+  email: string,
+  queuedAt: number,
+): Promise<number | null> {
+  const claimedAt = Date.now();
+  const claimed = await env.DB.prepare(
+    `UPDATE send_job_recipients SET attempted_at = ?
+      WHERE send_job_id = ? AND recipient_email = ? AND status = 'queued' AND queued_at = ?
+        AND attempted_at IS NULL
+        AND EXISTS (SELECT 1 FROM send_jobs WHERE id = ? AND status IN ('pending', 'sending'))`,
+  )
+    .bind(claimedAt, sendJobId, email, queuedAt, sendJobId)
+    .run();
+  return claimed.meta.changes === 1 ? claimedAt : null;
+}
 async function logSend(
   env: Env,
   m: SendJobMessage,
@@ -364,18 +405,44 @@ async function logSend(
   error: string | null,
   markRecipientDead = false,
   shareOutcome = false,
+  logId = randomId(),
+  // Anspråket på en leverans som säkert inte gick iväg; null när den kan ha gjort det.
+  failedClaim: number | null = null,
 ): Promise<void> {
   const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO send_log (id,send_job_id,account_id,recipient_email,status,error,sent_at) VALUES (?,?,?,?,?,?,?)",
-  )
-    .bind(randomId(), m.sendJobId, m.accountId, m.recipientEmail, status, error, now)
-    .run();
-  await env.DB.prepare(
-    "UPDATE send_job_recipients SET status=?,finished_at=?,error=? WHERE send_job_id=? AND recipient_email=?",
-  )
-    .bind(status, now, error, m.sendJobId, m.recipientEmail)
-    .run();
+  const log = env.DB.prepare(
+    `INSERT OR IGNORE INTO send_log (id,send_job_id,account_id,recipient_email,status,error,sent_at)
+     VALUES (?1,?2,?3,CASE WHEN EXISTS (SELECT 1 FROM send_jobs WHERE id=?2 AND deleted_at IS NOT NULL) THEN '' ELSE ?4 END,?5,?6,?7)`,
+  ).bind(logId, m.sendJobId, m.accountId, m.recipientEmail, status, error, now);
+  // Vid ett säkert misslyckande tas märkningen bort i samma skrivning, så att
+  // ett nytt försök inte kan hinna emellan.
+  const row = env.DB.prepare(
+    `UPDATE send_job_recipients SET status=?1,finished_at=?2,error=?3,
+       attempted_at=CASE WHEN ?4 THEN NULL ELSE attempted_at END
+      WHERE send_job_id=?5 AND recipient_email=?6`,
+  ).bind(
+    status,
+    now,
+    error,
+    failedClaim === null ? 0 : 1,
+    m.sendJobId,
+    m.recipientEmail,
+  );
+  if (status === "ok") {
+    // En leverans loggas först: loggen är beviset även om raden inte kan skrivas.
+    await log.run();
+    await row.run();
+  } else {
+    // Raden skrivs först, så att utfallet finns även om loggen inte går att skriva.
+    // Går raden inte att skriva görs ett nytt försök, om brevet säkert inte gick iväg.
+    if (failedClaim === null) await row.run();
+    else await orClearAttempt(env, m, error ?? "", failedClaim, () => row.run());
+    try {
+      await withRetries(() => log.run());
+    } catch (logError) {
+      console.error("send log write failed", logError);
+    }
+  }
   // Outcomes from a user-supplied SMTP server must not change the contact
   // registry shared by every account.
   if (!shareOutcome) return;
@@ -392,22 +459,57 @@ async function logSend(
       .bind(now, m.recipientEmail)
       .run();
 }
-async function recordTransientSendError(env: Env, m: SendJobMessage, error: string): Promise<void> {
-  await env.DB.prepare(
-    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND recipient_email=? AND status='queued'",
-  )
-    .bind(error.slice(0, 300), m.sendJobId, m.recipientEmail)
-    .run();
+// Säkert fel före leverans: den egna märkningen tas bort, och en köad rad får felet.
+function clearAttemptStatement(env: Env, m: SendJobMessage, error: string, claimedAt: number) {
+  return env.DB.prepare(
+    `UPDATE send_job_recipients
+        SET attempted_at = NULL, error = CASE WHEN status = 'queued' THEN ? ELSE error END
+      WHERE send_job_id = ? AND recipient_email = ? AND attempted_at = ?`,
+  ).bind(error.slice(0, 300), m.sendJobId, m.recipientEmail, claimedAt);
 }
-async function recordBlockingSendError(env: Env, m: SendJobMessage, error: string): Promise<void> {
-  await env.DB.prepare(
-    "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND recipient_email=? AND status='queued'",
-  )
-    .bind(error.slice(0, 300), m.sendJobId, m.recipientEmail)
-    .run();
-  await markJobAborted(env, m.sendJobId, error, m.mailCredentialId);
+async function withRetries(write: () => Promise<unknown>): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      await write();
+      return;
+    } catch (error) {
+      if (tries >= 3) throw error;
+      await sleep(200 * tries);
+    }
+  }
 }
-async function markJobAborted(env: Env, sendJobId: string, reason: string, credentialId: string): Promise<void> {
+// Märkningen ska inte bli kvar på ett brev som säkert inte gick iväg. Ligger
+// databasen nere längre än omförsöken räknas brevet ändå som osäkert och skickas
+// inte om, hellre än att riskera två brev.
+function clearAttempt(env: Env, m: SendJobMessage, error: string, claimedAt: number) {
+  return withRetries(() => clearAttemptStatement(env, m, error, claimedAt).run());
+}
+// Misslyckas skrivningen ska kön kunna försöka igen, inte fastna på märkningen.
+async function orClearAttempt(
+  env: Env,
+  m: SendJobMessage,
+  error: string,
+  claimedAt: number,
+  write: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await write();
+  } catch (writeError) {
+    try {
+      await clearAttempt(env, m, error, claimedAt);
+    } catch (clearError) {
+      console.error("delivery mark could not be cleared", clearError);
+    }
+    throw writeError;
+  }
+}
+async function markJobAborted(
+  env: Env,
+  sendJobId: string,
+  reason: string,
+  credentialId: string,
+  alsoWrite: D1PreparedStatement[] = [],
+): Promise<void> {
   await env.DB.batch([
     env.DB.prepare(
       "UPDATE send_jobs SET status='aborted',finished_at=? WHERE id=? AND mail_credential_id=? AND status IN ('pending','sending')",
@@ -415,22 +517,10 @@ async function markJobAborted(env: Env, sendJobId: string, reason: string, crede
     env.DB.prepare(
       "UPDATE send_job_recipients SET error=? WHERE send_job_id=? AND status='queued' AND EXISTS (SELECT 1 FROM send_jobs WHERE id=? AND mail_credential_id=? AND status='aborted')",
     ).bind(reason.slice(0, 300), sendJobId, sendJobId, credentialId),
+    ...alsoWrite,
   ]);
 }
 async function maybeFinishJob(env: Env, sendJobId: string): Promise<void> {
-  const job = await env.DB.prepare(
-    "SELECT total_recipients,sent_count,bounce_count,status FROM send_jobs WHERE id=?",
-  )
-    .bind(sendJobId)
-    .first<{
-      total_recipients: number;
-      sent_count: number;
-      bounce_count: number;
-      status: string;
-    }>();
-  if (!job || job.status === "aborted") return;
-  if (job.sent_count + job.bounce_count >= job.total_recipients)
-    await env.DB.prepare("UPDATE send_jobs SET status='done',finished_at=? WHERE id=?")
-      .bind(Date.now(), sendJobId)
-      .run();
+  // Ett avbrutet eller stoppat utskick blir aldrig "klart" av en sen omgång.
+  await env.DB.prepare(FINISH_JOB_SQL).bind(Date.now(), sendJobId).run();
 }

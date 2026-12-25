@@ -18,191 +18,190 @@ registerHooks({
   },
 });
 const { handleSetup, resetSetupCaches, setupPending, storedEnvOverrides } = await import("../src/setup.ts");
-const { resetAccessKeyCache } = await import("../src/access-jwt.ts");
-const { deriveKey, encryptSecret, toBase64 } = await import("../../shared/crypto.ts");
+const { toBase64 } = await import("../../shared/crypto.ts");
 
 const url = (path: string) => new URL(`https://letters.example.com${path}`);
-const request = (path: string, method = "GET") => new Request(url(path), { method });
-const configured = {
-  ACCESS_TEAM_DOMAIN: "example.cloudflareaccess.com",
-  ACCESS_AUD: "aud-tag-1",
-} as unknown as Env;
-
-test("other paths are not the wizard's", async () => {
-  assert.equal(await handleSetup(request("/api/me"), {} as Env, url("/api/me")), null);
-  assert.equal(await handleSetup(request("/"), {} as Env, url("/")), null);
-});
-
-test("the wizard does not exist without Access settings", async () => {
-  for (const path of ["/setup", "/setup.js", "/api/setup/status", "/api/setup/admin"]) {
-    const response = await handleSetup(request(path), {} as Env, url(path));
-    assert.equal(response?.status, 404, path);
-  }
-});
-
-test("a request without a valid Access token is refused before anything else runs", async () => {
-  // The database is never touched: a missing token ends the request first.
-  for (const path of ["/setup", "/setup.html", "/setup.js", "/api/setup/status", "/api/setup/mail"]) {
-    const response = await handleSetup(request(path, path.includes("mail") ? "POST" : "GET"), configured, url(path));
-    assert.equal(response?.status, 403, path);
-  }
-});
-
-// --- with a valid Access token and a small fake database -------------------------------
-
-const pair = (await crypto.subtle.generateKey(
-  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
-  true,
-  ["sign", "verify"],
-)) as CryptoKeyPair;
-const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
-const b64url = (value: string | Uint8Array) =>
-  toBase64(typeof value === "string" ? new TextEncoder().encode(value) : value)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-async function accessToken() {
-  const head = b64url(JSON.stringify({ alg: "RS256", kid: "k1" }));
-  const body = b64url(
-    JSON.stringify({
-      aud: ["aud-tag-1"],
-      iss: "https://example.cloudflareaccess.com",
-      exp: Math.floor(Date.now() / 1000) + 600,
-      email: "admin@example.com",
-    }),
-  );
-  const sig = new Uint8Array(
-    await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(`${head}.${body}`)),
-  );
-  return `${head}.${body}.${b64url(sig)}`;
-}
-
+const CODE = "a-setup-code-only-the-owner-knows";
 const MAIL_KEY = toBase64(crypto.getRandomValues(new Uint8Array(32)));
 
-function fakeEnv(state: { admin: boolean; existing: boolean; stored?: string }) {
-  const inserts: unknown[][] = [];
+const later = <T>(work: () => T) => () => Promise.resolve().then(work);
+
+function fakeEnv(extra: Partial<Env> = {}) {
+  const state = { admin: false, users: false, inserts: 0, settings: new Map<string, string>(), attempts: 0 };
+  const account = { id: "new-id", email: "boss@example.com", is_admin: 1, disabled: 0, security_version: 0 };
   const kv = new Map<string, string>();
-  const account = { id: "new-id", email: "boss@example.com", is_admin: 1, disabled: 0 };
   const statement = (sql: string) => {
     const bound = (...args: unknown[]) => ({
-      first: async () => {
+      first: later(() => {
         if (sql.includes("is_admin = 1")) return state.admin ? { found: 1 } : null;
-        if (sql.includes("LOWER(TRIM(email))")) return state.existing || inserts.length ? account : null;
-        if (sql.includes("FROM app_settings")) return state.stored ? { value: state.stored } : null;
+        if (sql === "SELECT 1 AS found FROM accounts LIMIT 1") return state.users ? { found: 1 } : null;
+        if (sql.startsWith("SELECT value FROM app_settings")) {
+          const value = state.settings.get(args[0] as string);
+          return value ? { value } : null;
+        }
+        if (sql.includes("LOWER(TRIM(email))")) return state.inserts ? account : null;
+        if (sql.startsWith("SELECT * FROM accounts WHERE id")) return account;
         return null;
-      },
-      run: async () => {
-        if (sql.includes("INSERT INTO accounts")) inserts.push(args);
-        return { meta: { changes: state.admin ? 0 : 1 } };
-      },
+      }),
+      run: later(() => {
+        if (sql.startsWith("INSERT INTO accounts")) {
+          state.inserts++;
+          state.admin = true;
+        }
+        if (sql.startsWith("INSERT INTO app_settings")) state.settings.set(args[0] as string, args[1] as string);
+        return { meta: { changes: 1 } };
+      }),
+      all: later(() => ({ results: [] })),
     });
-    return { bind: bound, first: bound().first, run: bound().run };
+    return { bind: bound, ...bound() };
   };
   const env = {
-    ...configured,
+    SETUP_CODE: CODE,
     MAIL_CRED_KEY: MAIL_KEY,
-    ADMIN_EMAIL: "admin@example.com",
-    DB: { prepare: statement },
-    SESSIONS: { get: async (k: string) => kv.get(k) ?? null, put: async (k: string, v: string) => void kv.set(k, v) },
+    DB: { prepare: statement, batch: later(() => []) },
+    SESSIONS: {
+      get: (key: string) => Promise.resolve(kv.get(key) ?? null),
+      put: (key: string, value: string) => {
+        kv.set(key, value);
+        return Promise.resolve();
+      },
+      delete: (key: string) => {
+        kv.delete(key);
+        return Promise.resolve();
+      },
+    },
+    RATE_LIMITER: {
+      idFromName: () => "id",
+      get: () => ({ fetch: later(() => Response.json({ granted: ++state.attempts <= 10, allowed: state.attempts <= 10 })) }),
+    },
+    ASSETS: { fetch: later(() => new Response("<html></html>")) },
+    ...extra,
   } as unknown as Env;
-  return { env, inserts, kv };
+  return { env, state };
 }
 
-async function call(env: Env, path: string, method: string, body?: unknown) {
-  const req = new Request(url(path), {
-    method,
-    headers: { "Cf-Access-Jwt-Assertion": await accessToken(), "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  return handleSetup(req, env, url(path));
+async function call(env: Env, path: string, body?: unknown, cookie = "") {
+  const response = await handleSetup(
+    new Request(url(path), {
+      method: body ? "POST" : "GET",
+      headers: cookie ? { Cookie: cookie } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+    env,
+    url(path),
+  );
+  assert.ok(response);
+  return response;
 }
 
-test.beforeEach(() => {
-  resetSetupCaches();
-  resetAccessKeyCache();
-  globalThis.fetch = (async () =>
-    Response.json({ keys: [{ kid: "k1", kty: "RSA", n: jwk.n, e: jwk.e }] })) as typeof fetch;
+const admin = { code: CODE, email: "boss@example.com", password: crypto.randomUUID() };
+const session = (response: Response) => response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+
+test.beforeEach(() => resetSetupCaches());
+
+test("other paths are not the wizard's", async () => {
+  assert.equal(await handleSetup(new Request(url("/api/me")), {} as Env, url("/api/me")), null);
 });
 
-test("the first administrator is created and signed in", async () => {
-  const { env, inserts, kv } = fakeEnv({ admin: false, existing: false });
-  const response = await call(env, "/api/setup/admin", "POST", {
-    email: "Admin@Example.com",
-    password: "a long enough password",
-  });
-  assert.equal(response?.status, 200);
-  assert.equal(inserts.length, 1);
-  assert.match(response?.headers.get("Set-Cookie") ?? "", /^session=[^;]+; HttpOnly; Secure/);
-  assert.ok([...kv.keys()].some((key) => key.startsWith("session:")));
-});
-
-test("the administrator must be the person Access let in", async () => {
-  const { env, inserts } = fakeEnv({ admin: false, existing: false });
-  const response = await call(env, "/api/setup/admin", "POST", {
-    email: "someone-else@example.com",
-    password: "a long enough password",
-  });
-  assert.equal(response?.status, 400);
-  assert.equal(inserts.length, 0);
-});
-
-test("an Access identity that is not in ADMIN_EMAIL cannot become the administrator", async () => {
-  const { env, inserts } = fakeEnv({ admin: false, existing: false });
-  (env as unknown as { ADMIN_EMAIL: string }).ADMIN_EMAIL = "owner@example.com";
-  const response = await call(env, "/api/setup/admin", "POST", {
-    email: "admin@example.com",
-    password: "a long enough password",
-  });
-  assert.equal(response?.status, 400);
-  assert.equal(inserts.length, 0);
-});
-
-test("mail settings need a signed-in administrator, even before one exists", async () => {
-  const { env } = fakeEnv({ admin: false, existing: false });
-  const response = await call(env, "/api/setup/mail", "POST", { kind: "resend", from: "a@example.com", resendApiKey: "re_x" });
-  assert.equal(response?.status, 403);
-});
-
-test("an existing account is never promoted and a short password is refused", async () => {
-  const taken = fakeEnv({ admin: false, existing: true });
-  const refused = await call(taken.env, "/api/setup/admin", "POST", {
-    email: "admin@example.com",
-    password: "a long enough password",
-  });
-  assert.equal(refused?.status, 400);
-  assert.equal(taken.inserts.length, 0);
-  const short = fakeEnv({ admin: false, existing: false });
-  assert.equal((await call(short.env, "/api/setup/admin", "POST", { email: "admin@example.com", password: "short" }))?.status, 400);
-  assert.equal(short.inserts.length, 0);
-});
-
-test("once an administrator exists, Access alone is not enough", async () => {
-  const { env } = fakeEnv({ admin: true, existing: false });
-  assert.equal((await call(env, "/api/setup/status", "GET"))?.status, 403);
-  assert.equal((await call(env, "/api/setup/admin", "POST", { email: "a@example.com", password: "a long enough password" }))?.status, 403);
-});
-
-test("saved mail settings fill in only what the build left empty", async () => {
-  const stored = await encryptSecret(
-    JSON.stringify({ kind: "smtp", from: "noreply@example.com", smtp: { host: "smtp.example.com", port: 465, user: "u", password: "p" } }),
-    await deriveKey(MAIL_KEY, "app-settings"),
-  );
-  const base = fakeEnv({ admin: true, existing: false, stored }).env as unknown as Record<string, unknown>;
-  // The build's default port must not be mixed with the saved host.
-  resetSetupCaches();
-  const filled = await storedEnvOverrides({ ...base, SYSTEM_SMTP_PORT: "587", SYSTEM_SMTP_HOST: "" } as unknown as Env);
-  assert.deepEqual(
-    [filled.SYSTEM_SMTP_HOST, filled.SYSTEM_SMTP_PORT, filled.SYSTEM_FROM_ADDRESS],
-    ["smtp.example.com", "465", "noreply@example.com"],
-  );
-  // A provider set at build time wins as a whole.
-  resetSetupCaches();
-  const kept = await storedEnvOverrides({ ...base, RESEND_API_KEY: "re_build", SYSTEM_FROM_ADDRESS: "build@example.com" } as unknown as Env);
-  assert.deepEqual(kept, {});
-});
-
-test("the front page only leads to the wizard when ADMIN_EMAIL can pass it", async () => {
-  const { env } = fakeEnv({ admin: false, existing: false });
+test("the wizard reveals nothing but whether a code exists before there is an administrator", async () => {
+  const { env } = fakeEnv();
   assert.equal(await setupPending(env), true);
-  assert.equal(await setupPending({ ...env, ADMIN_EMAIL: "" } as Env), false);
+  assert.deepEqual(await (await call(env, "/api/setup/status")).json(), { hasAdmin: false, codeConfigured: true });
+  assert.equal((await call(env, "/setup")).status, 200);
+});
+
+test("the first administrator needs the setup code", async () => {
+  const { env, state } = fakeEnv();
+  for (const code of [undefined, "", "wrong-setup-code-123456"]) {
+    const response = await call(env, "/api/setup/admin", { ...admin, code });
+    assert.equal(response.status, 400, String(code));
+  }
+  assert.equal(state.inserts, 0);
+  assert.equal((await call(env, "/api/setup/mail", { kind: "smtp" })).status, 403);
+});
+
+test("without a long enough SETUP_CODE nobody can claim the installation", async () => {
+  for (const SETUP_CODE of [undefined, "", "short"]) {
+    resetSetupCaches();
+    const { env, state } = fakeEnv({ SETUP_CODE });
+    assert.equal((await call(env, "/api/setup/admin", { ...admin, code: SETUP_CODE })).status, 400);
+    assert.equal(state.inserts, 0);
+  }
+});
+
+test("the code creates one administrator, saves the address and then stops working", async () => {
+  const { env, state } = fakeEnv();
+  const created = await call(env, "/api/setup/admin", admin);
+  assert.equal(created.status, 200);
+  assert.equal(state.inserts, 1);
+  assert.equal((await storedEnvOverrides(env)).PUBLIC_HOST, "letters.example.com");
+  assert.equal((await call(env, "/api/setup/admin", admin)).status, 403, "the code alone gives nothing afterwards");
+  assert.equal((await call(env, "/setup")).status, 302);
+  assert.equal((await call(env, "/api/setup/admin", admin, session(created))).status, 404);
+});
+
+test("an administrator can update settings; empty fields keep them and secrets stay private", async () => {
+  const { env } = fakeEnv();
+  const cookie = session(await call(env, "/api/setup/admin", admin));
+  const save = (body: unknown) => call(env, "/api/setup/settings", body, cookie);
+  assert.equal((await save({ turnstileSiteKey: "site-key", turnstileSecret: "secret-key" })).status, 200);
+  assert.equal((await save({ publicHost: "brev.example.com" })).status, 200);
+  const values = await storedEnvOverrides(env);
+  assert.equal(values.PUBLIC_HOST, "brev.example.com");
+  assert.equal(values.TURNSTILE_SECRET, "secret-key");
+  assert.equal(values.TURNSTILE_HOSTNAMES, "brev.example.com");
+  const status = await (await call(env, "/api/setup/status", undefined, cookie)).text();
+  assert.match(status, /"turnstile":true/);
+  assert.doesNotMatch(status, /secret-key/);
+  assert.equal((await save({ publicHost: "https://evil.example/x" })).status, 400);
+});
+
+test("values from the environment win over the wizard", async () => {
+  const { env } = fakeEnv({ PUBLIC_HOST: "env.example.com", TURNSTILE_SECRET: "env-secret" });
+  const cookie = session(await call(env, "/api/setup/admin", admin));
+  await call(env, "/api/setup/settings", { publicHost: "other.example.com", turnstileSiteKey: "k", turnstileSecret: "s" }, cookie);
+  const values = await storedEnvOverrides(env);
+  assert.equal(typeof values.PUBLIC_HOST, "undefined");
+  assert.equal(typeof values.TURNSTILE_SECRET, "undefined");
+});
+
+test("the container's Turnstile off switch can be replaced from the wizard", async () => {
+  const { env } = fakeEnv({ TURNSTILE_SECRET: "off" });
+  const cookie = session(await call(env, "/api/setup/admin", admin));
+  await call(env, "/api/setup/settings", { turnstileSiteKey: "k", turnstileSecret: "s" }, cookie);
+  assert.equal((await storedEnvOverrides(env)).TURNSTILE_SECRET, "s");
+});
+
+test("Microsoft mail linking uses the same redirect address in both steps", async (context) => {
+  const { exchangeMicrosoftMailCode, getMicrosoftMailAuthorizeUrl } = await import("../../shared/graph-mail.ts");
+  const expected = "https://brev.example.com/api/oauth-mail/microsoft/callback";
+  const authorize = new URL(getMicrosoftMailAuthorizeUrl("id", "state", "https://brev.example.com"));
+  assert.equal(authorize.searchParams.get("redirect_uri"), expected);
+  let sent = "";
+  context.mock.method(globalThis, "fetch", (_input: unknown, init?: RequestInit) => {
+    sent ||= new URLSearchParams(init?.body as URLSearchParams).get("redirect_uri") ?? "";
+    return Promise.resolve(new Response("nej", { status: 400 }));
+  });
+  await assert.rejects(exchangeMicrosoftMailCode("id", "secret", "code", "https://brev.example.com"));
+  assert.equal(sent, expected);
+});
+
+test("an installation with users but no administrator keeps working", async () => {
+  const { env, state } = fakeEnv();
+  state.users = true;
+  assert.equal(await setupPending(env), false);
+});
+
+test("saved values can be removed, and a site key alone complements an environment secret", async () => {
+  const { env } = fakeEnv({ TURNSTILE_SECRET: "off" });
+  const cookie = session(await call(env, "/api/setup/admin", admin));
+  const save = (body: unknown) => call(env, "/api/setup/settings", body, cookie);
+  await save({ turnstileSiteKey: "k", turnstileSecret: "s" });
+  await save({ clearTurnstile: "1" });
+  assert.equal(typeof (await storedEnvOverrides(env)).TURNSTILE_SECRET, "undefined");
+  resetSetupCaches();
+  const other = fakeEnv({ TURNSTILE_SECRET: "env-secret" }).env;
+  const otherCookie = session(await call(other, "/api/setup/admin", admin));
+  await call(other, "/api/setup/settings", { turnstileSiteKey: "site" }, otherCookie);
+  assert.equal((await storedEnvOverrides(other)).TURNSTILE_SITE_KEY, "site");
 });

@@ -1,18 +1,18 @@
-// The setup wizard: creates the first administrator and saves the system mail
-// settings from the browser. It answers only requests that carry a valid
-// Cloudflare Access token (src/access-jwt.ts), and only while no administrator
-// exists, or to a signed-in administrator who runs it again.
+// Installationsguiden: skapar den första administratören och sparar appens
+// inställningar från webbläsaren. Den första administratören kräver
+// installationskoden SETUP_CODE, som bara ägaren av installationen kan se.
+// Därefter svarar guiden bara en inloggad administratör.
 import {
   decryptSecret,
   deriveKey,
   encryptSecret,
   hashPassword,
   randomId,
+  sha256Hex,
+  timingSafeEqual,
 } from "../../shared/crypto";
 import { validateMailboxAddress, assertNoControlCharacters } from "../../shared/input-safety";
 import { testSmtpAuth } from "../../shared/smtp";
-import { accessConfigured, verifyAccessJwt } from "./access-jwt";
-import { adminEmails } from "./access-admin";
 import { getSessionContext, writeSession } from "./auth";
 import { getAccountByEmail, type Env } from "./db";
 import { validateGenericSmtpEndpoint } from "./mail-credentials";
@@ -20,8 +20,20 @@ import { publicMessage } from "./public-error";
 import { enforceAttemptLimit } from "./rate-limit";
 
 const SETTINGS_KEY = "system_mail";
+const APP_KEY = "app";
+// Kortare koder går att gissa sig till.
+const MIN_CODE_LENGTH = 16;
+const HOST_LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
+
+/** Ett värdnamn med valfri port, till exempel brev.example.com eller localhost:8787. */
+function isHostname(value: string): boolean {
+  const [name, port, ...rest] = value.split(":");
+  if (rest.length || name.length > 253 || (port !== undefined && !/^\d{1,5}$/.test(port))) return false;
+  return name.split(".").every((label) => HOST_LABEL.test(label));
+}
+
+const textField = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const PAGES = new Set(["/setup", "/setup.html", "/setup.js"]);
-const CONFIGURED_HOST = "__PUBLIC_HOST__";
 const ADMIN_TTL_MS = 10 * 60 * 1000;
 const NO_ADMIN_TTL_MS = 10 * 1000;
 // Short, because another Worker instance does not see a save until its copy expires.
@@ -42,6 +54,16 @@ interface StoredMail {
   notifyEmail?: string;
   smtp?: { host: string; port: number; user: string; password: string };
   resendApiKey?: string;
+}
+
+interface StoredApp {
+  publicHost?: string;
+  turnstileSiteKey?: string;
+  turnstileSecret?: string;
+  googleClientId?: string;
+  googleClientSecret?: string;
+  microsoftClientId?: string;
+  microsoftClientSecret?: string;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -74,12 +96,14 @@ export async function hasAdminAccount(env: Env): Promise<boolean> {
   return adminCache.value;
 }
 
-/** True while the wizard is on and still waiting for the first administrator. */
+/**
+ * True for a new installation: no administrator and no accounts at all. An
+ * installation that already has users keeps working without one.
+ */
 export async function setupPending(env: Env): Promise<boolean> {
-  // Without an ADMIN_EMAIL nobody can pass the wizard, so it counts as off.
-  if (!accessConfigured(env) || adminEmails(env).length === 0) return false;
   try {
-    return !(await hasAdminAccount(env));
+    if (await hasAdminAccount(env)) return false;
+    return !(await env.DB.prepare("SELECT 1 AS found FROM accounts LIMIT 1").first());
   } catch {
     return false; // Migrations not applied yet: do not trap visitors on the wizard.
   }
@@ -89,45 +113,108 @@ async function settingsKey(env: Env): Promise<string> {
   return deriveKey(env.MAIL_CRED_KEY, "app-settings");
 }
 
-async function readMail(env: Env): Promise<StoredMail | null> {
+async function readSetting<T>(env: Env, key: string): Promise<T | null> {
   const row = await env.DB.prepare("SELECT value FROM app_settings WHERE key = ?")
-    .bind(SETTINGS_KEY)
+    .bind(key)
     .first<{ value: string }>();
   if (!row) return null;
-  return JSON.parse(await decryptSecret(row.value, await settingsKey(env))) as StoredMail;
+  return JSON.parse(await decryptSecret(row.value, await settingsKey(env))) as T;
 }
 
-/** Values the wizard saved, for the settings the build left empty. */
-export async function storedEnvOverrides(env: Env): Promise<Record<string, string>> {
+async function writeSetting(env: Env, key: string, value: unknown): Promise<void> {
+  const encrypted = await encryptSecret(JSON.stringify(value), await settingsKey(env));
+  // The write itself requires an administrator to exist, whatever any cache said.
+  const saved = await env.DB.prepare(
+    `INSERT INTO app_settings (key, value, updated_at)
+     SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE is_admin = 1 AND deletion_requested_at IS NULL)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  )
+    .bind(key, encrypted, Date.now())
+    .run();
+  if ((saved.meta.changes ?? 0) < 1) throw new Error("Det finns ingen administratör än");
+  overridesCache = null;
+}
+
+const readMail = (env: Env) => readSetting<StoredMail>(env, SETTINGS_KEY);
+const readApp = (env: Env) => readSetting<StoredApp>(env, APP_KEY);
+
+type Overrides = Record<string, string>;
+
+function fill(env: Env, overrides: Overrides, name: keyof Env, value: string | undefined): void {
+  if (value && !env[name]) overrides[name] = value;
+}
+
+function mailOverrides(env: Env, mail: StoredMail, overrides: Overrides): void {
+  fill(env, overrides, "SYSTEM_FROM_ADDRESS", mail.from);
+  fill(env, overrides, "FEEDBACK_NOTIFY_EMAIL", mail.notifyEmail);
+  // A mail provider set at build time wins as a whole; the build's default
+  // SMTP port must not be mixed with a host saved here.
+  if (env.RESEND_API_KEY || env.SYSTEM_SMTP_HOST) return;
+  if (mail.kind === "resend" && mail.resendApiKey) overrides.RESEND_API_KEY = mail.resendApiKey;
+  else if (mail.smtp) {
+    overrides.SYSTEM_SMTP_HOST = mail.smtp.host;
+    overrides.SYSTEM_SMTP_PORT = String(mail.smtp.port);
+    overrides.SYSTEM_SMTP_USER = mail.smtp.user;
+    overrides.SYSTEM_SMTP_PASSWORD = mail.smtp.password;
+  }
+}
+
+/** Turnstile is set by the environment when it has a real secret; "off" is the container's default. */
+const turnstileFromEnv = (env: Env) => Boolean(env.TURNSTILE_SECRET && env.TURNSTILE_SECRET !== "off");
+
+function appOverrides(env: Env, app: StoredApp, overrides: Overrides): void {
+  fill(env, overrides, "PUBLIC_HOST", app.publicHost);
+  fill(env, overrides, "OAUTH_GOOGLE_CLIENT_ID", app.googleClientId);
+  fill(env, overrides, "OAUTH_GOOGLE_CLIENT_SECRET", app.googleClientSecret);
+  fill(env, overrides, "OAUTH_MICROSOFT_CLIENT_ID", app.microsoftClientId);
+  fill(env, overrides, "OAUTH_MICROSOFT_CLIENT_SECRET", app.microsoftClientSecret);
+  if (turnstileFromEnv(env)) fill(env, overrides, "TURNSTILE_SITE_KEY", app.turnstileSiteKey);
+  else if (app.turnstileSiteKey && app.turnstileSecret) {
+    overrides.TURNSTILE_SITE_KEY = app.turnstileSiteKey;
+    overrides.TURNSTILE_SECRET = app.turnstileSecret;
+  } else return;
+  // Utan känd adress nås appen bara lokalt, precis som när PUBLIC_HOST hade localhost som standard.
+  const host = env.TURNSTILE_HOSTNAMES || env.PUBLIC_HOST || app.publicHost || "localhost";
+  overrides.TURNSTILE_HOSTNAMES = host.replace(/:\d+$/, "");
+}
+
+/** Values the wizard saved, for the settings the environment left empty. */
+export async function storedEnvOverrides(env: Env): Promise<Overrides> {
   if (overridesCache && Date.now() - overridesCache.at < OVERRIDES_TTL_MS) return overridesCache.value;
-  const overrides: Record<string, string> = {};
+  const overrides: Overrides = {};
   try {
     if (env.MAIL_CRED_KEY) {
       const mail = await readMail(env);
-      if (mail) {
-        const set = (name: keyof Env, value: string | undefined) => {
-          if (value && !env[name]) overrides[name] = value;
-        };
-        set("SYSTEM_FROM_ADDRESS", mail.from);
-        set("FEEDBACK_NOTIFY_EMAIL", mail.notifyEmail);
-        // A mail provider set at build time wins as a whole; the build's default
-        // SMTP port must not be mixed with a host saved here.
-        if (!env.RESEND_API_KEY && !env.SYSTEM_SMTP_HOST) {
-          if (mail.kind === "resend" && mail.resendApiKey) overrides.RESEND_API_KEY = mail.resendApiKey;
-          else if (mail.smtp) {
-            overrides.SYSTEM_SMTP_HOST = mail.smtp.host;
-            overrides.SYSTEM_SMTP_PORT = String(mail.smtp.port);
-            overrides.SYSTEM_SMTP_USER = mail.smtp.user;
-            overrides.SYSTEM_SMTP_PASSWORD = mail.smtp.password;
-          }
-        }
-      }
+      if (mail) mailOverrides(env, mail, overrides);
+      const app = await readApp(env);
+      if (app) appOverrides(env, app, overrides);
     }
   } catch {
-    // No table yet, or an unreadable value: the build's own settings apply.
+    // No table yet, or an unreadable value: the environment's own settings apply.
   }
   overridesCache = { value: overrides, at: Date.now() };
   return overrides;
+}
+
+/** The environment with the wizard's values filled in. */
+export async function withStoredSettings(env: Env): Promise<Env> {
+  const overrides = await storedEnvOverrides(env);
+  return Object.keys(overrides).length ? Object.assign(Object.create(env) as Env, overrides) : env;
+}
+
+const codeConfigured = (env: Env) => (env.SETUP_CODE?.trim().length ?? 0) >= MIN_CODE_LENGTH;
+
+async function requireSetupCode(req: Request, env: Env, given: unknown): Promise<void> {
+  if (!codeConfigured(env))
+    throw new Error(`SETUP_CODE saknas eller är kortare än ${MIN_CODE_LENGTH} tecken`);
+  // Per avsändare, så att någon annans gissningar inte låser ute ägaren.
+  await enforceAttemptLimit(env, "setup-code", req.headers.get("CF-Connecting-IP") ?? "local", {
+    max: 10,
+    windowSeconds: 3600,
+  });
+  const expected = await sha256Hex((env.SETUP_CODE as string).trim());
+  const actual = await sha256Hex(typeof given === "string" ? given.trim() : "");
+  if (!timingSafeEqual(expected, actual)) throw new Error("Fel installationskod");
 }
 
 async function adminSession(req: Request, env: Env): Promise<boolean> {
@@ -138,18 +225,11 @@ async function adminSession(req: Request, env: Env): Promise<boolean> {
 async function createAdmin(
   env: Env,
   input: { email?: unknown; password?: unknown },
-  accessIdentity: string,
 ): Promise<string> {
   if (typeof input.email !== "string" || typeof input.password !== "string")
     throw new Error("E-postadress och lösenord krävs");
   const email = validateMailboxAddress(input.email, "e-postadress").toLocaleLowerCase("sv-SE");
   if (email.length > 254) throw new Error("E-postadressen är för lång");
-  // The administrator is the person Access let in, not whoever types an address.
-  if (email !== accessIdentity.toLocaleLowerCase("sv-SE"))
-    throw new Error("Adressen måste vara samma som du loggade in med i Cloudflare Access");
-  // And only an address listed in ADMIN_EMAIL, as when signing in at /admin.
-  if (!adminEmails(env).includes(email))
-    throw new Error("Adressen finns inte i ADMIN_EMAIL");
   if (input.password.length < 12 || input.password.length > 1024)
     throw new Error("Lösenordet måste vara minst 12 tecken");
   // An account that already exists is never promoted: it may have been
@@ -194,89 +274,132 @@ async function saveMail(env: Env, input: Record<string, unknown>) {
   } else {
     throw new Error("Välj SMTP eller Resend");
   }
-  const encrypted = await encryptSecret(JSON.stringify(mail), await settingsKey(env));
-  // The write itself requires an administrator to exist, whatever any cache said.
-  const saved = await env.DB.prepare(
-    `INSERT INTO app_settings (key, value, updated_at)
-     SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE is_admin = 1 AND deletion_requested_at IS NULL)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-  )
-    .bind(SETTINGS_KEY, encrypted, Date.now())
-    .run();
-  if ((saved.meta.changes ?? 0) < 1) throw new Error("Det finns ingen administratör än");
-  overridesCache = null;
+  await writeSetting(env, SETTINGS_KEY, mail);
 }
 
-async function status(req: Request, env: Env, url: URL, identity: string) {
-  const admin = await hasAdminAccount(env);
+const APP_FIELDS = [
+  "turnstileSiteKey",
+  "turnstileSecret",
+  "googleClientId",
+  "googleClientSecret",
+  "microsoftClientId",
+  "microsoftClientSecret",
+] as const;
+
+const CLEARABLE = {
+  clearTurnstile: ["turnstileSiteKey", "turnstileSecret"],
+  clearGoogle: ["googleClientId", "googleClientSecret"],
+  clearMicrosoft: ["microsoftClientId", "microsoftClientSecret"],
+} as const;
+
+/** Empty fields keep what is already saved; a clear box removes a whole group. */
+async function saveApp(env: Env, input: Record<string, unknown>): Promise<void> {
+  if (!env.MAIL_CRED_KEY) throw new Error("MAIL_CRED_KEY saknas, så inget kan sparas krypterat än");
+  const app: StoredApp = (await readApp(env)) ?? {};
+  const host = textField(input.publicHost).toLowerCase();
+  if (host) {
+    if (!isHostname(host)) throw new Error("Ange bara värdnamnet, till exempel brev.example.com");
+    app.publicHost = host;
+  }
+  for (const [flag, fields] of Object.entries(CLEARABLE)) {
+    if (input[flag]) for (const field of fields) Reflect.deleteProperty(app, field);
+  }
+  for (const field of APP_FIELDS) {
+    const value = textField(input[field]);
+    if (!value) continue;
+    if (value.length > 300 || /[\s"'\\]/.test(value)) throw new Error(`Ogiltigt värde i fältet ${field}`);
+    app[field] = value;
+  }
+  await writeSetting(env, APP_KEY, app);
+}
+
+async function status(env: Env, url: URL) {
   let mail: { kind: string; from: string } | null = null;
+  let app: StoredApp = {};
   try {
     const stored = env.MAIL_CRED_KEY ? await readMail(env) : null;
     if (stored) mail = { kind: stored.kind, from: stored.from };
+    app = (env.MAIL_CRED_KEY ? await readApp(env) : null) ?? {};
   } catch {
     mail = null;
   }
+  // Hemligheter lämnas aldrig ut, bara om de finns.
   return {
-    hasAdmin: admin,
-    accessEmail: identity,
-    host: { configured: CONFIGURED_HOST, current: url.host },
+    hasAdmin: true,
+    currentHost: url.host,
     mailKeyPresent: Boolean(env.MAIL_CRED_KEY),
     mail,
-    buildMail: Boolean(env.RESEND_API_KEY || env.SYSTEM_SMTP_HOST),
+    publicHost: env.PUBLIC_HOST || app.publicHost || "",
+    turnstile: turnstileFromEnv(env)
+      ? Boolean(env.TURNSTILE_SITE_KEY || app.turnstileSiteKey)
+      : Boolean(app.turnstileSiteKey && app.turnstileSecret),
+    google: Boolean(env.OAUTH_GOOGLE_CLIENT_ID || app.googleClientId),
+    microsoft: Boolean(env.OAUTH_MICROSOFT_CLIENT_ID || app.microsoftClientId),
+    fromEnv: {
+      mail: Boolean(env.RESEND_API_KEY || env.SYSTEM_SMTP_HOST),
+      publicHost: Boolean(env.PUBLIC_HOST),
+      turnstile: turnstileFromEnv(env),
+      google: Boolean(env.OAUTH_GOOGLE_CLIENT_ID),
+      microsoft: Boolean(env.OAUTH_MICROSOFT_CLIENT_ID),
+    },
   };
+}
+
+async function firstAdmin(req: Request, env: Env, url: URL, input: Record<string, unknown>) {
+  await requireSetupCode(req, env, input.code);
+  const email = await createAdmin(env, input);
+  // Spara adressen man når appen på, så att länkar i mejl fungerar utan inställningar.
+  // Kontot finns redan här, så ett ogiltigt värdnamn får inte stoppa inloggningen.
+  if (!env.PUBLIC_HOST && env.MAIL_CRED_KEY) await saveApp(env, { publicHost: url.host }).catch(() => undefined);
+  // Sign the new administrator in, so the next step can use the same visit.
+  const account = await getAccountByEmail(env.DB, email);
+  const token = randomId() + randomId();
+  await writeSession(env, token, account as Record<string, unknown>);
+  const response = json({ ok: true });
+  response.headers.set(
+    "Set-Cookie",
+    `session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${60 * 60 * 24 * 30}`,
+  );
+  return response;
+}
+
+async function setupApi(req: Request, env: Env, url: URL, isAdmin: boolean): Promise<Response> {
+  if (url.pathname === "/api/setup/status" && req.method === "GET")
+    return json(isAdmin ? await status(env, url) : { hasAdmin: false, codeConfigured: codeConfigured(env) });
+  if (req.method !== "POST") return json({ error: "Metoden stöds inte" }, 405);
+  const input = await req.json<Record<string, unknown>>();
+  if (url.pathname === "/api/setup/admin" && !isAdmin) return firstAdmin(req, env, url, input);
+  // Mail settings change where account-recovery mail goes: only a signed-in administrator.
+  if (!isAdmin) return json({ error: "Skapa administratören och logga in först" }, 403);
+  if (url.pathname === "/api/setup/mail") await saveMail(env, input);
+  else if (url.pathname === "/api/setup/settings") await saveApp(env, input);
+  else return json({ error: "Not found" }, 404);
+  return json({ ok: true });
+}
+
+async function setupPage(env: Env, url: URL): Promise<Response> {
+  if (url.pathname === "/setup.html")
+    return new Response(null, { status: 308, headers: { Location: "/setup" } });
+  const asset = await env.ASSETS.fetch(new Request(`${url.origin}${url.pathname}`));
+  const headers = new Headers(asset.headers);
+  headers.set("Cache-Control", "no-store");
+  headers.set("X-Robots-Tag", "noindex, nofollow");
+  return new Response(asset.body, { status: asset.status, headers });
 }
 
 /** Answers /setup and /api/setup/*; returns null for every other path. */
 export async function handleSetup(req: Request, env: Env, url: URL): Promise<Response | null> {
   const isApi = url.pathname.startsWith("/api/setup/");
   if (!PAGES.has(url.pathname) && !isApi) return null;
-  // Not configured (self-hosted, or no Access application yet): the wizard does not exist.
-  if (!accessConfigured(env)) return new Response("Not found", { status: 404 });
-  const identity = await verifyAccessJwt(req, env);
-  if (identity === null)
-    return new Response("Forbidden", { status: 403, headers: { "Cache-Control": "no-store" } });
-
   try {
     // After the first administrator exists, only a signed-in administrator may run it again.
-    if ((await hasAdminAccount(env)) && !(await adminSession(req, env)))
+    const hasAdmin = await hasAdminAccount(env);
+    const isAdmin = hasAdmin && (await adminSession(req, env));
+    if (hasAdmin && !isAdmin)
       return isApi
         ? json({ error: "Logga in som administratör för att köra guiden igen" }, 403)
         : new Response(null, { status: 302, headers: { Location: "/" } });
-
-    if (!isApi) {
-      if (url.pathname === "/setup.html")
-        return new Response(null, { status: 308, headers: { Location: "/setup" } });
-      const asset = await env.ASSETS.fetch(new Request(`${url.origin}${url.pathname}`));
-      const headers = new Headers(asset.headers);
-      headers.set("Cache-Control", "no-store");
-      headers.set("X-Robots-Tag", "noindex, nofollow");
-      return new Response(asset.body, { status: asset.status, headers });
-    }
-
-    if (url.pathname === "/api/setup/status" && req.method === "GET")
-      return json(await status(req, env, url, identity));
-    if (req.method !== "POST") return json({ error: "Metoden stöds inte" }, 405);
-    const input = await req.json<Record<string, unknown>>();
-    if (url.pathname === "/api/setup/admin") {
-      const email = await createAdmin(env, input, identity);
-      // Sign the new administrator in, so the next step can use the same visit.
-      const account = await getAccountByEmail(env.DB, email);
-      const token = randomId() + randomId();
-      await writeSession(env, token, account as Record<string, unknown>);
-      const response = json({ ok: true });
-      response.headers.set(
-        "Set-Cookie",
-        `session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${60 * 60 * 24 * 30}`,
-      );
-      return response;
-    }
-    if (url.pathname === "/api/setup/mail") {
-      // Mail settings change where account-recovery mail goes: only a signed-in administrator.
-      if (!(await adminSession(req, env))) return json({ error: "Skapa administratören och logga in först" }, 403);
-      await saveMail(env, input);
-      return json({ ok: true });
-    }
-    return json({ error: "Not found" }, 404);
+    return isApi ? await setupApi(req, env, url, isAdmin) : await setupPage(env, url);
   } catch (error) {
     return json({ error: publicMessage(error, "Okänt fel") }, 400);
   }

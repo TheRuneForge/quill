@@ -4,7 +4,7 @@ Fakta, struktur och lokala kommandon för repositoryt. Agentregler finns i `AGEN
 
 ## Om repositoryt
 
-Quill är ett webbverktyg för att skriva och skicka brev från användarens eget e-postkonto. Applikationen är en Cloudflare Worker med D1, KV, R2, köer och Durable Objects. `kontakter/` innehåller Python-verktyg för kontaktregistret.
+Politiker Kontakt är ett webbverktyg för att skriva och skicka brev från användarens eget e-postkonto. Applikationen är en Cloudflare Worker med D1, KV, R2, köer och Durable Objects. `kontakter/` innehåller Python-verktyg för kontaktregistret.
 
 - App: TypeScript/JavaScript, Node.js ESM och Cloudflare Workers.
 - Kontaktverktyg: Python.

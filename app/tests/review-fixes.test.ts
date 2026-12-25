@@ -27,11 +27,13 @@ test("outcomes from user-supplied SMTP servers do not touch shared contacts", ()
 
 test("disabled accounts are not sent for and their jobs are aborted", () => {
   assertSourceMatch(send, /if \(account\.disabled\) return deferRecipient\(\);/);
-  assertSourceMatch(auth, /UPDATE send_jobs SET status = 'aborted', finished_at = \? WHERE account_id = \?/);
+  assertSourceMatch(auth, /UPDATE send_jobs SET status = 'aborted', finished_at = \?1 WHERE account_id = \?2/);
 });
 
 test("deleting a job that sent today hides it and keeps the quota rows", () => {
-  assertSourceMatch(send, /UPDATE send_jobs SET deleted_at = \?, idempotency_key = NULL WHERE id = \? AND account_id = \?/);
+  // Nyckeln måste finnas kvar, annars kan samma brev skickas en gång till.
+  assertSourceMatch(send, /UPDATE send_jobs SET deleted_at = \?1, content_delete_at = \?1, reached_count = \?2 WHERE id = \?3 AND account_id = \?4/);
+  assert.doesNotMatch(send, /idempotency_key = NULL/);
   assertSourceMatch(send, /DELETE FROM send_job_recipients WHERE send_job_id = \?/);
   assertSourceMatch(send, /sj\.deleted_at IS NULL/);
 });

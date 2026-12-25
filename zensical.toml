@@ -1,5 +1,5 @@
 [project]
-site_name = "Quill"
+site_name = "Politiker Kontakt"
 site_description = "Webbverktyg för att skriva brev till politiker, myndigheter och redaktioner från sitt eget e-postkonto."
 repo_url = "https://github.com/TheRuneForge/quill"
 docs_dir = "site-docs"

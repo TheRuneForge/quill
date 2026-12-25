@@ -15,6 +15,10 @@ import {
   getSessionContext,
   sessionRemainingSeconds,
   setAccountDisabled,
+  startOAuthTotp,
+  hasPendingOAuthTotp,
+  completeOAuthTotp,
+  OAUTH_TOTP_TTL_SECONDS,
   deleteOwnAccount,
 } from "./auth";
 import { getAdminStats, exportAdminData, getTimeSeries, type Granularity } from "./admin-stats";
@@ -41,6 +45,7 @@ import {
   deleteAccount,
   getAccountById,
   resumePendingAccountDeletions,
+  publicOrigin
 } from "./db";
 import {
   deletePrivateContact,
@@ -106,8 +111,11 @@ function getCookie(req: Request, name: string): string | null {
   }
   return null;
 }
-function setSessionCookie(token: string): string {
-  return `session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${60 * 60 * 24 * 30}`;
+function oauthTotpCookie(value: string, maxAge: number): string {
+  return `oauth_totp=${value}; HttpOnly; Secure; SameSite=Lax; Path=/api/oauth-totp; Max-Age=${maxAge}`;
+}
+function setSessionCookie(token: string, maxAge = 60 * 60 * 24 * 30): string {
+  return `session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 }
 async function cleanupUnqueuedLetter(env: Env, letterId: string): Promise<void> {
   const job = await env.DB.prepare("SELECT 1 FROM send_jobs WHERE letter_id = ? LIMIT 1")
@@ -614,15 +622,19 @@ const AUTHED_ROUTES: RouteDef[] = [
         const existing = idempotencyKey
           ? await findSendJobByIdempotencyKey(c.env, c.accountId, idempotencyKey)
           : null;
-        if (existing) return json(existing);
+        if (existing) {
+          // Jobbet kan vara det som den här begäran själv hann skapa.
+          const own = await c.env.DB.prepare("SELECT id FROM send_jobs WHERE letter_id = ? LIMIT 1")
+            .bind(letterId)
+            .first<{ id: string }>();
+          if (own) await setContentRetention(c.env, c.accountId, own.id, requestedRetentionMs(c.req));
+          // Ett stoppat jobb ska få klientens stoppbesked även om det är begärans eget.
+          const stopped = ["aborted", "cancelled"].includes(existing.status);
+          return json(own && !stopped ? { ...existing, alreadyCreated: false } : existing);
+        }
         throw error;
       }
-      const retentionMs = requestedRetentionMs(c.req);
-      await c.env.DB.prepare(
-        "UPDATE send_jobs SET content_retention_ms=?, content_delete_at=CASE WHEN finished_at IS NOT NULL AND status IN ('done','aborted','cancelled') THEN finished_at+? ELSE content_delete_at END WHERE id=? AND account_id=?",
-      )
-        .bind(retentionMs, retentionMs, result.sendJobId, c.accountId)
-        .run();
+      await setContentRetention(c.env, c.accountId, result.sendJobId, requestedRetentionMs(c.req));
       return json(result);
     },
   },
@@ -649,6 +661,14 @@ const AUTHED_ROUTES: RouteDef[] = [
       ),
   },
 ];
+
+async function setContentRetention(env: Env, accountId: string, sendJobId: string, retentionMs: number) {
+  await env.DB.prepare(
+    "UPDATE send_jobs SET content_retention_ms=?, content_delete_at=CASE WHEN finished_at IS NOT NULL AND status IN ('done','aborted','cancelled') THEN finished_at+? ELSE content_delete_at END WHERE id=? AND account_id=?",
+  )
+    .bind(retentionMs, retentionMs, sendJobId, accountId)
+    .run();
+}
 
 const ADMIN_ROUTES: RouteDef[] = [
   {
@@ -790,14 +810,26 @@ async function handleRequest(
         if (!account || (account.id as string) !== linkAccountId)
           return json({ error: "State tillhör en annan session — försök igen" }, 400);
         await handleOAuthLinkCallback(provider, env, code, linkAccountId);
-        return Response.redirect("https://__PUBLIC_HOST__/", 302);
+        return Response.redirect(`${publicOrigin(env)}/`, 302);
       }
       if (getCookie(req, "oauth_state") !== state)
         return json({ error: "State tillhör en annan webbläsare — försök igen" }, 400);
-      const { accountId } = await handleOAuthCallback(provider, env, code),
-        sessionToken = randomId() + randomId();
+      const { accountId } = await handleOAuthCallback(provider, env, code);
+      const pending = await startOAuthTotp(env, accountId);
+      if (pending) {
+        const headers = new Headers({ Location: `${publicOrigin(env)}/` });
+        headers.append("Set-Cookie", oauthTotpCookie(pending, OAUTH_TOTP_TTL_SECONDS));
+        // En gammal session för ett annat konto skulle annars dölja kodfrågan.
+        headers.append("Set-Cookie", "session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
+        headers.append(
+          "Set-Cookie",
+          "oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/api/oauth; Max-Age=0",
+        );
+        return new Response(null, { status: 302, headers });
+      }
+      const sessionToken = randomId() + randomId();
       await env.SESSIONS.put(`session:${sessionToken}`, accountId, { expirationTtl: 2592000 });
-      const resp = Response.redirect("https://__PUBLIC_HOST__/", 302),
+      const resp = Response.redirect(`${publicOrigin(env)}/`, 302),
         headers = new Headers(resp.headers);
       headers.append("Set-Cookie", setSessionCookie(sessionToken));
       headers.append(
@@ -828,7 +860,7 @@ async function handleRequest(
           expirationTtl: 600,
         });
         return Response.redirect(
-          getMicrosoftMailAuthorizeUrl(env.OAUTH_MICROSOFT_CLIENT_ID, state),
+          getMicrosoftMailAuthorizeUrl(env.OAUTH_MICROSOFT_CLIENT_ID, state, publicOrigin(env)),
           302,
         );
       }
@@ -844,7 +876,7 @@ async function handleRequest(
       await addMicrosoftGraphMailCredential(env, stateAccountId, code);
       return new Response(null, {
         status: 302,
-        headers: { Location: "https://__PUBLIC_HOST__/" },
+        headers: { Location: `${publicOrigin(env)}/` },
       });
     } catch (err) {
       return json({ error: publicMessage(err, "OAuth-fel") }, 400);
@@ -886,13 +918,31 @@ async function handleRequest(
       await handleOAuthLinkCallback(provider, env, url.searchParams.get("code") ?? "", stateAccountId);
       return new Response(null, {
         status: 302,
-        headers: { Location: "https://__PUBLIC_HOST__/" },
+        headers: { Location: `${publicOrigin(env)}/` },
       });
     } catch (err) {
       return json({ error: publicMessage(err, "OAuth-fel") }, 400);
     }
   }
 
+  if (url.pathname === "/api/oauth-totp" && req.method === "GET")
+    return json({ pending: await hasPendingOAuthTotp(env, getCookie(req, "oauth_totp")) });
+  if (url.pathname === "/api/oauth-totp" && req.method === "POST") {
+    try {
+      const { totpCode } = await req.json<{ totpCode: string }>();
+      const { sessionToken, sessionSeconds } = await completeOAuthTotp(env, getCookie(req, "oauth_totp"), totpCode);
+      const headers = new Headers({ "Content-Type": "application/json" });
+      headers.append("Set-Cookie", setSessionCookie(sessionToken, sessionSeconds));
+      headers.append("Set-Cookie", oauthTotpCookie("", 0));
+      return new Response(JSON.stringify({ ok: true }), { headers });
+    } catch (err) {
+      return json({ error: publicMessage(err, "Inloggningen misslyckades") }, 400);
+    }
+  }
+
+  // Administrationen är en del av startsidan; det finns ingen admin.html.
+  if (url.pathname === "/admin" || url.pathname.startsWith("/admin/"))
+    return env.ASSETS.fetch(new Request(new URL("/", url), req));
   if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
   try {
     const sessionToken = getCookie(req, "session");
